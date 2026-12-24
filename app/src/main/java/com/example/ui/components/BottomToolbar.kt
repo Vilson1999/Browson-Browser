@@ -220,7 +220,13 @@ fun BottomToolbar(
                                     .windowInsetsBottomHeight(WindowInsets.navigationBars)
                             }
                         )
-                        .background(solidBarBg)
+                        .background(
+                            if (isFloating && !forceSolidThemeBar && floatingBackdropColor != null) {
+                                floatingBackdropColor
+                            } else {
+                                solidBarBg
+                            }
+                        )
                 )
             }
             Surface(

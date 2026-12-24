@@ -1,3 +1,6 @@
+import org.gradle.api.tasks.testing.logging.TestExceptionFormat
+import org.gradle.api.tasks.testing.logging.TestLogEvent
+
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
@@ -26,10 +29,16 @@ android {
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
+  val isReleaseTask = gradle.startParameter.taskNames.any { it.contains("Release", ignoreCase = true) }
+  val isAbiSplitsEnabled = providers.gradleProperty("enableAbiSplits").orNull?.toBooleanStrictOrNull()
+    ?: isReleaseTask
+  val useCompressedPackaging = providers.gradleProperty("enableLegacyPackaging").orNull?.toBooleanStrictOrNull()
+    ?: isReleaseTask
+  val debugAbi = providers.gradleProperty("debugAbi").orNull?.trim()?.takeIf { it.isNotEmpty() }
+
   splits {
     abi {
-      isEnable = providers.gradleProperty("enableAbiSplits").orNull?.toBooleanStrictOrNull()
-        ?: gradle.startParameter.taskNames.any { it.contains("Release", ignoreCase = true) }
+      isEnable = isAbiSplitsEnabled
       reset()
       include("armeabi-v7a", "arm64-v8a")
       isUniversalApk = true
@@ -68,6 +77,11 @@ android {
       isCrunchPngs = false
       isMinifyEnabled = false
       isShrinkResources = false
+      if (debugAbi != null && !isAbiSplitsEnabled) {
+        ndk {
+          abiFilters += debugAbi
+        }
+      }
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
       signingConfig = signingConfigs.getByName("debugConfig")
@@ -87,10 +101,12 @@ android {
   }
   packaging {
     dex {
-      useLegacyPackaging = true
+      // Compress DEX only for release APKs to keep debug packaging and installs fast.
+      useLegacyPackaging = useCompressedPackaging
     }
     jniLibs {
-      useLegacyPackaging = true
+      // Compress native libs only for release APKs to keep debug packaging and installs fast.
+      useLegacyPackaging = useCompressedPackaging
     }
     resources {
       excludes += setOf(
@@ -112,7 +128,17 @@ android {
       isIncludeAndroidResources = true
       all {
         it.maxHeapSize = "1280m"
-        it.maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 2)
+        it.forkEvery = 10L
+        it.maxParallelForks = if (System.getenv("CI").equals("true", ignoreCase = true)) {
+          1
+        } else {
+          (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 2)
+        }
+        it.testLogging {
+          events(TestLogEvent.FAILED, TestLogEvent.SKIPPED)
+          exceptionFormat = TestExceptionFormat.SHORT
+          showStandardStreams = false
+        }
         it.jvmArgs(
           "--enable-native-access=ALL-UNNAMED",
           "--add-opens=java.base/java.lang=ALL-UNNAMED",

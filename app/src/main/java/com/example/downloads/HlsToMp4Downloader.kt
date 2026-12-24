@@ -38,6 +38,11 @@ import javax.crypto.spec.SecretKeySpec
 
 class HlsConversionException(message: String, cause: Throwable? = null) : IOException(message, cause)
 
+class DashManifestRedirectException(
+    val mpdUrl: String,
+    val manifestBody: String
+) : IOException("Redirecting HLS request to DASH manifest")
+
 data class HlsVariant(
     val url: String,
     val bandwidth: Long,
@@ -775,6 +780,12 @@ class HlsToMp4Downloader(
             url to initialBody
         } else {
             fetchText(url, userAgent, referer, isStillActive, registerCall, unregisterCall)
+        }
+        if (depth == 0) {
+            val headBytes = bodyText.take(1024).toByteArray(Charsets.UTF_8)
+            if (DashToMp4Downloader.isDashManifestBytes(headBytes, headBytes.size)) {
+                throw DashManifestRedirectException(effectiveUrl, bodyText)
+            }
         }
 
         return when (val parsed = parsePlaylist(effectiveUrl, bodyText)) {

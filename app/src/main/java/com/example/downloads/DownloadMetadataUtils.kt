@@ -445,6 +445,32 @@ internal object DownloadMetadataUtils {
         return isDefiniteNonStreamMime(mimeType) || hasNonStreamExtension(fileName, contentDisposition)
     }
 
+    private val DISGUISED_STREAM_IMAGE_EXTENSIONS = setOf(
+        "png", "jpg", "jpeg", "webp", "gif", "bmp", "ico", "avif", "heic", "heif", "tif", "tiff"
+    )
+
+    /**
+     * Returns true when a response may be a disguised HLS/DASH manifest served under an image
+     * MIME type or extension. Real binary images can never start with `#EXTM3U` or `<MPD`.
+     */
+    fun canSniffDisguisedManifest(
+        mimeType: String?,
+        fileName: String?,
+        contentDisposition: String? = null
+    ): Boolean {
+        if (!isDefiniteNonStreamFile(mimeType, fileName, contentDisposition)) return true
+        val normalized = mimeType?.substringBefore(';')?.trim()?.lowercase(Locale.US).orEmpty()
+        val isImageMime = normalized.isEmpty() || normalized.startsWith("image/")
+        if (!isImageMime) return false
+        val cdName = parseContentDispositionFileName(contentDisposition)
+        val candidates = listOfNotNull(cdName, fileName)
+        return candidates.all { candidate ->
+            val clean = candidate.substringBefore('?').substringBefore('#').trim()
+            val ext = clean.substringAfterLast('.', "").lowercase(Locale.US)
+            ext.isEmpty() || ext in DISGUISED_STREAM_IMAGE_EXTENSIONS
+        }
+    }
+
     /**
      * Returns true when a response should not be byte-sniffed as raw MPEG-TS.
      * Excludes definite non-stream binaries as well as text/plain, XML, and scripts.

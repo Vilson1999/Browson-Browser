@@ -120,11 +120,18 @@ import com.example.ui.components.rememberHomeGridDragState
 import com.example.ui.components.toTileVisual
 import com.example.ui.theme.LocalAppTheme
 import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
+import com.example.ui.components.computeHomeDragAutoScrollSpeedPxPerSec
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -198,10 +205,16 @@ fun HomeScreen(
     val clipboardManager = LocalClipboardManager.current
     var isAddressBarFocused by remember { mutableStateOf(false) }
     var clipboardUrlHint by remember { mutableStateOf<String?>(null) }
+    val density = LocalDensity.current
     var isDraggingHomeIcon by remember { mutableStateOf(false) }
+    var activeDragState by remember { mutableStateOf<HomeGridDragState?>(null) }
     var openedFolderRef by remember { mutableStateOf<Pair<HomeFolderSection, String>?>(null) }
     var homeRootCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var homeOverlayRootOrigin by remember { mutableStateOf(Offset.Zero) }
     var homeAddressBarBounds by remember { mutableStateOf<Rect?>(null) }
+    var homeAddressBarBottomRootY by remember { mutableStateOf<Float?>(null) }
+    var homePillBarBounds by remember { mutableStateOf<Rect?>(null) }
+    var homePagerBounds by remember { mutableStateOf<Rect?>(null) }
     var homePasteHintBounds by remember { mutableStateOf<Rect?>(null) }
     var homeRecentSearchesBounds by remember { mutableStateOf<Rect?>(null) }
     var homeSuggestionsBounds by remember { mutableStateOf<Rect?>(null) }
@@ -210,6 +223,8 @@ fun HomeScreen(
         if (!isActive) {
             isAddressBarFocused = false
             openedFolderRef = null
+            activeDragState = null
+            isDraggingHomeIcon = false
             focusManager.clearFocus(force = true)
         }
     }
@@ -257,11 +272,16 @@ fun HomeScreen(
         }
     }
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxSize()
-            .then(homeBgModifier)
-            .onGloballyPositioned { homeRootCoords = it }
+            .onGloballyPositioned { homeOverlayRootOrigin = it.positionInRoot() }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(homeBgModifier)
+                .onGloballyPositioned { homeRootCoords = it }
             .pointerInput(isAddressBarFocused) {
                 if (isAddressBarFocused) {
                     awaitPointerEventScope {
@@ -355,6 +375,7 @@ fun HomeScreen(
                     modifier = Modifier
                         .onGloballyPositioned { coords ->
                             homeAddressBarBounds = coords.boundsInWindow()
+                            homeAddressBarBottomRootY = coords.boundsInRoot().bottom
                         }
                         .testTag("home_top_address_bar")
                 )
@@ -436,6 +457,14 @@ fun HomeScreen(
                                     }
                                 }
 
+                                LaunchedEffect(pages) {
+                                    activeDragState = null
+                                    isDraggingHomeIcon = false
+                                    if (pages.size <= 1) {
+                                        homePillBarBounds = null
+                                    }
+                                }
+
                                 if (pages.size > 1) {
                                     HomeThreePillMenuBar(
                                         pages = pages,
@@ -458,7 +487,10 @@ fun HomeScreen(
                                             }
                                         },
                                         isDark = appTheme.isDark || appTheme.isAmoled,
-                                        pillBackgroundAlpha = wallpaperOverlayAlpha
+                                        pillBackgroundAlpha = wallpaperOverlayAlpha,
+                                        modifier = Modifier.onGloballyPositioned { coords ->
+                                            homePillBarBounds = coords.boundsInRoot()
+                                        }
                                     )
 
                                     Spacer(modifier = Modifier.height(12.dp))
@@ -466,15 +498,94 @@ fun HomeScreen(
 
                                 HorizontalPager(
                                     state = pagerState,
-                                    modifier = Modifier.fillMaxWidth().weight(1f),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .weight(1f)
+                                        .onGloballyPositioned { coords ->
+                                            homePagerBounds = coords.boundsInRoot()
+                                        },
                                     userScrollEnabled = pages.size > 1 && !isDraggingHomeIcon,
                                     beyondViewportPageCount = 1
                                 ) { pageIdx ->
                                     val pageType = pages.getOrNull(pageIdx) ?: return@HorizontalPager
+                                    val pageScrollState = rememberScrollState()
+                                    val pageDragState = remember(pageType) { HomeGridDragState() }
+                                    val onPageDragActiveChange: (Boolean) -> Unit = { active ->
+                                        isDraggingHomeIcon = active
+                                        if (active) {
+                                            activeDragState = pageDragState
+                                        } else if (activeDragState === pageDragState) {
+                                            activeDragState = null
+                                        }
+                                    }
+
+                                    DisposableEffect(pageDragState) {
+                                        onDispose {
+                                            if (activeDragState === pageDragState) {
+                                                activeDragState = null
+                                                isDraggingHomeIcon = false
+                                            }
+                                        }
+                                    }
+
+                                    LaunchedEffect(pageDragState.isDragging, pageType) {
+                                        if (!pageDragState.isDragging) return@LaunchedEffect
+                                        val minSpeedPxPerSec = with(density) { 260.dp.toPx() }
+                                        val maxSpeedPxPerSec = with(density) { 980.dp.toPx() }
+                                        val rampDistancePx = with(density) { 96.dp.toPx() }
+                                        val expandMarginPx = with(density) { 6.dp.toPx() }
+                                        var lastFrameNanos = 0L
+                                        var pendingRehitTest = false
+                                        while (pageDragState.isDragging) {
+                                            val frameNanos = withFrameNanos { it }
+                                            if (pendingRehitTest) {
+                                                pendingRehitTest = false
+                                                pageDragState.updateDrag(
+                                                    rootPos = pageDragState.pointerRootPos,
+                                                    expandMarginPx = expandMarginPx
+                                                )
+                                            }
+                                            val dtSec = if (lastFrameNanos == 0L) {
+                                                1f / 60f
+                                            } else {
+                                                ((frameNanos - lastFrameNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                                            }
+                                            lastFrameNanos = frameNanos
+
+                                            val topTriggerY = when {
+                                                pages.size > 1 && homePillBarBounds != null -> homePillBarBounds!!.bottom
+                                                homeAddressBarBottomRootY != null -> homeAddressBarBottomRootY!!
+                                                else -> homePagerBounds?.top ?: 0f
+                                            }
+                                            val bottomTriggerY = homePagerBounds?.bottom ?: 0f
+                                            val speedPxPerSec = computeHomeDragAutoScrollSpeedPxPerSec(
+                                                pointerRootY = pageDragState.pointerRootPos.y,
+                                                viewportTopRootY = topTriggerY,
+                                                viewportBottomRootY = bottomTriggerY,
+                                                minSpeedPxPerSec = minSpeedPxPerSec,
+                                                maxSpeedPxPerSec = maxSpeedPxPerSec,
+                                                rampDistancePx = rampDistancePx
+                                            )
+                                            if (speedPxPerSec != 0f) {
+                                                val canScroll = if (speedPxPerSec < 0f) {
+                                                    pageScrollState.canScrollBackward
+                                                } else {
+                                                    pageScrollState.canScrollForward
+                                                }
+                                                if (canScroll) {
+                                                    val scrolled = pageScrollState.scrollBy(speedPxPerSec * dtSec)
+                                                    if (scrolled != 0f) {
+                                                        pendingRehitTest = true
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
                                     Column(
                                         modifier = Modifier
                                             .fillMaxSize()
-                                            .verticalScroll(rememberScrollState(), enabled = !isDraggingHomeIcon)
+                                            .verticalScroll(pageScrollState, enabled = !isDraggingHomeIcon)
                                     ) {
                                         val pageTag = when (pageType) {
                                             0 -> "speed_dial_container"
@@ -497,10 +608,12 @@ fun HomeScreen(
                                                     onUngroupFolder = { folderId ->
                                                         onUngroupHomeFolder(folderId, HomeFolderSection.SPEED_DIAL)
                                                     },
-                                                    onDragActiveChange = { isDraggingHomeIcon = it },
+                                                    onDragActiveChange = onPageDragActiveChange,
                                                     columns = gridColumns,
                                                     onAddToBookmarkClick = onAddSpeedDialToBookmark,
-                                                    tileBackgroundAlpha = wallpaperOverlayAlpha
+                                                    tileBackgroundAlpha = wallpaperOverlayAlpha,
+                                                    dragState = pageDragState,
+                                                    showFloatingOverlay = false
                                                 )
                                                 1 -> BookmarkSection(
                                                     items = bookmarks,
@@ -518,10 +631,12 @@ fun HomeScreen(
                                                     onUngroupFolder = { folderId ->
                                                         onUngroupHomeFolder(folderId, HomeFolderSection.BOOKMARK)
                                                     },
-                                                    onDragActiveChange = { isDraggingHomeIcon = it },
+                                                    onDragActiveChange = onPageDragActiveChange,
                                                     columns = gridColumns,
                                                     onAddToSpeedDialClick = onAddBookmarkToSpeedDial,
-                                                    tileBackgroundAlpha = wallpaperOverlayAlpha
+                                                    tileBackgroundAlpha = wallpaperOverlayAlpha,
+                                                    dragState = pageDragState,
+                                                    showFloatingOverlay = false
                                                 )
                                                 else -> RecentVisitedIconsSection(
                                                     recentHistory = recentHistory,
@@ -536,11 +651,13 @@ fun HomeScreen(
                                                     onUngroupFolder = { folderId ->
                                                         onUngroupHomeFolder(folderId, HomeFolderSection.RECENT)
                                                     },
-                                                    onDragActiveChange = { isDraggingHomeIcon = it },
+                                                    onDragActiveChange = onPageDragActiveChange,
                                                     onAddToSpeedDialClick = onAddRecentToSpeedDial,
                                                     onAddToBookmarkClick = onAddRecentToBookmark,
                                                     onDeleteClick = onDeleteRecentItem,
-                                                    columns = gridColumns
+                                                    columns = gridColumns,
+                                                    dragState = pageDragState,
+                                                    showFloatingOverlay = false
                                                 )
                                             }
                                         }
@@ -650,6 +767,15 @@ fun HomeScreen(
                 }
             }
         }
+        }
+        activeDragState?.let { dragState ->
+            if (dragState.isDragging) {
+                FloatingHomeDragOverlay(
+                    dragState = dragState,
+                    containerRootOrigin = homeOverlayRootOrigin
+                )
+            }
+        }
     }
 
     if (isActive) {
@@ -752,7 +878,8 @@ private fun HomeThreePillMenuBar(
     selectedIndex: Int,
     onSelectIndex: (Int) -> Unit,
     isDark: Boolean,
-    pillBackgroundAlpha: Float = 1f
+    pillBackgroundAlpha: Float = 1f,
+    modifier: Modifier = Modifier
 ) {
     val appTheme = LocalAppTheme.current
     val resolvedBgAlpha = pillBackgroundAlpha.coerceIn(0f, 1f)
@@ -761,7 +888,7 @@ private fun HomeThreePillMenuBar(
     val unselectedBorder = appTheme.cardBorder
 
     Row(
-        modifier = Modifier.fillMaxWidth().testTag("home_three_pill_menu_bar"),
+        modifier = modifier.fillMaxWidth().testTag("home_three_pill_menu_bar"),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -889,12 +1016,13 @@ private fun RecentVisitedIconsSection(
     onAddToSpeedDialClick: ((HistoryItem) -> Unit)? = null,
     onAddToBookmarkClick: ((HistoryItem) -> Unit)? = null,
     onDeleteClick: ((HistoryItem) -> Unit)? = null,
-    columns: Int = 5
+    columns: Int = 5,
+    dragState: HomeGridDragState = rememberHomeGridDragState(),
+    showFloatingOverlay: Boolean = true
 ) {
     val appTheme = LocalAppTheme.current
     val isDark = appTheme.isDark || appTheme.isAmoled
     val resolvedColumns = columns.coerceAtLeast(1)
-    val dragState = rememberHomeGridDragState()
     val orderedUnique = remember(recentHistory, recentOrder) {
         applyCustomItemOrder(
             items = buildUniqueRecentSiteItems(recentHistory),
@@ -993,7 +1121,9 @@ private fun RecentVisitedIconsSection(
             }
         }
 
-        FloatingHomeDragOverlay(dragState = dragState)
+        if (showFloatingOverlay) {
+            FloatingHomeDragOverlay(dragState = dragState)
+        }
     }
 }
 

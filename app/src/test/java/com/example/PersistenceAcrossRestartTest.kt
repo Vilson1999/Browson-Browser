@@ -43,6 +43,16 @@ class PersistenceAcrossRestartTest {
         Shadows.shadowOf(Looper.getMainLooper()).idle()
     }
 
+    private fun waitUntil(timeoutMs: Long = 5_000L, condition: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            if (condition()) return
+            Thread.sleep(25L)
+        }
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+    }
+
     @Test
     fun `all settings customizations speed dials tabs bookmarks and history persist across viewmodel restart`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
@@ -50,8 +60,8 @@ class PersistenceAcrossRestartTest {
         val vm1 = BrowserViewModel()
         vm1.attachPersistence(context)
 
-        // Wait briefly for initial Room seeding and drain main looper
-        drainMainAndIo(250L)
+        // Wait for initial Room startup and repository attachment before saving mutations
+        drainMainAndIo(500L)
 
         // 1. Change settings across Appearance, Search, Home, Privacy, Controls, Toolbars
         vm1.setThemeMode(ThemeMode.DARK)
@@ -93,7 +103,13 @@ class PersistenceAcrossRestartTest {
         // 3. Simulate app close & reopen with a fresh ViewModel instance
         val vm2 = BrowserViewModel()
         vm2.attachPersistence(context)
-        drainMainAndIo(350L)
+        waitUntil {
+            val s = vm2.uiState.value
+            s.speedDials.any { it.title == "Kotlin Docs" } &&
+                s.bookmarkFolders.any { it.name == "Saved Tech" } &&
+                s.bookmarks.any { it.title == "Saved Kotlin" } &&
+                s.historyItems.any { it.url == "https://developer.android.com/jetpack" }
+        }
 
         val restored = vm2.uiState.value
         assertEquals(ThemeMode.DARK, restored.themeMode)

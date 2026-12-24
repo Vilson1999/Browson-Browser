@@ -12,7 +12,12 @@ import com.example.downloads.BrowserDownloadManager
 import com.example.model.DownloadStatus
 import com.example.webview.BlobDownloadHelper
 import com.example.webview.BlobTransferStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -27,9 +32,11 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class BlobDownloadHelperTest {
+    private val testDispatcher = UnconfinedTestDispatcher()
     private lateinit var context: Context
     private lateinit var database: BrowsonDatabase
     private lateinit var repository: DownloadRepository
@@ -38,9 +45,9 @@ class BlobDownloadHelperTest {
 
     @Before
     fun setUp() {
+        Dispatchers.setMain(testDispatcher)
         context = ApplicationProvider.getApplicationContext()
         database = Room.inMemoryDatabaseBuilder(context, BrowsonDatabase::class.java)
-            .openHelperFactory(FrameworkSQLiteOpenHelperFactory())
             .allowMainThreadQueries()
             .build()
         repository = DownloadRepository(database.downloadDao())
@@ -50,8 +57,10 @@ class BlobDownloadHelperTest {
 
     @After
     fun tearDown() {
+        manager.release()
         database.close()
         tempCacheDir.deleteRecursively()
+        Dispatchers.resetMain()
     }
 
     @Test

@@ -211,6 +211,7 @@ class BrowserDownloadManager(
     private val lastProgressNotifySignature = ConcurrentHashMap<String, String>()
     private val destinationsById = ConcurrentHashMap<String, DownloadDestination>()
     private val streamSelectionsById = ConcurrentHashMap<String, StreamQualityOption>()
+    private val streamHintMimesById = ConcurrentHashMap<String, String>()
     private val bandwidthLimiter = DownloadBandwidthLimiter(UNLIMITED_SPEED_LIMIT_KBPS)
     private val perFileTurtleLimiters = ConcurrentHashMap<String, DownloadBandwidthLimiter>()
     private val perFileSpeedLimiters = ConcurrentHashMap<String, DownloadBandwidthLimiter>()
@@ -662,6 +663,7 @@ class BrowserDownloadManager(
         speedTracker.clear()
         destinationsById.clear()
         streamSelectionsById.clear()
+        streamHintMimesById.clear()
         wifiWaiters.clear()
         connectionWaiters.clear()
         unregisterNetworkMonitor()
@@ -1031,6 +1033,7 @@ class BrowserDownloadManager(
                 cancelAllNotificationsForItem(old.id)
                 destinationsById.remove(old.id)
                 streamSelectionsById.remove(old.id)
+                streamHintMimesById.remove(old.id)
                 speedTracker.remove(old.id)
                 deleteLocalFileIfOwned(old)
                 repository.deleteById(old.id)
@@ -1065,12 +1068,16 @@ class BrowserDownloadManager(
         if (selectedStreamOption != null) {
             streamSelectionsById[id] = selectedStreamOption
         }
+        if (isStreamTarget) {
+            streamHintMimesById[id] = initialMime
+        }
         synchronized(jobLock) {
             userTouchedIds.add(id)
         }
 
         if (trimmedUrl.startsWith("data:", ignoreCase = true)) {
             streamSelectionsById.remove(id)
+            streamHintMimesById.remove(id)
             return handleDataUriDownload(
                 id = id,
                 fileName = uniqueFileName,
@@ -1109,6 +1116,7 @@ class BrowserDownloadManager(
         ) {
             destinationsById.remove(id)
             streamSelectionsById.remove(id)
+            streamHintMimesById.remove(id)
             val failed = initialItem.copy(
                 isDownloading = false,
                 status = DownloadStatus.FAILED,
@@ -1183,6 +1191,7 @@ class BrowserDownloadManager(
                     cancelAllNotificationsForItem(old.id)
                     destinationsById.remove(old.id)
                     streamSelectionsById.remove(old.id)
+                    streamHintMimesById.remove(old.id)
                     speedTracker.remove(old.id)
                     deleteLocalFileIfOwned(old)
                     repository.deleteById(old.id)
@@ -1572,14 +1581,15 @@ class BrowserDownloadManager(
                 if (!runIfHandleActive(handle) { repository.upsert(currentItem) }) return
             }
 
+            val streamHintMime = streamHintMimesById[currentItem.id] ?: currentItem.mimeType
             val preHls = DownloadMetadataUtils.isHlsUrl(currentItem.url) ||
-                DownloadMetadataUtils.isHlsMimeType(currentItem.mimeType)
+                DownloadMetadataUtils.isHlsMimeType(streamHintMime)
             val preDash = !preHls && (
                 DownloadMetadataUtils.isDashUrl(currentItem.url) ||
-                    DownloadMetadataUtils.isDashMimeType(currentItem.mimeType)
+                    DownloadMetadataUtils.isDashMimeType(streamHintMime)
                 )
             val preMpegTs = !preHls && !preDash &&
-                DownloadMetadataUtils.isMpegTsStream(currentItem.url, currentItem.mimeType)
+                DownloadMetadataUtils.isMpegTsStream(currentItem.url, streamHintMime)
 
             if (preHls || preDash || preMpegTs) {
                 try {
@@ -2101,7 +2111,7 @@ class BrowserDownloadManager(
                 val rawByteStream = body.byteStream()
                 val explicitMpegTs = !isResumed && DownloadMetadataUtils.isMpegTsStream(effectiveUrl, respMimeHeader)
                 val allowManifestSniff = !isResumed &&
-                    !DownloadMetadataUtils.isDefiniteNonStreamFile(respMimeHeader, resolvedFileName, respDisposition)
+                    DownloadMetadataUtils.canSniffDisguisedManifest(respMimeHeader, resolvedFileName, respDisposition)
                 val allowMpegTsSniff = !isResumed &&
                     !DownloadMetadataUtils.isNonMpegTsFile(respMimeHeader, resolvedFileName, respDisposition)
                 val shouldSniffStream = explicitMpegTs || allowManifestSniff || allowMpegTsSniff
@@ -2416,21 +2426,39 @@ class BrowserDownloadManager(
             stageLabel = "hlsStart",
             audioOnly = isAudioOnly
         ) { currentItem, workDir, muxedTempMp4, reportProgress ->
-            hlsDownloader.downloadAndConvertToMp4(
-                playlistUrl = playlistUrlOverride,
-                initialManifestBody = initialManifestBody,
-                userAgent = userAgent,
-                referer = referer,
-                workDir = workDir,
-                outputPartMp4File = muxedTempMp4,
-                isStillActive = { isHandleStillValid(handle) },
-                registerCall = { call -> handle.registerCall(call) },
-                unregisterCall = { call -> handle.unregisterCall(call) },
-                preferredVariantUrl = streamChoice?.variantUrl,
-                audioOnly = isAudioOnly,
-                onThrottleBytes = { bytes -> acquireDownloadBandwidth(initialItem.id, bytes) },
-                onProgress = reportProgress
-            )
+            try {
+                hlsDownloader.downloadAndConvertToMp4(
+                    playlistUrl = playlistUrlOverride,
+                    initialManifestBody = initialManifestBody,
+                    userAgent = userAgent,
+                    referer = referer,
+                    workDir = workDir,
+                    outputPartMp4File = muxedTempMp4,
+                    isStillActive = { isHandleStillValid(handle) },
+                    registerCall = { call -> handle.registerCall(call) },
+                    unregisterCall = { call -> handle.unregisterCall(call) },
+                    preferredVariantUrl = streamChoice?.variantUrl,
+                    audioOnly = isAudioOnly,
+                    onThrottleBytes = { bytes -> acquireDownloadBandwidth(initialItem.id, bytes) },
+                    onProgress = reportProgress
+                )
+            } catch (redirect: DashManifestRedirectException) {
+                dashDownloader.downloadAndConvertToMp4(
+                    mpdUrl = redirect.mpdUrl,
+                    initialManifestBody = redirect.manifestBody,
+                    userAgent = userAgent,
+                    referer = referer,
+                    workDir = workDir,
+                    outputPartMp4File = muxedTempMp4,
+                    isStillActive = { isHandleStillValid(handle) },
+                    registerCall = { call -> handle.registerCall(call) },
+                    unregisterCall = { call -> handle.unregisterCall(call) },
+                    preferredVideoTrackId = streamChoice?.trackId,
+                    audioOnly = isAudioOnly,
+                    onThrottleBytes = { bytes -> acquireDownloadBandwidth(initialItem.id, bytes) },
+                    onProgress = reportProgress
+                )
+            }
         }
     }
 
@@ -3055,6 +3083,7 @@ class BrowserDownloadManager(
         val completedOk = runIfHandleActive(handle) {
             destinationsById.remove(currentItem.id)
             streamSelectionsById.remove(currentItem.id)
+            streamHintMimesById.remove(currentItem.id)
             speedTracker.remove(currentItem.id)
             if (waitForWifiIds.remove(currentItem.id)) {
                 persistAndPublishTurtleState()
@@ -3662,6 +3691,7 @@ class BrowserDownloadManager(
             }
             destinationsById.remove(item.id)
             streamSelectionsById.remove(item.id)
+            streamHintMimesById.remove(item.id)
             speedTracker.remove(item.id)
             clearTurtleStateFor(item.id)
             cancelAllNotificationsForItem(item.id)
@@ -3679,6 +3709,7 @@ class BrowserDownloadManager(
             speedTracker.remove(it.id)
             destinationsById.remove(it.id)
             streamSelectionsById.remove(it.id)
+            streamHintMimesById.remove(it.id)
             clearTurtleStateFor(it.id, persist = false)
         }
         persistAndPublishTurtleState()
@@ -3701,6 +3732,7 @@ class BrowserDownloadManager(
                 }
                 destinationsById.remove(item.id)
                 streamSelectionsById.remove(item.id)
+                streamHintMimesById.remove(item.id)
                 speedTracker.remove(item.id)
                 clearTurtleStateFor(item.id, persist = false)
                 cancelAllNotificationsForItem(item.id)

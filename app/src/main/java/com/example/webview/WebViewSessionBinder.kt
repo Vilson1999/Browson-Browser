@@ -2,6 +2,7 @@ package com.example.webview
 
 import android.content.Context
 import android.content.Intent
+import android.content.MutableContextWrapper
 import android.graphics.Bitmap
 import android.net.Uri
 import android.net.http.SslError
@@ -3076,10 +3077,15 @@ object WebViewSessionBinder {
                 override fun onCloseWindow(window: WebView?) {
                     if (session.isDestroyed) return
                     val target = window ?: session.webView
-                    if (target === session.webView && isCurrentTab() && !target.canGoBack()) {
-                        post {
-                            if (!session.isDestroyed && isCurrentTab()) {
-                                persistent()?.onCloseTab()
+                    if (target === session.webView && (session.isPopupWindow || (isCurrentTab() && !target.canGoBack()))) {
+                        val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+                        mainHandler.post {
+                            if (!session.isDestroyed) {
+                                if (session.isPopupWindow) {
+                                    persistent()?.onClosePopupTab(tabKey, session.openerTabId)
+                                } else if (isCurrentTab()) {
+                                    persistent()?.onCloseTab()
+                                }
                             }
                         }
                     }
@@ -3373,10 +3379,11 @@ object WebViewSessionBinder {
                         WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE -> freshTappedLink.ifBlank { hit.extra?.trim().orEmpty() }
                         else -> ""
                     }
+                    val tapGraceWindowMs = if (isDialog) 2500L else 1500L
                     val hasRecentTrustedInteractiveTap =
                         transport != null &&
                             session.lastTappedInteractiveAtMs > 0L &&
-                            (nowUptime - session.lastTappedInteractiveAtMs) in 0L..1500L
+                            (nowUptime - session.lastTappedInteractiveAtMs) in 0L..tapGraceWindowMs
                     val effectiveUserGesture = isUserGesture || hasRecentTrustedInteractiveTap
                     if (!isUserGesture && hasRecentTrustedInteractiveTap) {
                         // Single-use grace window for async JS click handlers on links, posters, and buttons
@@ -3649,6 +3656,68 @@ object WebViewSessionBinder {
                             }
                         }
                         return false
+                    }
+
+                    // Preserve native Chromium window.opener / postMessage / window.close() for
+                    // user-initiated JS dialog popups (e.g., Google Identity Services / OAuth login).
+                    if (isDialog && !inYouTubeWindow && effectiveUserGesture) {
+                        val p = persistent()
+                        if (p != null) {
+                            val popupTabId = p.allocatePopupTabId(incog)
+                            val popupCtx = activeCtx()
+                            val popupSession = pool.getOrCreate(
+                                tabId = popupTabId,
+                                activityContext = popupCtx,
+                                isIncognito = incog
+                            ) {
+                                BackgroundCapableWebView(MutableContextWrapper(popupCtx))
+                            }
+                            popupSession.isPopupWindow = true
+                            popupSession.openerTabId = tabKey
+                            popupSession.initialPopupNavPending = true
+                            popupSession.isIncognito = incog
+                            popupSession.lastDesktopMode = session.lastDesktopMode
+                            popupSession.lastAppliedBgArgb = session.lastAppliedBgArgb
+                            (popupSession.webView as? BackgroundCapableWebView)?.isIncognitoImeMode = incog
+                            liveCfg?.let { cfgSnapshot ->
+                                popupSession.hostBridge = TabWebViewHostBridge(
+                                    config = cfgSnapshot,
+                                    persistent = p,
+                                    ui = null
+                                )
+                            }
+                            popupSession.webView.apply {
+                                session.lastAppliedConfig?.first?.let { runtimeCfg ->
+                                    SystemWebViewEngine.applySettings(this, runtimeCfg)
+                                    popupSession.lastAppliedConfig = runtimeCfg to true
+                                } ?: run {
+                                    settings.javaScriptEnabled = jsEnabled
+                                    settings.domStorageEnabled = !incog
+                                    settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                                }
+                                settings.setSupportMultipleWindows(true)
+                                settings.javaScriptCanOpenWindowsAutomatically = false
+                                view?.settings?.userAgentString?.takeIf { it.isNotBlank() }?.let {
+                                    settings.userAgentString = it
+                                }
+                                runCatching {
+                                    val cm = SystemWebViewEngine.cookieManagerForProfile(incog)
+                                    val allowThirdParty = view?.let { cm.acceptThirdPartyCookies(it) } ?: !incog
+                                    cm.setAcceptThirdPartyCookies(this, allowThirdParty)
+                                }
+                                SystemWebViewEngine.installCoreDocumentStartScripts(this)
+                            }
+                            WebViewSessionBinder.bindSession(
+                                session = popupSession,
+                                tabKey = popupTabId,
+                                pool = pool,
+                                fallbackContext = popupCtx
+                            )
+                            transport.webView = popupSession.webView
+                            resultMsg.sendToTarget()
+                            p.onOpenPopupTab(popupTabId, "", incog, tabKey)
+                            return true
+                        }
                     }
 
                     val inspectorView = WebView(activeCtx()).apply {

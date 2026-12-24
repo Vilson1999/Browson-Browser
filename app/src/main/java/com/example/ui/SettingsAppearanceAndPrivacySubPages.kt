@@ -310,7 +310,7 @@ internal fun LazyListScope.settingsAppearanceSubPage(
         val appTheme = LocalAppTheme.current
         SettingsOptionCard(title = "Web Display") {
             SettingsIconToggleRow(
-                title = "Website Color Address & Status Bar",
+                title = "Color Topbar and Bottombar",
                 checked = uiState.siteThemeColorBarEnabled,
                 onCheckedChange = onToggleSiteThemeColorBar,
                 icon = Icons.Filled.FormatColorFill,

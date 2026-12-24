@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="app/src/main/res/drawable-nodpi/ic_launcher_son_moon.webp" alt="Browson Browser logo" width="140" />
+  <img src="app/src/main/res/drawable-nodpi/ic_launcher_tricolor.webp" alt="Browson Browser logo" width="140" />
 </p>
 
 <h1 align="center">Browson Browser</h1>

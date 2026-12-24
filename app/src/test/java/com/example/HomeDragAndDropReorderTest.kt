@@ -350,6 +350,63 @@ class HomeDragAndDropReorderTest {
         assertEquals(androidx.compose.ui.geometry.Offset.Zero, state.computeSlotShiftOffset("b"))
     }
 
+    @Test
+    fun `computeHomeDragAutoScrollSpeedPxPerSec scrolls toward top over address bar and pills and toward bottom over toolbar and nav bar`() {
+        val topY = 200f
+        val bottomY = 800f
+        val minSpeed = 260f
+        val maxSpeed = 980f
+        val ramp = 96f
+
+        // Inside the grid viewport -> no auto-scroll
+        assertEquals(0f, com.example.ui.components.computeHomeDragAutoScrollSpeedPxPerSec(201f, topY, bottomY, minSpeed, maxSpeed, ramp))
+        assertEquals(0f, com.example.ui.components.computeHomeDragAutoScrollSpeedPxPerSec(500f, topY, bottomY, minSpeed, maxSpeed, ramp))
+        assertEquals(0f, com.example.ui.components.computeHomeDragAutoScrollSpeedPxPerSec(799f, topY, bottomY, minSpeed, maxSpeed, ramp))
+
+        // Unmeasured bounds -> no auto-scroll
+        assertEquals(0f, com.example.ui.components.computeHomeDragAutoScrollSpeedPxPerSec(50f, 0f, 0f, minSpeed, maxSpeed, ramp))
+
+        // Over Speed Dial / Bookmark / Recent pills (just above topY) -> negative scroll (reveals earlier items)
+        val overPillSpeed = com.example.ui.components.computeHomeDragAutoScrollSpeedPxPerSec(176f, topY, bottomY, minSpeed, maxSpeed, ramp)
+        assertTrue(overPillSpeed < -minSpeed && overPillSpeed > -maxSpeed)
+
+        // Over address bar (deep above topY) -> clamped at -maxSpeed
+        assertEquals(-maxSpeed, com.example.ui.components.computeHomeDragAutoScrollSpeedPxPerSec(60f, topY, bottomY, minSpeed, maxSpeed, ramp))
+
+        // Over bottom toolbar (just below bottomY) -> positive scroll (reveals later items)
+        val overToolbarSpeed = com.example.ui.components.computeHomeDragAutoScrollSpeedPxPerSec(824f, topY, bottomY, minSpeed, maxSpeed, ramp)
+        assertTrue(overToolbarSpeed > minSpeed && overToolbarSpeed < maxSpeed)
+
+        // Over navigation bar (deep below bottomY) -> clamped at +maxSpeed
+        assertEquals(maxSpeed, com.example.ui.components.computeHomeDragAutoScrollSpeedPxPerSec(940f, topY, bottomY, minSpeed, maxSpeed, ramp))
+    }
+
+    @Test
+    fun `HomeGridDragState uses live scrolled bounds for sameRow detection`() {
+        val state = com.example.ui.components.HomeGridDragState()
+        state.orderedIds = listOf("a", "b", "c", "d")
+        // Initial pre-scroll layout: row 1 (a, b) at y=0..100, row 2 (c, d) at y=120..220
+        state.tileBoundsMap["a"] = androidx.compose.ui.geometry.Rect(0f, 0f, 100f, 100f)
+        state.tileBoundsMap["b"] = androidx.compose.ui.geometry.Rect(100f, 0f, 200f, 100f)
+        state.tileBoundsMap["c"] = androidx.compose.ui.geometry.Rect(0f, 120f, 100f, 220f)
+        state.tileBoundsMap["d"] = androidx.compose.ui.geometry.Rect(100f, 120f, 200f, 220f)
+
+        val visual = com.example.ui.components.HomeTileVisualData("a", "A", "", "A", 0xFF000000L)
+        state.startDrag("a", visual, androidx.compose.ui.geometry.Offset(50f, 50f))
+
+        // Scroll content up by 120px so row 2 (c, d) now occupies y=0..100 (old row 1 position)
+        state.tileBoundsMap["a"] = androidx.compose.ui.geometry.Rect(0f, -120f, 100f, -20f)
+        state.tileBoundsMap["b"] = androidx.compose.ui.geometry.Rect(100f, -120f, 200f, -20f)
+        state.tileBoundsMap["c"] = androidx.compose.ui.geometry.Rect(0f, 0f, 100f, 100f)
+        state.tileBoundsMap["d"] = androidx.compose.ui.geometry.Rect(100f, 0f, 200f, 100f)
+
+        // Hovering onto C's left edge (now at y=50) should NOT treat C as same-row right neighbor of A
+        state.updateDrag(androidx.compose.ui.geometry.Offset(15f, 50f), expandMarginPx = 6f)
+        assertEquals("c", state.hoveredTargetId)
+        assertEquals(DragHoverZone.LEFT_20, state.hoverZone)
+        assertEquals(1, state.previewInsertIndex)
+    }
+
     private fun BrowserViewModel.addTestHistoryForDragDrop(items: List<HistoryItem>) {
         val method = this::class.java.methods.firstOrNull { it.name == "updateSearchInput" }
         assertNotNull(method)

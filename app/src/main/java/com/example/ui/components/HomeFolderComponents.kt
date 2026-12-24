@@ -175,6 +175,33 @@ internal fun computeDisplacedSlotOffset(
     return slotCenters[destSlot] - slotCenters[itemIndex]
 }
 
+internal fun computeHomeDragAutoScrollSpeedPxPerSec(
+    pointerRootY: Float,
+    viewportTopRootY: Float,
+    viewportBottomRootY: Float,
+    minSpeedPxPerSec: Float,
+    maxSpeedPxPerSec: Float,
+    rampDistancePx: Float
+): Float {
+    if (viewportBottomRootY <= viewportTopRootY) return 0f
+    val safeMin = minSpeedPxPerSec.coerceAtLeast(0f)
+    val safeMax = maxSpeedPxPerSec.coerceAtLeast(safeMin)
+    val safeRamp = rampDistancePx.coerceAtLeast(1f)
+    return when {
+        pointerRootY <= viewportTopRootY -> {
+            val penetration = (viewportTopRootY - pointerRootY).coerceAtLeast(0f)
+            val fraction = (penetration / safeRamp).coerceIn(0f, 1f)
+            -(safeMin + (safeMax - safeMin) * fraction)
+        }
+        pointerRootY >= viewportBottomRootY -> {
+            val penetration = (pointerRootY - viewportBottomRootY).coerceAtLeast(0f)
+            val fraction = (penetration / safeRamp).coerceIn(0f, 1f)
+            safeMin + (safeMax - safeMin) * fraction
+        }
+        else -> 0f
+    }
+}
+
 @Stable
 class HomeGridDragState {
     var containerRootOrigin by mutableStateOf(Offset.Zero)
@@ -251,7 +278,7 @@ class HomeGridDragState {
     fun updateDrag(rootPos: Offset, expandMarginPx: Float) {
         pointerRootPos = rootPos
         val sourceId = draggedItemId ?: return
-        val startRect = draggedStartRect ?: tileBoundsMap[sourceId]
+        val startRect = tileBoundsMap[sourceId] ?: draggedStartRect
 
         var bestTargetId: String? = null
         var bestRect: Rect? = null
@@ -520,13 +547,16 @@ internal fun Modifier.homeIconGrabDropGesture(
 }
 
 @Composable
-fun BoxScope.FloatingHomeDragOverlay(dragState: HomeGridDragState) {
+fun BoxScope.FloatingHomeDragOverlay(
+    dragState: HomeGridDragState,
+    containerRootOrigin: Offset = dragState.containerRootOrigin
+) {
     val visual = dragState.draggedVisual ?: return
     val folderVisuals = dragState.draggedFolderVisuals
     val appTheme = LocalAppTheme.current
     val density = LocalDensity.current
     val tileSizePx = with(density) { 50.dp.toPx() }
-    val localOffset = dragState.pointerRootPos - dragState.containerRootOrigin
+    val localOffset = dragState.pointerRootPos - containerRootOrigin
     val itemColor = Color(visual.colorHex)
     val tileShape = RoundedCornerShape(appTheme.iconContainerCornerRadius)
     val tileBg = if (folderVisuals.isEmpty() && visual.useAccentTileBackground && appTheme.usesExpressiveTiles) {

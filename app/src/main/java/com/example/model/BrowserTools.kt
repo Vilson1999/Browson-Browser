@@ -78,7 +78,7 @@ object BrowserToolCatalog {
         BrowserTool("night_light", Icons.Filled.Bedtime, "Force dark/light"),
         BrowserTool("amoled_mode", Icons.Filled.Contrast, "AMOLED mode"),
         BrowserTool("pill_ui", Icons.Filled.RoundedCorner, "Pill UI"),
-        BrowserTool("color_topbar", Icons.Filled.Palette, "Color topbar"),
+        BrowserTool("color_topbar", Icons.Filled.Palette, "Color T/B"),
         BrowserTool("media_play", Icons.Filled.PlayCircle, "Media play"),
         BrowserTool("media_grab", Icons.Filled.VideoLibrary, "Scan Media"),
         BrowserTool("page_element", Icons.Filled.LayersClear, "Page Element"),

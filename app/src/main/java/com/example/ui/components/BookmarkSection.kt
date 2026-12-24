@@ -65,9 +65,10 @@ fun BookmarkSection(
     onDragActiveChange: (Boolean) -> Unit = {},
     columns: Int = 5,
     onAddToSpeedDialClick: ((BookmarkItem) -> Unit)? = null,
-    tileBackgroundAlpha: Float = 1f
+    tileBackgroundAlpha: Float = 1f,
+    dragState: HomeGridDragState = rememberHomeGridDragState(),
+    showFloatingOverlay: Boolean = true
 ) {
-    val dragState = rememberHomeGridDragState()
     val orderedItems = remember(items, customOrder) {
         applyCustomItemOrder(items = items, customOrderKeys = customOrder, keySelector = { it.id })
     }
@@ -143,7 +144,9 @@ fun BookmarkSection(
             }
         }
 
-        FloatingHomeDragOverlay(dragState = dragState)
+        if (showFloatingOverlay) {
+            FloatingHomeDragOverlay(dragState = dragState)
+        }
     }
 }
 

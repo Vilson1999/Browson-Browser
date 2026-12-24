@@ -264,6 +264,8 @@ fun BrowserScreen(
     onHideFrameCommitted: (() -> Unit)? = null,
     onOpenUrlInNewTab: (url: String, isIncognito: Boolean) -> Unit = { _, _ -> },
     onOpenUrlInBackgroundTab: ((url: String, isIncognito: Boolean) -> Unit)? = null,
+    onOpenPopupTab: ((tabId: String, url: String, isIncognito: Boolean, openerTabId: String) -> Unit)? = null,
+    onClosePopupTab: ((tabId: String, openerTabId: String?) -> Unit)? = null,
     onVideoFullscreenChange: (Boolean) -> Unit = {},
     saveLoginDetailsEnabled: Boolean = true,
     keepWebsitesLoggedIn: Boolean = true,
@@ -436,6 +438,8 @@ fun BrowserScreen(
     val latestOnDownloadStarted by rememberUpdatedState(onDownloadStarted)
     val latestOnOpenUrlInNewTab by rememberUpdatedState(onOpenUrlInNewTab)
     val latestOnOpenUrlInBackgroundTab by rememberUpdatedState(onOpenUrlInBackgroundTab)
+    val latestOnOpenPopupTab by rememberUpdatedState(onOpenPopupTab)
+    val latestOnClosePopupTab by rememberUpdatedState(onClosePopupTab)
     val latestOnVideoFullscreenChange by rememberUpdatedState(onVideoFullscreenChange)
     val latestOnExitFullscreen by rememberUpdatedState(onExitFullscreen)
     val latestSaveLoginDetails by rememberUpdatedState(saveLoginDetailsEnabled)
@@ -979,6 +983,24 @@ fun BrowserScreen(
 
             override fun onOpenUrlInNewTab(url: String, isIncognito: Boolean) {
                 latestOnOpenUrlInNewTab(url, isIncognito)
+            }
+
+            override fun onOpenPopupTab(tabId: String, url: String, isIncognito: Boolean, openerTabId: String) {
+                val handler = latestOnOpenPopupTab
+                if (handler != null) {
+                    handler(tabId, url, isIncognito, openerTabId)
+                } else if (url.isNotBlank()) {
+                    latestOnOpenUrlInNewTab(url, isIncognito)
+                }
+            }
+
+            override fun onClosePopupTab(tabId: String, openerTabId: String?) {
+                val handler = latestOnClosePopupTab
+                if (handler != null) {
+                    handler(tabId, openerTabId)
+                } else {
+                    latestOnCloseTab()
+                }
             }
 
             override fun onVideoPlaybackChanged(playing: Boolean) {
@@ -2694,9 +2716,17 @@ fun BrowserScreen(
                             url.takeUnless { isBlankOrAboutBlank(it) } ?: currentDisplayUrl
                         }
                         val startUrl = SystemWebViewEngine.upgradeToHttpsIfNeeded(candidateStartUrl, httpsOnlyMode)
+                        val isPendingPopupNav = session.initialPopupNavPending
                         val alreadyLoaded = !isBackgroundOomRecreate &&
-                            session.loadedNavId == tabNavId &&
-                            (this.url?.let { !isBlankOrAboutBlank(it) } == true || !isBlankOrAboutBlank(session.loadedUrl))
+                            (isPendingPopupNav ||
+                                (session.loadedNavId == tabNavId &&
+                                    (this.url?.let { !isBlankOrAboutBlank(it) } == true || !isBlankOrAboutBlank(session.loadedUrl))))
+                        if (isPendingPopupNav) {
+                            session.initialPopupNavPending = false
+                            session.loadedNavId = tabNavId
+                            session.lastAttemptedNavId = tabNavId
+                            lastAttemptedNavId = tabNavId
+                        }
                         if (alreadyLoaded && !session.wasStoppedBeforeCommit) {
                             val restoredUrl = session.currentDisplayUrl.takeUnless { isBlankOrAboutBlank(it) }
                                 ?: this.url?.takeUnless { isBlankOrAboutBlank(it) }

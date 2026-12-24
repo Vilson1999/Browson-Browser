@@ -439,7 +439,7 @@ class MainActivity : FragmentActivity() {
                     "color_topbar" -> {
                         val next = !uiState.siteThemeColorBarEnabled
                         viewModel.setSiteThemeColorBarEnabled(next)
-                        showToolStatusPill(if (next) "Color topbar on" else "Color topbar off")
+                        showToolStatusPill(if (next) "Color T/B on" else "Color T/B off")
                     }
                     "privacy_dashboard" -> viewModel.openPrivacyDashboardScreen()
                     "full_screen" -> viewModel.toggleFullscreen()
@@ -540,7 +540,7 @@ class MainActivity : FragmentActivity() {
 
             val activeWebTabIds = remember(uiState.tabs, uiState.incognitoTabs) {
                 (uiState.tabs + uiState.incognitoTabs)
-                    .filter { !it.isHome && it.url.isNotBlank() }
+                    .filter { !it.isHome && (it.url.isNotBlank() || tabWebViewPool.peek(it.id)?.isPopupWindow == true) }
                     .map { it.id }
             }
             val activeWebTabIdSet = remember(activeWebTabIds) { activeWebTabIds.toSet() }
@@ -661,6 +661,42 @@ class MainActivity : FragmentActivity() {
             } else {
                 null
             }
+            val bottomSiteBarColorArgb = if (
+                uiState.isViewingWeb &&
+                !isSecondaryScreenOpen &&
+                !activeVideoFullscreen &&
+                !uiState.showTabsSheet &&
+                uiState.siteThemeColorBarEnabled
+            ) {
+                activeSiteThemeColorArgb
+            } else {
+                null
+            }
+            val navigationBarSiteColor = if (
+                uiState.isViewingWeb &&
+                !isSecondaryScreenOpen &&
+                !activeVideoFullscreen &&
+                !uiState.showTabsSheet
+            ) {
+                if (uiState.floatingToolbarEnabled) {
+                    val pageBgArgb = if (uiState.siteThemeColorBarEnabled) activePageBgColorArgb else null
+                    if (pageBgArgb != null || isDarkTheme) {
+                        resolvePillAddressBarBackdropColor(
+                            pageBgColorArgb = pageBgArgb,
+                            isDark = isDarkTheme,
+                            fallback = Color.Black
+                        )
+                    } else {
+                        null
+                    }
+                } else if (uiState.siteThemeColorBarEnabled) {
+                    activeSiteThemeColorArgb?.let { Color(it) }
+                } else {
+                    null
+                }
+            } else {
+                null
+            }
 
             val selectedHomeWallpaper = uiState.activeHomeWallpaper
             val homeWallpaperColorArgb = selectedHomeWallpaper?.dominantColorHex?.toInt()
@@ -722,7 +758,7 @@ class MainActivity : FragmentActivity() {
                 useTopBarForStatusBar = isSecondaryScreenOpen || uiState.isViewingWeb,
                 useToolbarForNavigationBar = uiState.isViewingWeb || uiState.showTabsSheet,
                 statusBarColorOverride = statusBarSiteColor ?: homeWallpaperBarColorArgb?.let { Color(it) },
-                navigationBarColorOverride = if (uiState.showTabsSheet) null else homeWallpaperBarColorArgb?.let { Color(it) }
+                navigationBarColorOverride = if (uiState.showTabsSheet) null else (navigationBarSiteColor ?: homeWallpaperBarColorArgb?.let { Color(it) })
             ) {
                 com.example.ui.components.IncognitoImeScope(enabled = uiState.isIncognitoMode) {
                 Box(modifier = Modifier.fillMaxSize()) {
@@ -920,10 +956,14 @@ class MainActivity : FragmentActivity() {
                                     onSwipeTab = { delta -> viewModel.selectAdjacentTab(delta) },
                                     isFloatingOverride = effectiveFloatingToolbar,
                                     useUiDesignTierStyle = false,
-                                    siteBarColorArgb = null,
+                                    siteBarColorArgb = bottomSiteBarColorArgb,
                                     wallpaperTintColorArgb = if (!uiState.isViewingWeb && !uiState.showTabsSheet && homeWallpaperBitmap != null) homeWallpaperColorArgb else null,
                                     forceSolidThemeBar = uiState.showTabsSheet,
-                                    floatingBackdropColor = if (uiState.isViewingWeb && !uiState.showTabsSheet && homeWallpaperBitmap != null) appTheme.background else null,
+                                    floatingBackdropColor = when {
+                                        uiState.isViewingWeb && !uiState.showTabsSheet && effectiveFloatingToolbar && navigationBarSiteColor != null -> navigationBarSiteColor
+                                        uiState.isViewingWeb && !uiState.showTabsSheet && homeWallpaperBitmap != null -> appTheme.background
+                                        else -> null
+                                    },
                                     modifier = Modifier
                                         .pointerInput(Unit) {
                                             awaitPointerEventScope {
@@ -1173,6 +1213,12 @@ class MainActivity : FragmentActivity() {
                                         onOpenUrlInNewTab = { targetUrl, incognito -> viewModel.openUrlInNewTab(targetUrl, incognito) },
                                         onOpenUrlInBackgroundTab = { targetUrl, incognito ->
                                             viewModel.openUrlInNewTab(targetUrl, incognito, openInBackground = true)
+                                        },
+                                        onOpenPopupTab = { popupTabId, popupUrl, incognito, _ ->
+                                            viewModel.openExistingSessionInNewTab(popupTabId, popupUrl, incognito)
+                                        },
+                                        onClosePopupTab = { popupTabId, openerTabId ->
+                                            viewModel.closePopupTab(popupTabId, openerTabId)
                                         },
                                         onVideoFullscreenChange = { isVideoFullscreen = it },
                                         saveLoginDetailsEnabled = uiState.saveLoginDetailsEnabled,
@@ -1516,7 +1562,14 @@ class MainActivity : FragmentActivity() {
                                     modifier = Modifier
                                         .align(Alignment.BottomCenter)
                                         .fillMaxWidth()
-                                        .background(if (uiState.showTabsSheet) appTheme.toolbarBg else Color.Transparent)
+                                        .background(
+                                            when {
+                                                uiState.showTabsSheet -> appTheme.toolbarBg
+                                                bottomSiteBarColorArgb != null && !effectiveFloatingToolbar -> Color(bottomSiteBarColorArgb)
+                                                effectiveFloatingToolbar && navigationBarSiteColor != null -> navigationBarSiteColor
+                                                else -> Color.Transparent
+                                            }
+                                        )
                                         .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
                                         .clipToBounds()
                                         .zIndex(2f)
@@ -1557,8 +1610,9 @@ class MainActivity : FragmentActivity() {
                                         swipeToSwitchTabsEnabled = uiState.swipeToolbarToSwitchTabsEnabled,
                                         onSwipeTab = { delta -> viewModel.selectAdjacentTab(delta) },
                                         isFloatingOverride = effectiveFloatingToolbar,
-                                        siteBarColorArgb = null,
+                                        siteBarColorArgb = bottomSiteBarColorArgb,
                                         forceSolidThemeBar = uiState.showTabsSheet,
+                                        floatingBackdropColor = if (effectiveFloatingToolbar) navigationBarSiteColor else null,
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .onSizeChanged {
@@ -1584,7 +1638,10 @@ class MainActivity : FragmentActivity() {
                                         .align(Alignment.BottomCenter)
                                         .fillMaxWidth()
                                         .windowInsetsBottomHeight(WindowInsets.navigationBars)
-                                        .background(appTheme.toolbarBg)
+                                        .background(
+                                            if (bottomSiteBarColorArgb != null && !uiState.showTabsSheet) Color(bottomSiteBarColorArgb)
+                                            else appTheme.toolbarBg
+                                        )
                                         .zIndex(3f)
                                 )
                             }

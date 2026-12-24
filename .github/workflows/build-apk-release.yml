@@ -99,7 +99,7 @@ jobs:
           key: robolectric-sdk36-16-robolectric-13921718-i7
 
       - name: Run unit tests
-        timeout-minutes: 25
+        timeout-minutes: 15
         run: |
           ROBO_DIR="$HOME/.robolectric-deps"
           ROBO_REL_DIR="org/robolectric/android-all-instrumented/16-robolectric-13921718-i7"

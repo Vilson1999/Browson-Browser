@@ -3138,6 +3138,176 @@ class BrowserViewModel(
         if (!isIncognito) persistNormalTabs()
     }
 
+    fun openExistingSessionInNewTab(
+        tabId: String,
+        url: String = "",
+        isIncognito: Boolean = false
+    ) {
+        val cleanId = tabId.trim()
+        if (cleanId.isBlank()) return
+        val normalized = if (url.isNotBlank()) normalizeUrl(url) else "about:blank"
+        val displayTitle = if (normalized == "about:blank") "Sign in" else normalized
+        _uiState.update { state ->
+            val existingTab = (state.tabs + state.incognitoTabs).firstOrNull { it.id == cleanId }
+            if (existingTab != null) {
+                return@update recomputeTabPolicy(
+                    state.copy(
+                        activeTabId = cleanId,
+                        isIncognitoMode = existingTab.isIncognito,
+                        isViewingWeb = true,
+                        showTabsSheet = false,
+                        showMenuSheet = false
+                    ),
+                    bumpedTabId = cleanId,
+                    unfreezeTabId = cleanId,
+                    previousActiveTabId = state.activeTabId
+                )
+            }
+            val newTab = BrowserTab(
+                id = cleanId,
+                title = displayTitle,
+                url = normalized,
+                isHome = false,
+                isIncognito = isIncognito,
+                navId = System.nanoTime()
+            )
+            val prevActiveId = state.activeTabId
+            val sameMode = isIncognito == state.isIncognitoMode
+            val nextIncognitoTabs = if (isIncognito) {
+                if (sameMode) insertTabBeforeActive(state.incognitoTabs, prevActiveId, newTab)
+                else state.incognitoTabs + newTab
+            } else {
+                state.incognitoTabs
+            }
+            val nextNormalTabs = if (isIncognito) {
+                state.tabs
+            } else {
+                if (sameMode) insertTabBeforeActive(state.tabs, prevActiveId, newTab)
+                else state.tabs + newTab
+            }
+            val updated = state.copy(
+                incognitoTabs = nextIncognitoTabs,
+                tabs = nextNormalTabs,
+                activeTabId = cleanId,
+                isIncognitoMode = isIncognito,
+                isViewingWeb = true,
+                currentUrl = if (normalized == "about:blank") "" else normalized,
+                searchInput = if (normalized == "about:blank") "" else normalized,
+                webPageTitle = displayTitle,
+                canGoBack = false,
+                canGoForward = false,
+                areWebBarsVisible = true,
+                navigationTriggerId = state.navigationTriggerId + 1,
+                showTabsSheet = false,
+                showMenuSheet = false,
+                isPlayingWebVideo = false
+            )
+            recomputeTabPolicy(
+                updated,
+                bumpedTabId = cleanId,
+                unfreezeTabId = cleanId,
+                previousActiveTabId = prevActiveId
+            )
+        }
+        syncBackgroundMediaHost()
+        if (!isIncognito) persistNormalTabs()
+    }
+
+    fun closePopupTab(tabId: String, openerTabId: String?) {
+        _uiState.update { state ->
+            val inIncog = state.incognitoTabs.any { it.id == tabId }
+            val inNormal = state.tabs.any { it.id == tabId }
+            if (!inIncog && !inNormal) return@update state
+            previewBitmapCache.removeTab(tabId)
+            tabPreviewPageKeys.remove(tabId)
+            _tabPreviews.update { it - tabId }
+            val updated = if (inIncog) {
+                val remaining = dissolveSingleTabGroups(state.incognitoTabs.filterNot { it.id == tabId })
+                if (remaining.isEmpty()) {
+                    val freshTabId = "incog-tab-${UUID.randomUUID().toString().take(8)}"
+                    val freshTab = BrowserTab(freshTabId, "New Tab", "", isHome = true, isIncognito = true)
+                    state.copy(
+                        incognitoTabs = listOf(freshTab),
+                        activeTabId = freshTabId,
+                        isIncognitoMode = true,
+                        isViewingWeb = false,
+                        currentUrl = "",
+                        searchInput = "",
+                        webPageTitle = "New Tab",
+                        areWebBarsVisible = true
+                    )
+                } else {
+                    val rawNext = if (state.activeTabId == tabId) {
+                        openerTabId?.let { opId -> remaining.firstOrNull { it.id == opId } }
+                            ?: state.recentTabOrder.firstOrNull { id -> id != tabId && remaining.any { it.id == id } }
+                                ?.let { id -> remaining.firstOrNull { it.id == id } }
+                            ?: remaining.last()
+                    } else {
+                        remaining.firstOrNull { it.id == state.activeTabId } ?: remaining.last()
+                    }
+                    val nextTab = sanitizeTabForDisplay(rawNext)
+                    state.copy(
+                        incognitoTabs = remaining.map(::sanitizeTabForDisplay),
+                        activeTabId = nextTab.id,
+                        isIncognitoMode = true,
+                        isViewingWeb = !nextTab.isHome && nextTab.url.isNotBlank(),
+                        currentUrl = if (nextTab.isHome) "" else nextTab.url,
+                        searchInput = if (nextTab.isHome) "" else nextTab.url,
+                        webPageTitle = nextTab.title,
+                        areWebBarsVisible = true,
+                        navigationTriggerId = if (state.activeTabId == tabId) state.navigationTriggerId + 1 else state.navigationTriggerId
+                    )
+                }
+            } else {
+                val remaining = dissolveSingleTabGroups(state.tabs.filterNot { it.id == tabId })
+                if (remaining.isEmpty()) {
+                    val freshTabId = "tab-${UUID.randomUUID().toString().take(8)}"
+                    val freshTab = BrowserTab(freshTabId, "Home", "", isHome = true)
+                    state.copy(
+                        tabs = listOf(freshTab),
+                        activeTabId = freshTabId,
+                        isViewingWeb = false,
+                        currentUrl = "",
+                        searchInput = "",
+                        webPageTitle = "New Tab",
+                        areWebBarsVisible = true
+                    )
+                } else {
+                    val rawNext = if (state.activeTabId == tabId) {
+                        openerTabId?.let { opId -> remaining.firstOrNull { it.id == opId } }
+                            ?: state.recentTabOrder.firstOrNull { id -> id != tabId && remaining.any { it.id == id } }
+                                ?.let { id -> remaining.firstOrNull { it.id == id } }
+                            ?: remaining.last()
+                    } else {
+                        remaining.firstOrNull { it.id == state.activeTabId } ?: remaining.last()
+                    }
+                    val nextTab = sanitizeTabForDisplay(rawNext)
+                    state.copy(
+                        tabs = remaining.map(::sanitizeTabForDisplay),
+                        activeTabId = nextTab.id,
+                        isViewingWeb = !nextTab.isHome && nextTab.url.isNotBlank(),
+                        currentUrl = if (nextTab.isHome) "" else nextTab.url,
+                        searchInput = if (nextTab.isHome) "" else nextTab.url,
+                        webPageTitle = nextTab.title,
+                        areWebBarsVisible = true,
+                        navigationTriggerId = if (state.activeTabId == tabId) state.navigationTriggerId + 1 else state.navigationTriggerId
+                    )
+                }
+            }
+            recomputeTabPolicy(
+                updated.copy(
+                    webpageThemeOverrides = updated.webpageThemeOverrides - tabId,
+                    webpageNativeDarkByTab = updated.webpageNativeDarkByTab - tabId,
+                    playingMediaByTab = updated.playingMediaByTab - tabId,
+                    isPlayingWebVideo = updated.isViewingWeb && (updated.activeTabId in (updated.playingMediaByTab - tabId))
+                ),
+                bumpedTabId = updated.activeTabId
+            )
+        }
+        syncBackgroundMediaHost()
+        persistNormalTabs()
+    }
+
     fun openUrlInNewTab(
         url: String,
         isIncognito: Boolean = false,

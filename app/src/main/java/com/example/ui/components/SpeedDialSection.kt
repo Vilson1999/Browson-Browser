@@ -61,9 +61,10 @@ fun SpeedDialSection(
     onDragActiveChange: (Boolean) -> Unit = {},
     columns: Int = 5,
     onAddToBookmarkClick: ((SpeedDialItem) -> Unit)? = null,
-    tileBackgroundAlpha: Float = 1f
+    tileBackgroundAlpha: Float = 1f,
+    dragState: HomeGridDragState = rememberHomeGridDragState(),
+    showFloatingOverlay: Boolean = true
 ) {
-    val dragState = rememberHomeGridDragState()
     val gridEntries = remember(items, folders) {
         buildHomeGridEntries(items = items, folders = folders, idSelector = { it.id })
     }
@@ -135,7 +136,9 @@ fun SpeedDialSection(
             }
         }
 
-        FloatingHomeDragOverlay(dragState = dragState)
+        if (showFloatingOverlay) {
+            FloatingHomeDragOverlay(dragState = dragState)
+        }
     }
 }
 

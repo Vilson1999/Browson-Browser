@@ -62,6 +62,7 @@ import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -1850,18 +1851,19 @@ private fun TabPosterView(
     val cardShape = RoundedCornerShape(14.dp)
     val verticalInset = cardHeight * 0.04f
 
-    val borderColor = when {
-        isGroupDropTarget -> if (canGroupDrop) appTheme.primary else Color(0xFFEF4444)
-        isDragging -> appTheme.primary
-        isSelected -> appTheme.primary
-        else -> appTheme.cardBorder
+    val cardBorder: BorderStroke? = when {
+        isGroupDropTarget -> BorderStroke(3.dp, if (canGroupDrop) appTheme.primary else Color(0xFFEF4444))
+        isDragging -> BorderStroke(2.5.dp, appTheme.primary)
+        isSelected -> null
+        else -> BorderStroke(1.dp, appTheme.cardBorder)
     }
-    val borderWidth = when {
-        isGroupDropTarget -> 3.dp
-        isDragging -> 2.5.dp
-        isSelected -> 2.dp
-        else -> 1.dp
-    }
+    val onSelectedHeaderColor = MaterialTheme.colorScheme.onPrimary
+    val cardBackgroundColor = if (isSelected) appTheme.primary else appTheme.surfaceVariant
+    val framePadding = if (isSelected) 4.dp else 6.dp
+    val headerIconTint = if (isSelected) onSelectedHeaderColor else appTheme.primary
+    val headerTextColor = if (isSelected) onSelectedHeaderColor else appTheme.onSurface
+    val headerMenuBg = if (isSelected) Color.Transparent else appTheme.surface
+    val headerMenuIconTint = if (isSelected) onSelectedHeaderColor else appTheme.onSurfaceVariant
 
     Box(
         modifier = modifier
@@ -1998,19 +2000,26 @@ private fun TabPosterView(
                     .clip(cardShape)
                     .bouncyClickable(enabled = !isDragging, pressedScale = 0.96f, onClick = onClick)
                     .testTag("tab_poster_card_${tab.id}"),
-                color = appTheme.surfaceVariant,
+                color = cardBackgroundColor,
                 shape = cardShape,
-                border = BorderStroke(width = borderWidth, color = borderColor),
+                border = cardBorder,
                 shadowElevation = if (isDragging) 8.dp else 0.dp,
                 tonalElevation = 0.dp
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     Column(
-                        modifier = Modifier.fillMaxSize().padding(6.dp),
+                        modifier = Modifier.fillMaxSize().padding(framePadding),
                         verticalArrangement = Arrangement.SpaceBetween
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(start = 4.dp, end = 0.dp, top = 2.dp, bottom = 2.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(
+                                    start = if (isSelected) 6.dp else 4.dp,
+                                    end = if (isSelected) 2.dp else 0.dp,
+                                    top = 2.dp,
+                                    bottom = if (isSelected) 0.dp else 2.dp
+                                ),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -2022,7 +2031,7 @@ private fun TabPosterView(
                                     Icon(
                                         imageVector = Icons.Filled.Home,
                                         contentDescription = stringResource(R.string.home_label),
-                                        tint = appTheme.primary,
+                                        tint = headerIconTint,
                                         modifier = Modifier
                                             .size(15.dp)
                                             .testTag("tab_poster_home_icon_${tab.id}")
@@ -2039,7 +2048,7 @@ private fun TabPosterView(
                                             Icon(
                                                 Icons.Filled.Language,
                                                 contentDescription = null,
-                                                tint = appTheme.primary,
+                                                tint = headerIconTint,
                                                 modifier = Modifier.size(14.dp)
                                             )
                                         }
@@ -2050,7 +2059,7 @@ private fun TabPosterView(
                                     Icon(
                                         imageVector = Icons.Filled.PushPin,
                                         contentDescription = "Pinned",
-                                        tint = appTheme.primary,
+                                        tint = headerIconTint,
                                         modifier = Modifier.size(11.dp)
                                     )
                                     Spacer(modifier = Modifier.width(3.dp))
@@ -2060,7 +2069,7 @@ private fun TabPosterView(
                                     text = displayName,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = appTheme.onSurface,
+                                    color = headerTextColor,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -2071,7 +2080,7 @@ private fun TabPosterView(
                                     modifier = Modifier
                                         .size(26.dp)
                                         .clip(CircleShape)
-                                        .background(appTheme.surface)
+                                        .background(headerMenuBg)
                                         .bouncyClickable(pressedScale = 0.84f) { showPosterMenu = true }
                                         .testTag("tab_poster_menu_${tab.id}"),
                                     contentAlignment = Alignment.Center
@@ -2079,7 +2088,7 @@ private fun TabPosterView(
                                     Icon(
                                         imageVector = Icons.Filled.MoreVert,
                                         contentDescription = "Tab options",
-                                        tint = appTheme.onSurfaceVariant,
+                                        tint = headerMenuIconTint,
                                         modifier = Modifier.size(15.dp)
                                     )
                                 }

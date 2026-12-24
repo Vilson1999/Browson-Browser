@@ -295,10 +295,14 @@ class DesktopAndTabPreviewTest {
         val panelCenterX = (panelBounds.left.value + panelBounds.right.value) / 2f
         val b1 = composeTestRule.onNodeWithTag("tab_poster_t1").getUnclippedBoundsInRoot()
         val b2 = composeTestRule.onNodeWithTag("tab_poster_t2").getUnclippedBoundsInRoot()
-        val pairMidX = (b1.left.value + b2.right.value) / 2f
+        val selectedCenterX = (b1.left.value + b1.right.value) / 2f
         assertTrue(
-            "Expected 2-tab pair centered near $panelCenterX, got $pairMidX",
-            abs(pairMidX - panelCenterX) < 4f
+            "Expected selected tab t1 centered near $panelCenterX, got $selectedCenterX",
+            abs(selectedCenterX - panelCenterX) < 4f
+        )
+        assertTrue(
+            "Expected tab t2 placed to the right of selected tab t1",
+            b2.left.value > b1.right.value
         )
     }
 
@@ -315,7 +319,7 @@ class DesktopAndTabPreviewTest {
                         tabs = listOf(tab1, tab2, tab3),
                         incognitoTabs = emptyList(),
                         isIncognitoMode = false,
-                        activeTabId = tab1.id,
+                        activeTabId = tab2.id,
                         onSelectTab = {},
                         onCloseTab = {},
                         onNewTab = {},
@@ -328,11 +332,26 @@ class DesktopAndTabPreviewTest {
         }
         composeTestRule.waitForIdle()
         val panelBounds = composeTestRule.onNodeWithTag("tabs_menu_panel").getUnclippedBoundsInRoot()
+        val panelCenterX = (panelBounds.left.value + panelBounds.right.value) / 2f
+        val firstBounds = composeTestRule.onNodeWithTag("tab_poster_t1").getUnclippedBoundsInRoot()
+        val secondBounds = composeTestRule.onNodeWithTag("tab_poster_t2").getUnclippedBoundsInRoot()
         val thirdBounds = composeTestRule.onNodeWithTag("tab_poster_t3").getUnclippedBoundsInRoot()
+        val secondCenterX = (secondBounds.left.value + secondBounds.right.value) / 2f
+        assertTrue(
+            "Expected selected tab t2 centered near $panelCenterX, got $secondCenterX",
+            abs(secondCenterX - panelCenterX) < 4f
+        )
+        assertTrue(
+            "Expected 1st poster peeking on the left of centered tab t2",
+            firstBounds.right.value > panelBounds.left.value
+        )
         val thirdWidth = thirdBounds.right.value - thirdBounds.left.value
         val visibleThird = panelBounds.right.value - thirdBounds.left.value
         val visibleFraction = visibleThird / thirdWidth
-        assertTrue("Expected 3rd poster peeking into viewport, got $visibleFraction", visibleFraction in 0.05f..0.60f)
+        assertTrue(
+            "Expected 3rd poster peeking on the right of centered tab t2, got $visibleFraction",
+            visibleFraction in 0.05f..0.75f
+        )
     }
 
     @Test
