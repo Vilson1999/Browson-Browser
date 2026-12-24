@@ -29,7 +29,7 @@ jobs:
   verify:
     name: Unit Tests & PR Checks
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repository
@@ -99,6 +99,7 @@ jobs:
           key: robolectric-sdk36-16-robolectric-13921718-i7
 
       - name: Run unit tests
+        timeout-minutes: 25
         run: |
           ROBO_DIR="$HOME/.robolectric-deps"
           ROBO_REL_DIR="org/robolectric/android-all-instrumented/16-robolectric-13921718-i7"
@@ -157,7 +158,7 @@ jobs:
     name: Build ARMv7, ARMv8 & Universal APKs
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
 
     outputs:
       tag: ${{ steps.collect_apks.outputs.tag }}

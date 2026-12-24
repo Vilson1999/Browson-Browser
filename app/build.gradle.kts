@@ -153,7 +153,6 @@ dependencies {
   implementation(libs.androidx.compose.material3)
   implementation(libs.androidx.compose.ui)
   implementation(libs.androidx.compose.ui.graphics)
-  // implementation(libs.androidx.compose.ui.tooling.preview) // unused in app source
   implementation(libs.androidx.core.ktx)
   implementation(libs.androidx.lifecycle.runtime.compose)
   implementation(libs.androidx.lifecycle.runtime.ktx)
@@ -172,7 +171,6 @@ dependencies {
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.okhttp)
   implementation(libs.androidx.work.runtime.ktx)
-  // implementation(libs.play.services.auth) // removed with Google online sync
 
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)
@@ -181,9 +179,4 @@ dependencies {
   testImplementation(libs.kotlinx.coroutines.test)
   testImplementation(libs.robolectric)
   debugImplementation(libs.androidx.compose.ui.test.manifest)
-  // Instrumented tests and Compose preview tooling are unused:
-  // androidTestImplementation(libs.junit)
-  // androidTestImplementation(libs.androidx.junit)
-  // androidTestImplementation(libs.androidx.core)
-  // debugImplementation(libs.androidx.compose.ui.tooling)
 }

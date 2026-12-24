@@ -2302,8 +2302,13 @@ object WebViewSessionBinder {
                     val isCurrentTabNow = isCurrentTab()
                     val targetUrl = url ?: session.currentDisplayUrl.ifBlank { session.pageUrlRef.get() }
                     val previousHistoryUrl = session.lastHistoryUrlRef.getAndSet(targetUrl)
-                    val baseChanged = PageMediaSniffer.normalizeMediaPageKey(targetUrl) !=
-                        PageMediaSniffer.normalizeMediaPageKey(previousHistoryUrl)
+                    val isPureBenchmarkNow = SystemWebViewEngine.isPureBenchmarkHost(targetUrl)
+                    val baseChanged = if (isPureBenchmarkNow) {
+                        targetUrl.substringBefore('#') != previousHistoryUrl?.substringBefore('#')
+                    } else {
+                        PageMediaSniffer.normalizeMediaPageKey(targetUrl) !=
+                            PageMediaSniffer.normalizeMediaPageKey(previousHistoryUrl)
+                    }
 
                     url?.let {
                         session.currentDisplayUrl = it
