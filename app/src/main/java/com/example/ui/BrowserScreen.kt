@@ -480,7 +480,7 @@ fun BrowserScreen(
 
     val addressFocusRequester = remember(effectiveTabKey) { FocusRequester() }
     var longPressTarget by remember(effectiveTabKey) { mutableStateOf<WebLongPressTarget?>(null) }
-    var pendingExternalAppPrompt by remember(effectiveTabKey) { mutableStateOf<Pair<String, Intent>?>(null) }
+    var pendingExternalAppPrompt by remember(effectiveTabKey) { mutableStateOf<Triple<String, Intent, String?>?>(null) }
     var pullRefreshOffsetPx by remember(effectiveTabKey) { mutableFloatStateOf(0f) }
     var isPullRefreshing by remember(effectiveTabKey) { mutableStateOf(false) }
     var autofillSuggestions by remember(effectiveTabKey) { mutableStateOf<List<SavedLoginEntry>>(emptyList()) }
@@ -1322,6 +1322,9 @@ fun BrowserScreen(
 
             override fun onPullRefreshTriggeredUi() {
                 isPullRefreshing = true
+                pageError = null
+                isLoading = true
+                progress = 0.08f
             }
 
             override fun onDismissZoomBarUi() {
@@ -1365,8 +1368,8 @@ fun BrowserScreen(
                 }
             }
 
-            override fun onExternalAppPromptUi(appName: String, intent: Intent) {
-                pendingExternalAppPrompt = appName to intent
+            override fun onExternalAppPromptUi(appName: String, intent: Intent, fallbackUrl: String?) {
+                pendingExternalAppPrompt = Triple(appName, intent, fallbackUrl)
             }
 
             override fun onPageMediaSheetItemsUpdatedUi(items: List<SniffedMediaItem>) {
@@ -1531,125 +1534,6 @@ fun BrowserScreen(
                     extractedPageBgColorArgb = parsedPageBg
                 }
             }
-        }
-    }
-
-    fun captureTopPreviewForPage(
-        targetTabId: String,
-        view: WebView?,
-        rawUrl: String?,
-        lockAfterSuccess: Boolean
-    ) {
-        val wv = view ?: return
-        if (targetTabId.isBlank()) return
-        if (currentCommittedTabId.get() != targetTabId) return
-        val poolSession = pool.peek(targetTabId) ?: return
-        if (poolSession.isDestroyed || poolSession.webView !== wv) return
-        if (poolSession.pageError != null || !poolSession.hasPageCommitted) return
-        if ((poolSession.progress * 100f).toInt() < SystemWebViewEngine.PREVIEW_CAPTURE_MIN_PROGRESS) return
-        if (wv.scrollY > 4) return
-
-        val resolvedUrl = rawUrl?.takeUnless { isBlankOrAboutBlank(it) }
-            ?: poolSession.currentDisplayUrl.takeUnless { isBlankOrAboutBlank(it) }
-            ?: poolSession.pageUrlRef.get().takeUnless { isBlankOrAboutBlank(it) }
-            ?: return
-        val pageKey = SystemWebViewEngine.normalizePreviewPageKey(resolvedUrl)
-        if (pageKey.isBlank()) return
-        val actualWebViewKey = SystemWebViewEngine.normalizePreviewPageKey(wv.url)
-        if (actualWebViewKey.isNotBlank() && actualWebViewKey != pageKey) return
-
-        if (poolSession.previewLockedForCurrentPage &&
-            poolSession.previewCapturedPageKey == pageKey &&
-            !poolSession.pendingBackForwardPreviewUpdate
-        ) {
-            return
-        }
-
-        val captureGen = poolSession.previewCaptureGeneration
-        val allowPixelCopy = latestIsScreenActive &&
-            !latestCapturePreviewSignal &&
-            !showMenu &&
-            !showProtectionDialog &&
-            longPressTarget == null &&
-            blockedSecurityTarget == null
-
-        SystemWebViewEngine.captureTopTabPreviewBitmap(
-            webView = wv,
-            maxWidthPx = 200,
-            jpegQuality = 40,
-            backgroundColor = webViewBgArgb,
-            allowPixelCopy = allowPixelCopy,
-            shouldCancel = {
-                poolSession.isDestroyed ||
-                    poolSession.webView !== wv ||
-                    poolSession.previewCaptureGeneration != captureGen ||
-                    currentCommittedTabId.get() != targetTabId
-            }
-        ) { preview ->
-            if (preview != null && !preview.isRecycled &&
-                !poolSession.isDestroyed &&
-                poolSession.previewCaptureGeneration == captureGen &&
-                currentCommittedTabId.get() == targetTabId
-            ) {
-                val finishedKey = SystemWebViewEngine.normalizePreviewPageKey(wv.url)
-                if (finishedKey.isNotBlank() && finishedKey != pageKey) {
-                    return@captureTopTabPreviewBitmap
-                }
-                latestOnTabPreviewCapturedForPage(targetTabId, pageKey, preview)
-                poolSession.previewCapturedPageKey = pageKey
-                poolSession.pendingBackForwardPreviewUpdate = false
-                poolSession.lastPreviewProgressCaptured = 100
-                poolSession.previewLockedForCurrentPage = true
-            }
-        }
-    }
-
-    LaunchedEffect(capturePreviewSignal) {
-        if (!capturePreviewSignal) return@LaunchedEffect
-        delay(90L)
-        val tabId = latestActiveTabId.ifBlank { "default-single-tab" }
-        val session = pool.peek(tabId) ?: return@LaunchedEffect
-        if (session.isDestroyed || session.pageError != null || !session.hasPageCommitted) return@LaunchedEffect
-        val progressPercent = (session.progress * 100f).toInt()
-        if (progressPercent !in SystemWebViewEngine.PREVIEW_CAPTURE_MIN_PROGRESS..100) return@LaunchedEffect
-        val wv = session.webView
-        val resolvedUrl = wv.url?.takeIf { it.isNotBlank() }
-            ?: session.currentDisplayUrl.ifBlank { session.pageUrlRef.get() }
-        val pageKey = SystemWebViewEngine.normalizePreviewPageKey(resolvedUrl)
-        if (pageKey.isBlank()) return@LaunchedEffect
-        if (session.previewCapturedPageKey != pageKey || !session.previewLockedForCurrentPage) {
-            captureTopPreviewForPage(
-                targetTabId = tabId,
-                view = wv,
-                rawUrl = resolvedUrl,
-                lockAfterSuccess = true
-            )
-        }
-    }
-
-    LaunchedEffect(effectiveTabKey, isScreenActive, activeSession) {
-        if (!isScreenActive) return@LaunchedEffect
-        val session = activeSession ?: return@LaunchedEffect
-        val tabId = effectiveTabKey
-        delay(220L)
-        if (session.isDestroyed || session.pageError != null || !session.hasPageCommitted) return@LaunchedEffect
-        val wv = session.webView
-        val progressPercent = (session.progress * 100f).toInt()
-        if (progressPercent < SystemWebViewEngine.PREVIEW_CAPTURE_MIN_PROGRESS) return@LaunchedEffect
-        val resolvedUrl = wv.url?.takeIf { it.isNotBlank() }
-            ?: session.currentDisplayUrl.ifBlank { session.pageUrlRef.get() }
-        val pageKey = SystemWebViewEngine.normalizePreviewPageKey(resolvedUrl)
-        if (pageKey.isBlank()) return@LaunchedEffect
-        if (session.previewCapturedPageKey != pageKey ||
-            session.pendingBackForwardPreviewUpdate ||
-            !session.previewLockedForCurrentPage
-        ) {
-            captureTopPreviewForPage(
-                targetTabId = tabId,
-                view = wv,
-                rawUrl = resolvedUrl,
-                lockAfterSuccess = true
-            )
         }
     }
 
@@ -1869,12 +1753,21 @@ fun BrowserScreen(
 
     fun reloadOrLoadCurrent(wv: WebView?, session: TabWebViewSession?) {
         if (wv == null || session?.isDestroyed == true) return
+        pageError = null
+        isLoading = true
+        progress = 0.08f
+        session?.pageError = null
+        session?.isLoading = true
+        session?.progress = 0.08f
         session?.clearBackForwardPending()
         session?.clearPendingSslErrorHandler(cancel = true)
-        wv.settings.cacheMode = if (isIncognitoMode) {
+        val desiredCacheMode = if (isIncognitoMode) {
             WebSettings.LOAD_NO_CACHE
         } else {
             WebSettings.LOAD_DEFAULT
+        }
+        if (wv.settings.cacheMode != desiredCacheMode) {
+            wv.settings.cacheMode = desiredCacheMode
         }
         if (isBlankOrAboutBlank(wv.url)) {
             val fallback = currentDisplayUrl.takeUnless { isBlankOrAboutBlank(it) } ?: url
@@ -2986,7 +2879,7 @@ fun BrowserScreen(
                 BrowserPullRefreshIndicator(
                     pullRefreshOffsetPx = pullRefreshOffsetPx,
                     isPullRefreshing = isPullRefreshing,
-                    readyThresholdPx = (105.6f * density.density).coerceAtLeast(158.4f),
+                    readyThresholdPx = (73.92f * density.density).coerceAtLeast(110.88f),
                     modifier = Modifier.align(Alignment.TopCenter)
                 )
             }
@@ -3712,40 +3605,69 @@ fun BrowserScreen(
             onDownloadUrl = { dlUrl, suggestedMime ->
                 val ua = webViewInstance?.settings?.userAgentString.orEmpty()
                 val cleanUrl = dlUrl.trim()
-                val isMediaDownload = target.mediaKind == com.example.webview.WebMediaKind.VIDEO ||
-                    target.mediaKind == com.example.webview.WebMediaKind.AUDIO ||
-                    BrowserDownloadManager.isConvertibleStream(cleanUrl, suggestedMime) ||
-                    suggestedMime?.startsWith("video/", ignoreCase = true) == true ||
-                    suggestedMime?.startsWith("audio/", ignoreCase = true) == true
-                if (cleanUrl.startsWith("blob:", ignoreCase = true)) {
-                    val fileName = URLUtil.guessFileName(cleanUrl, null, suggestedMime)
-                    val blobScript = BlobDownloadHelper.buildBlobDownloadJs(
-                        blobUrl = cleanUrl,
-                        fileName = fileName,
-                        mimeType = suggestedMime.orEmpty()
-                    )
-                    runCatching { webViewInstance?.evaluateJavascript(blobScript, null) }
-                    if (latestOnEnqueueLocalFileDownload == null && latestOnEnqueueDownload == null) {
-                        AppNotificationBus.show("Downloading $fileName", sizeScale = 1.3f)
+                val isVideoTarget = target.mediaKind == com.example.webview.WebMediaKind.VIDEO
+                val isHttpUrl = cleanUrl.startsWith("http://", ignoreCase = true) ||
+                    cleanUrl.startsWith("https://", ignoreCase = true)
+                val isStreamManifest = BrowserDownloadManager.isConvertibleStream(cleanUrl, suggestedMime)
+                val isDirectVideoFile = isVideoTarget &&
+                    isHttpUrl &&
+                    !isStreamManifest &&
+                    (cleanUrl == target.mediaUrl?.trim() || isDirectMediaLinkUrl(cleanUrl))
+
+                if (isVideoTarget && !isDirectVideoFile) {
+                    val blacklisted = isMediaGrabberBlacklisted(currentDisplayUrl)
+                    if (blacklisted) {
+                        pool.sniffedMediaByTab.remove(effectiveTabKey)
+                        pageMediaSheetItems = emptyList()
+                    } else {
+                        pageMediaSheetItems = pool.sniffedMediaByTab[effectiveTabKey].orEmpty()
+                        refreshDomMediaScan(resetJsState = true)
                     }
-                } else if (isMediaDownload) {
+                    showPageMediaSheet = true
+                } else if (isDirectVideoFile) {
                     val preferredTitle = target.linkText?.takeIf { it.isNotBlank() } ?: pageTitle
                     triggerMediaGrabberDownloadWithPoster(
                         mediaUrl = cleanUrl,
-                        suggestedMime = suggestedMime,
+                        suggestedMime = suggestedMime ?: "video/*",
                         refererUrl = currentDisplayUrl,
                         suggestedTitle = preferredTitle,
-                        isStreamHint = BrowserDownloadManager.isConvertibleStream(cleanUrl, suggestedMime)
+                        isStreamHint = false
                     )
                 } else {
-                    val enqueueHandler = latestOnEnqueueDownload
-                    val guessedName = URLUtil.guessFileName(cleanUrl, null, suggestedMime)
-                    if (enqueueHandler != null) {
-                        enqueueHandler(cleanUrl, ua, null, suggestedMime, -1L)
+                    val isMediaDownload = target.mediaKind == com.example.webview.WebMediaKind.AUDIO ||
+                        isStreamManifest ||
+                        suggestedMime?.startsWith("video/", ignoreCase = true) == true ||
+                        suggestedMime?.startsWith("audio/", ignoreCase = true) == true
+                    if (cleanUrl.startsWith("blob:", ignoreCase = true)) {
+                        val fileName = URLUtil.guessFileName(cleanUrl, null, suggestedMime)
+                        val blobScript = BlobDownloadHelper.buildBlobDownloadJs(
+                            blobUrl = cleanUrl,
+                            fileName = fileName,
+                            mimeType = suggestedMime.orEmpty()
+                        )
+                        runCatching { webViewInstance?.evaluateJavascript(blobScript, null) }
+                        if (latestOnEnqueueLocalFileDownload == null && latestOnEnqueueDownload == null) {
+                            AppNotificationBus.show("Downloading $fileName", sizeScale = 1.3f)
+                        }
+                    } else if (isMediaDownload) {
+                        val preferredTitle = target.linkText?.takeIf { it.isNotBlank() } ?: pageTitle
+                        triggerMediaGrabberDownloadWithPoster(
+                            mediaUrl = cleanUrl,
+                            suggestedMime = suggestedMime,
+                            refererUrl = currentDisplayUrl,
+                            suggestedTitle = preferredTitle,
+                            isStreamHint = isStreamManifest
+                        )
                     } else {
-                        val ext = guessedName.substringAfterLast('.', "bin").lowercase()
-                        latestOnDownloadStarted(guessedName, cleanUrl, 0L, ext)
-                        AppNotificationBus.show("Downloading $guessedName", sizeScale = 1.3f)
+                        val enqueueHandler = latestOnEnqueueDownload
+                        val guessedName = URLUtil.guessFileName(cleanUrl, null, suggestedMime)
+                        if (enqueueHandler != null) {
+                            enqueueHandler(cleanUrl, ua, null, suggestedMime, -1L)
+                        } else {
+                            val ext = guessedName.substringAfterLast('.', "bin").lowercase()
+                            latestOnDownloadStarted(guessedName, cleanUrl, 0L, ext)
+                            AppNotificationBus.show("Downloading $guessedName", sizeScale = 1.3f)
+                        }
                     }
                 }
             },
@@ -3779,16 +3701,41 @@ fun BrowserScreen(
         )
     }
 
-    pendingExternalAppPrompt?.let { (appName, externalIntent) ->
+    pendingExternalAppPrompt?.let { (appName, externalIntent, fallbackUrl) ->
+        fun loadExternalFallback() {
+            if (com.example.webview.ExternalAppLinkHelper.isSafeHttpUrl(fallbackUrl)) {
+                webViewInstance?.let { wv ->
+                    SystemWebViewEngine.loadUrlWithPrivacyHeaders(
+                        wv,
+                        fallbackUrl!!,
+                        latestAntiTrackingStrict,
+                        SystemWebViewEngine.resolvePreferredColorScheme(
+                            override = latestThemeOverride,
+                            forceDarkWeb = latestForceDark,
+                            browserIsDark = latestBrowserIsDark
+                        ),
+                        latestDataSavingEnabled
+                    )
+                }
+            }
+        }
         BrowserExternalAppConfirmDialog(
             appName = appName,
             onConfirm = {
                 pendingExternalAppPrompt = null
-                runCatching { context.startActivity(externalIntent) }.onFailure {
-                    AppNotificationBus.show("Unable to open $appName", isError = true)
+                val launched = com.example.webview.ExternalAppLinkHelper.tryLaunchIntent(context, externalIntent)
+                if (!launched) {
+                    if (com.example.webview.ExternalAppLinkHelper.isSafeHttpUrl(fallbackUrl)) {
+                        loadExternalFallback()
+                    } else {
+                        AppNotificationBus.show("Unable to open $appName", isError = true)
+                    }
                 }
             },
-            onDismiss = { pendingExternalAppPrompt = null }
+            onDismiss = {
+                pendingExternalAppPrompt = null
+                loadExternalFallback()
+            }
         )
     }
 

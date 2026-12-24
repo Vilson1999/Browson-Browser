@@ -83,6 +83,7 @@ object BrowserPreferencesStore {
     private const val KEY_SAVE_LOGIN_DETAILS_ENABLED = "save_login_details_enabled"
     private const val KEY_KEEP_WEBSITES_LOGGED_IN = "keep_websites_logged_in"
     private const val KEY_SITE_THEME_COLOR_BAR_ENABLED = "site_theme_color_bar_enabled"
+    private const val KEY_SHOW_TAB_PREVIEWS = "show_tab_previews"
     private const val KEY_APP_SECURITY_ENABLED = "app_security_enabled"
     private const val KEY_EXTERNAL_APP_LINK_MODE = "external_app_link_mode"
     private const val KEY_PULL_TO_REFRESH_ENABLED = "pull_to_refresh_enabled"
@@ -366,6 +367,7 @@ object BrowserPreferencesStore {
             saveLoginDetailsEnabled = safeBoolean(p, KEY_SAVE_LOGIN_DETAILS_ENABLED, current.saveLoginDetailsEnabled),
             keepWebsitesLoggedIn = true,
             siteThemeColorBarEnabled = safeBoolean(p, KEY_SITE_THEME_COLOR_BAR_ENABLED, current.siteThemeColorBarEnabled),
+            showTabPreviews = safeBoolean(p, KEY_SHOW_TAB_PREVIEWS, current.showTabPreviews),
             appSecurityEnabled = safeBoolean(p, KEY_APP_SECURITY_ENABLED, current.appSecurityEnabled),
             externalAppLinkMode = safeString(p, KEY_EXTERNAL_APP_LINK_MODE, current.externalAppLinkMode.name)
                 ?.let { raw -> runCatching { ExternalAppLinkMode.valueOf(raw) }.getOrNull() }
@@ -578,6 +580,7 @@ object BrowserPreferencesStore {
             putBoolean(KEY_SAVE_LOGIN_DETAILS_ENABLED, state.saveLoginDetailsEnabled)
             putBoolean(KEY_KEEP_WEBSITES_LOGGED_IN, true)
             putBoolean(KEY_SITE_THEME_COLOR_BAR_ENABLED, state.siteThemeColorBarEnabled)
+            putBoolean(KEY_SHOW_TAB_PREVIEWS, state.showTabPreviews)
             putBoolean(KEY_APP_SECURITY_ENABLED, state.appSecurityEnabled)
             putString(KEY_EXTERNAL_APP_LINK_MODE, state.externalAppLinkMode.name)
             putBoolean(KEY_PULL_TO_REFRESH_ENABLED, state.pullToRefreshEnabled)

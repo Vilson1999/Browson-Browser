@@ -492,7 +492,6 @@ fun HomeScreen(
                                             }
                                         },
                                         isDark = appTheme.isDark || appTheme.isAmoled,
-                                        pillBackgroundAlpha = wallpaperOverlayAlpha,
                                         modifier = Modifier.onGloballyPositioned { coords ->
                                             homePillBarBounds = coords.boundsInRoot()
                                         }
@@ -877,18 +876,19 @@ fun HomeScreen(
     }
 }
 
+internal const val HOME_PILL_UNSELECTED_ALPHA = 0.20f
+internal const val HOME_PILL_SELECTED_ALPHA = 0.50f
+
 @Composable
 private fun HomeThreePillMenuBar(
     pages: List<Int>,
     selectedIndex: Int,
     onSelectIndex: (Int) -> Unit,
     isDark: Boolean,
-    pillBackgroundAlpha: Float = 1f,
     modifier: Modifier = Modifier
 ) {
     val appTheme = LocalAppTheme.current
-    val resolvedBgAlpha = pillBackgroundAlpha.coerceIn(0f, 1f)
-    val unselectedBg = appTheme.surfaceVariant.copy(alpha = appTheme.surfaceVariant.alpha * resolvedBgAlpha)
+    val unselectedBg = appTheme.surfaceVariant.copy(alpha = HOME_PILL_UNSELECTED_ALPHA)
     val unselectedText = appTheme.onSurfaceVariant
     val unselectedBorder = appTheme.cardBorder
 
@@ -904,7 +904,7 @@ private fun HomeThreePillMenuBar(
                     icon = Icons.Filled.Speed,
                     isSelected = selectedIndex == idx,
                     selectedTextColor = if (isDark) Color(0xFFFCA5A5) else Color(0xFFDC2626),
-                    selectedPillColor = (if (isDark) Color(0xFF3B1518) else Color(0xFFFFE4E6)).copy(alpha = resolvedBgAlpha),
+                    selectedPillColor = (if (isDark) Color(0xFF3B1518) else Color(0xFFFFE4E6)).copy(alpha = HOME_PILL_SELECTED_ALPHA),
                     selectedBorderColor = if (isDark) Color(0xFFEF4444).copy(alpha = 0.45f) else Color(0xFFFDA4AF),
                     unselectedBg = unselectedBg,
                     unselectedTextColor = unselectedText,
@@ -918,7 +918,7 @@ private fun HomeThreePillMenuBar(
                     icon = Icons.Filled.Bookmark,
                     isSelected = selectedIndex == idx,
                     selectedTextColor = if (isDark) Color(0xFF86EFAC) else Color(0xFF15803D),
-                    selectedPillColor = (if (isDark) Color(0xFF0E301C) else Color(0xFFDCFCE7)).copy(alpha = resolvedBgAlpha),
+                    selectedPillColor = (if (isDark) Color(0xFF0E301C) else Color(0xFFDCFCE7)).copy(alpha = HOME_PILL_SELECTED_ALPHA),
                     selectedBorderColor = if (isDark) Color(0xFF22C55E).copy(alpha = 0.45f) else Color(0xFF86EFAC),
                     unselectedBg = unselectedBg,
                     unselectedTextColor = unselectedText,
@@ -932,7 +932,7 @@ private fun HomeThreePillMenuBar(
                     icon = Icons.Filled.History,
                     isSelected = selectedIndex == idx,
                     selectedTextColor = if (isDark) Color(0xFF93C5FD) else Color(0xFF1D4ED8),
-                    selectedPillColor = (if (isDark) Color(0xFF112640) else Color(0xFFDBEAFE)).copy(alpha = resolvedBgAlpha),
+                    selectedPillColor = (if (isDark) Color(0xFF112640) else Color(0xFFDBEAFE)).copy(alpha = HOME_PILL_SELECTED_ALPHA),
                     selectedBorderColor = if (isDark) Color(0xFF3B82F6).copy(alpha = 0.45f) else Color(0xFF93C5FD),
                     unselectedBg = unselectedBg,
                     unselectedTextColor = unselectedText,

@@ -220,6 +220,7 @@ class MenuLongPressAndUiCleanupTest {
                     activeToolIds = listOf("history", "bookmarks", "privacy_dashboard"),
                     blockedAdsCount = 42,
                     blockedTrackersCount = 17,
+                    blockedPopupsCount = 5,
                     blockedPrivacyCount = 9,
                     onCloseApp = { closeAppClicked = true },
                     onDismiss = { dismissed = true }
@@ -232,27 +233,35 @@ class MenuLongPressAndUiCleanupTest {
         composeRule.onNodeWithTag("menu_blocker_stats_row").assertIsDisplayed()
         composeRule.onNodeWithTag("menu_stat_ad_blocker").assertIsDisplayed()
         composeRule.onNodeWithTag("menu_stat_tracker_blocker").assertIsDisplayed()
+        composeRule.onNodeWithTag("menu_stat_popup_blocker").assertIsDisplayed()
         composeRule.onNodeWithTag("menu_stat_privacy_blocker").assertIsDisplayed()
         composeRule.onNodeWithTag("menu_privacy_dashboard_button").assertDoesNotExist()
         composeRule.onNodeWithTag("tool_privacy_dashboard").assertDoesNotExist()
         composeRule.onNodeWithText("42").assertIsDisplayed()
         composeRule.onNodeWithText("17").assertIsDisplayed()
+        composeRule.onNodeWithText("5").assertIsDisplayed()
         composeRule.onNodeWithText("9").assertIsDisplayed()
         composeRule.onAllNodesWithText("Ads").assertCountEquals(0)
         composeRule.onAllNodesWithText("Tracker").assertCountEquals(0)
+        composeRule.onAllNodesWithText("Popups").assertCountEquals(0)
         composeRule.onAllNodesWithText("Privacy").assertCountEquals(0)
 
         val rowBounds = composeRule.onNodeWithTag("menu_blocker_stats_row").getUnclippedBoundsInRoot()
         val adsBounds = composeRule.onNodeWithTag("menu_stat_ad_blocker").getUnclippedBoundsInRoot()
         val trackerBounds = composeRule.onNodeWithTag("menu_stat_tracker_blocker").getUnclippedBoundsInRoot()
+        val popupBounds = composeRule.onNodeWithTag("menu_stat_popup_blocker").getUnclippedBoundsInRoot()
         val privacyBounds = composeRule.onNodeWithTag("menu_stat_privacy_blocker").getUnclippedBoundsInRoot()
         val adsWidth = adsBounds.right.value - adsBounds.left.value
         val trackerWidth = trackerBounds.right.value - trackerBounds.left.value
+        val popupWidth = popupBounds.right.value - popupBounds.left.value
         val privacyWidth = privacyBounds.right.value - privacyBounds.left.value
         val rowWidth = rowBounds.right.value - rowBounds.left.value
         assertTrue(kotlin.math.abs(adsWidth - trackerWidth) < 2f)
-        assertTrue(kotlin.math.abs(trackerWidth - privacyWidth) < 2f)
-        assertTrue(adsWidth + trackerWidth + privacyWidth > rowWidth * 0.8f)
+        assertTrue(kotlin.math.abs(trackerWidth - popupWidth) < 2f)
+        assertTrue(kotlin.math.abs(popupWidth - privacyWidth) < 2f)
+        assertTrue(popupBounds.left >= trackerBounds.right)
+        assertTrue(privacyBounds.left >= popupBounds.right)
+        assertTrue(adsWidth + trackerWidth + popupWidth + privacyWidth > rowWidth * 0.8f)
 
         val settingsBounds = composeRule.onNodeWithTag("tool_menu_bottom_settings").getUnclippedBoundsInRoot()
         val closeBounds = composeRule.onNodeWithTag("tool_menu_close_button").getUnclippedBoundsInRoot()
@@ -288,7 +297,7 @@ class MenuLongPressAndUiCleanupTest {
     }
 
     @Test
-    fun `tool menu pill uses 30 percent unselected and 60 percent selected accent with readable contrast`() {
+    fun `tool menu pill uses 20 percent unselected and 50 percent selected accent with readable contrast`() {
         val yellow = Color(0xFFFACC15)
         val lightSurface = Color(0xFFFFFCFC)
         val lightOnSurface = Color(0xFF261010)
@@ -310,8 +319,8 @@ class MenuLongPressAndUiCleanupTest {
         assertEquals(TOOL_MENU_PILL_SELECTED_ALPHA, selectedLight.background.alpha, 0.005f)
         assertEquals(yellow, selectedLight.border)
         assertEquals(yellow.copy(alpha = 0.42f), unselectedLight.border)
-        assertEquals(0.30f, unselectedLight.background.alpha, 0.005f)
-        assertEquals(0.60f, selectedLight.background.alpha, 0.005f)
+        assertEquals(0.20f, unselectedLight.background.alpha, 0.005f)
+        assertEquals(0.50f, selectedLight.background.alpha, 0.005f)
 
         val cases = listOf(
             Triple(Color(0xFFFACC15), Color(0xFFFFFCFC), Color(0xFF261010)),

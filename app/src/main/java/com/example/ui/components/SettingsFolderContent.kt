@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SettingsBackupRestore
 import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.Style
 import androidx.compose.material.icons.filled.Tab
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.VideoLibrary
@@ -79,8 +80,6 @@ fun LazyListScope.settingsRootItems(
         )
     }
 
-    item { SettingsSectionHeader("General", subtitle = "Home, search & zoom", topPadding = 4) }
-
     item {
         SettingsMenuCard(
             title = stringResource(R.string.settings_home_screen),
@@ -90,6 +89,30 @@ fun LazyListScope.settingsRootItems(
             trailingValue = startupLabel,
             onClick = { onOpenSubPage(SettingsMenuPage.HOME_SCREEN) },
             testTag = "settings_menu_home_screen"
+        )
+    }
+
+    item {
+        SettingsMenuCard(
+            title = stringResource(R.string.settings_ui_and_design),
+            subtitle = "Design tier, Material UI & motion",
+            icon = Icons.Filled.Style,
+            iconTint = Color(0xFF8B5CF6),
+            trailingValue = uiState.uiDesignTier.label,
+            onClick = { onOpenSubPage(SettingsMenuPage.UI_AND_DESIGN) },
+            testTag = "settings_menu_ui_and_design"
+        )
+    }
+
+    item {
+        SettingsMenuCard(
+            title = stringResource(R.string.settings_appearance),
+            subtitle = "Theme, AMOLED, colours & bars",
+            icon = Icons.Filled.Palette,
+            iconTint = Color(0xFF7C3AED),
+            trailingValue = themeLabel,
+            onClick = { onOpenSubPage(SettingsMenuPage.APPEARANCE) },
+            testTag = "settings_menu_appearance"
         )
     }
 
@@ -138,20 +161,6 @@ fun LazyListScope.settingsRootItems(
             trailingValue = if (uiState.pageMediaSniffingEnabled) "On" else "Off",
             onClick = { onOpenSubPage(SettingsMenuPage.MEDIA_VIDEOS) },
             testTag = "settings_menu_media_videos"
-        )
-    }
-
-    item { SettingsSectionHeader("Appearance & Toolbars", subtitle = "Theme, bars & tabs") }
-
-    item {
-        SettingsMenuCard(
-            title = stringResource(R.string.settings_appearance),
-            subtitle = "Theme, AMOLED, colours & motion",
-            icon = Icons.Filled.Palette,
-            iconTint = Color(0xFF7C3AED),
-            trailingValue = themeLabel,
-            onClick = { onOpenSubPage(SettingsMenuPage.APPEARANCE) },
-            testTag = "settings_menu_appearance"
         )
     }
 
@@ -208,8 +217,6 @@ fun LazyListScope.settingsRootItems(
             testTag = "settings_menu_smart_features"
         )
     }
-
-    item { SettingsSectionHeader("Privacy & Security", subtitle = "Blocker, DNS & lock") }
 
     item {
         SettingsMenuCard(
@@ -301,8 +308,6 @@ fun LazyListScope.settingsRootItems(
             testTag = "settings_menu_saved_logins"
         )
     }
-
-    item { SettingsSectionHeader("Library & App", subtitle = "Downloads, storage, backups & about") }
 
     item {
         SettingsMenuCard(

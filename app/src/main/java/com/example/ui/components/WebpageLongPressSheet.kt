@@ -61,7 +61,12 @@ fun WebpageLongPressSheet(
 
     val linkUrl = target.linkUrl
     val mediaUrl = target.mediaUrl
-    val primaryUrl = linkUrl ?: mediaUrl ?: return
+    val isVideoTarget = target.mediaKind == WebMediaKind.VIDEO
+    val primaryUrl = linkUrl ?: mediaUrl ?: (if (isVideoTarget) target.pageUrl.takeIf { it.isNotBlank() } else null) ?: return
+    val isHttpMedia = mediaUrl != null && (
+        mediaUrl.startsWith("http://", ignoreCase = true) ||
+            mediaUrl.startsWith("https://", ignoreCase = true)
+        )
     val mediaLabel = when (target.mediaKind) {
         WebMediaKind.VIDEO -> "Video"
         WebMediaKind.AUDIO -> "Audio"
@@ -138,10 +143,12 @@ fun WebpageLongPressSheet(
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
                             text = when {
+                                isVideoTarget && !isHttpMedia && onScanStreamingVideo != null ->
+                                    "Video stream — tap Download Video to grab the link"
                                 primaryUrl.startsWith("data:", ignoreCase = true) ->
                                     "$badgeText (embedded data)"
                                 primaryUrl.startsWith("blob:", ignoreCase = true) &&
-                                    (target.mediaKind == WebMediaKind.VIDEO || target.mediaKind == WebMediaKind.AUDIO) &&
+                                    target.mediaKind == WebMediaKind.AUDIO &&
                                     onScanStreamingVideo != null ->
                                     "Blob stream — grab the .m3u8/.mpd link below"
                                 else -> primaryUrl
@@ -162,7 +169,7 @@ fun WebpageLongPressSheet(
             if (linkUrl != null) {
                 LongPressActionRow(
                     icon = Icons.AutoMirrored.Filled.OpenInNew,
-                    label = "Open in New Tab",
+                    label = if (isVideoTarget && !isHttpMedia) "Open Video in New Tab" else "Open in New Tab",
                     tag = "long_press_open_new_tab",
                     onClick = {
                         onDismiss()
@@ -196,7 +203,7 @@ fun WebpageLongPressSheet(
                         onShareUrl(target.linkText, linkUrl)
                     }
                 )
-                if (mediaUrl == null) {
+                if (mediaUrl == null && !isVideoTarget) {
                     LongPressActionRow(
                         icon = Icons.Filled.Download,
                         label = "Download Link",
@@ -209,23 +216,67 @@ fun WebpageLongPressSheet(
                 }
             }
 
-            if (mediaUrl != null) {
-                val isStreamableKind = target.mediaKind == WebMediaKind.VIDEO ||
-                    target.mediaKind == WebMediaKind.AUDIO
+            if (isVideoTarget) {
+                LongPressActionRow(
+                    icon = Icons.Filled.Download,
+                    label = "Download Video",
+                    tag = "long_press_download_media",
+                    onClick = {
+                        onDismiss()
+                        onDownloadUrl(mediaUrl ?: linkUrl.orEmpty(), suggestedMediaMime)
+                    }
+                )
+                if (isHttpMedia && mediaUrl != null && mediaUrl != linkUrl) {
+                    LongPressActionRow(
+                        icon = Icons.AutoMirrored.Filled.OpenInNew,
+                        label = "Open Video in New Tab",
+                        tag = "long_press_open_media_new_tab",
+                        onClick = {
+                            onDismiss()
+                            onOpenInNewTab(mediaUrl)
+                        }
+                    )
+                    if (linkUrl == null) {
+                        LongPressActionRow(
+                            icon = Icons.Filled.VisibilityOff,
+                            label = "Open Video in Private Tab",
+                            tag = "long_press_open_media_private_tab",
+                            onClick = {
+                                onDismiss()
+                                onOpenInPrivateTab(mediaUrl)
+                            }
+                        )
+                    }
+                    LongPressActionRow(
+                        icon = Icons.Filled.ContentCopy,
+                        label = "Copy Video Address",
+                        tag = "long_press_copy_media_url",
+                        onClick = {
+                            onDismiss()
+                            onCopyUrl("Video address", mediaUrl)
+                        }
+                    )
+                }
+                if (linkUrl == null && isHttpMedia && mediaUrl != null) {
+                    LongPressActionRow(
+                        icon = Icons.Filled.Share,
+                        label = "Share Video",
+                        tag = "long_press_share_media",
+                        onClick = {
+                            onDismiss()
+                            onShareUrl(target.linkText, mediaUrl)
+                        }
+                    )
+                }
+            } else if (mediaUrl != null) {
+                val isStreamableKind = target.mediaKind == WebMediaKind.AUDIO
                 if (isStreamableKind && onScanStreamingVideo != null) {
-                    val hasDirectHttpMedia = mediaUrl.startsWith("http://", ignoreCase = true) ||
-                        mediaUrl.startsWith("https://", ignoreCase = true)
                     LongPressActionRow(
                         icon = Icons.Filled.LiveTv,
-                        label = when {
-                            hasDirectHttpMedia && target.mediaKind == WebMediaKind.VIDEO ->
-                                "Download Video with Media Grabber"
-                            hasDirectHttpMedia ->
-                                "Download Audio with Media Grabber"
-                            target.mediaKind == WebMediaKind.VIDEO ->
-                                "Grab Streaming Video Link"
-                            else ->
-                                "Grab Streaming Audio Link"
+                        label = if (isHttpMedia) {
+                            "Download Audio with Media Grabber"
+                        } else {
+                            "Grab Streaming Audio Link"
                         },
                         tag = "long_press_scan_streaming_video",
                         onClick = {
@@ -243,8 +294,6 @@ fun WebpageLongPressSheet(
                         onDownloadUrl(mediaUrl, suggestedMediaMime)
                     }
                 )
-                val isHttpMedia = mediaUrl.startsWith("http://", ignoreCase = true) ||
-                    mediaUrl.startsWith("https://", ignoreCase = true)
                 if (isHttpMedia && mediaUrl != linkUrl) {
                     LongPressActionRow(
                         icon = Icons.AutoMirrored.Filled.OpenInNew,

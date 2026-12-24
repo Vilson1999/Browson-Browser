@@ -162,7 +162,7 @@ interface TabWebViewUiCallbacks {
         fallbackHost: String?
     ): Long
     fun updateBlockedPopupNoticeDomainUi(noticeId: Long, resolvedHost: String, cleanUrl: String)
-    fun onExternalAppPromptUi(appName: String, intent: Intent)
+    fun onExternalAppPromptUi(appName: String, intent: Intent, fallbackUrl: String? = null)
     fun onPageMediaSheetItemsUpdatedUi(items: List<SniffedMediaItem>)
     fun onOpenFileChooserUi(
         filePathCallback: android.webkit.ValueCallback<Array<Uri>>?,
@@ -323,7 +323,8 @@ sealed interface WebViewCommand {
 data class TabControlPolicyPlan(
     val activeTabIds: Set<String>,
     val frozenTabIds: Set<String>,
-    val maxLivePoolSize: Int
+    val maxLivePoolSize: Int,
+    val stoppedTabIds: Set<String> = emptySet()
 )
 
 class TabWebViewSession(

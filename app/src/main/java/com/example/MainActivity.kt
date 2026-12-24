@@ -588,6 +588,7 @@ class MainActivity : FragmentActivity() {
                 uiState.smartTabControlEnabled,
                 uiState.runningTabLimitEnabled,
                 uiState.runningTabLimitCount,
+                uiState.uiDesignTier,
                 uiState.manualFrozenTabIds,
                 uiState.timedFrozenTabIds,
                 uiState.showTabsSheet,
@@ -607,9 +608,13 @@ class MainActivity : FragmentActivity() {
                     forcedFrozenTabIds = forcedFrozen,
                     allowFreezeActiveTab = uiState.showTabsSheet,
                     deferBackgroundPause = true,
-                    keepAliveTabIds = keepAliveTabIds
+                    keepAliveTabIds = keepAliveTabIds,
+                    uiDesignTier = uiState.uiDesignTier
                 )
-                viewModel.updateFrozenTabIds(frozenIds)
+                viewModel.updateFrozenTabIds(
+                    frozenIds = frozenIds,
+                    stoppedIds = tabWebViewPool.lastPolicyStoppedTabIds
+                )
             }
 
             var isVideoFullscreen by remember { mutableStateOf(false) }
@@ -1527,6 +1532,7 @@ class MainActivity : FragmentActivity() {
                                     onDismiss = { viewModel.closeTabsSheet() },
                                     isDarkTheme = isDarkTheme,
                                     tabPreviews = sheetTabPreviews,
+                                    showTabPreviews = uiState.showTabPreviews,
                                     closedTabs = uiState.closedTabsHistory,
                                     onReopenClosedTab = { viewModel.reopenClosedTab(it) },
                                     onClearClosedTabs = { viewModel.clearClosedTabsHistory() },
@@ -1563,6 +1569,7 @@ class MainActivity : FragmentActivity() {
                                         viewModel.closeTabGroup(groupName)
                                     },
                                     frozenTabIds = uiState.frozenTabIds,
+                                    stoppedTabIds = uiState.stoppedTabIds,
                                     smartTabControlEnabled = uiState.smartTabControlEnabled,
                                     onToggleSmartTabControl = { viewModel.setSmartTabControlEnabled(it) },
                                     runningTabLimitEnabled = uiState.runningTabLimitEnabled,
@@ -1799,6 +1806,7 @@ class MainActivity : FragmentActivity() {
                             isForceWebThemeActive = uiState.isWebpageThemeForced,
                             blockedAdsCount = menuBlockerState.blockedAdsCount,
                             blockedTrackersCount = menuBlockerState.blockedTrackersCount,
+                            blockedPopupsCount = menuBlockerState.blockedPopupsCount,
                             blockedPrivacyCount = menuBlockerState.blockedMalwareCount + uiState.dnsBlockedCount,
                             onOpenPrivacyDashboard = { viewModel.openPrivacyDashboardScreen() },
                             onCloseApp = {

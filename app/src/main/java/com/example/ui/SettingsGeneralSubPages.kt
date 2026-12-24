@@ -523,9 +523,7 @@ internal fun LazyListScope.settingsTabsSubPage(
     onRunningTabLimitCountChange: (Int) -> Unit,
     onToggleTabGrouping: (Boolean) -> Unit,
     onToggleTabFreeze: (Boolean) -> Unit = {},
-    onTabFreezeTimeoutMinutesChange: (Int) -> Unit = {},
-    onToggleTabAnimation: (Boolean) -> Unit = {},
-    onTabAnimationScaleChange: (Float) -> Unit = {}
+    onTabFreezeTimeoutMinutesChange: (Int) -> Unit = {}
 ) {
     item {
         val appTheme = LocalAppTheme.current
@@ -768,89 +766,6 @@ internal fun LazyListScope.settingsTabsSubPage(
                 color = appTheme.onSurfaceVariant,
                 modifier = Modifier.padding(start = 46.dp, bottom = 4.dp)
             )
-        }
-    }
-    item {
-        val appTheme = LocalAppTheme.current
-        val isAnimOn = uiState.tabAnimationEnabled
-        val currentScale = uiState.tabAnimationScale.coerceIn(0.25f, 1f)
-        val scaleOptions = listOf(
-            1.0f to "1x",
-            0.75f to "0.75x",
-            0.5f to "0.5x",
-            0.25f to "0.25x"
-        )
-
-        Spacer(modifier = Modifier.height(10.dp))
-        SettingsOptionCard {
-            SettingsIconToggleRow(
-                title = "Tab switching animation",
-                checked = isAnimOn,
-                onCheckedChange = onToggleTabAnimation,
-                icon = Icons.Filled.SwapHoriz,
-                iconTint = Color(0xFF8B5CF6),
-                modifier = Modifier.testTag("toggle_tab_animation")
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = if (isAnimOn) "Animation speed" else "Off — no animation when switching tabs",
-                fontSize = 12.sp,
-                color = appTheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 46.dp, bottom = 8.dp)
-            )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 46.dp, end = 4.dp, bottom = 4.dp)
-                    .alpha(if (isAnimOn) 1f else 0.45f),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                scaleOptions.forEach { (value, label) ->
-                    val isSelected = kotlin.math.abs(currentScale - value) < 0.01f
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = if (isSelected && isAnimOn) {
-                            appTheme.primary
-                        } else {
-                            appTheme.onSurfaceVariant.copy(alpha = 0.10f)
-                        },
-                        border = BorderStroke(
-                            1.dp,
-                            if (isSelected && isAnimOn) {
-                                appTheme.primary
-                            } else {
-                                appTheme.cardBorder
-                            }
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 38.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                            .bouncyClickable(enabled = isAnimOn, pressedScale = 0.90f) {
-                                onTabAnimationScaleChange(value)
-                            }
-                            .testTag("tab_anim_scale_${label}")
-                    ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp)
-                        ) {
-                            Text(
-                                text = label,
-                                fontSize = 12.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (isSelected && isAnimOn) {
-                                    Color.White
-                                } else {
-                                    appTheme.onSurface
-                                },
-                                maxLines = 1
-                            )
-                        }
-                    }
-                }
-            }
         }
     }
 }

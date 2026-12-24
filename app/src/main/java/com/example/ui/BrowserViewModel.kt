@@ -535,13 +535,17 @@ class BrowserViewModel(
             runningTabLimitEnabled = state.runningTabLimitEnabled,
             runningTabLimitCount = state.runningTabLimitCount,
             forcedFrozenTabIds = prunedManual + prunedTimed,
-            allowFreezeActiveTab = state.showTabsSheet
+            allowFreezeActiveTab = state.showTabsSheet,
+            uiDesignTier = state.uiDesignTier
         )
+        val effectiveStopped = plan.stoppedTabIds - keepAliveIds
+        val effectiveFrozen = (plan.frozenTabIds - keepAliveIds) - effectiveStopped
         return state.copy(
             recentTabOrder = nextOrder,
             manualFrozenTabIds = prunedManual,
             timedFrozenTabIds = prunedTimed,
-            frozenTabIds = plan.frozenTabIds - keepAliveIds
+            frozenTabIds = effectiveFrozen,
+            stoppedTabIds = effectiveStopped
         )
     }
 
@@ -3490,11 +3494,6 @@ class BrowserViewModel(
                 previousActiveTabId = prevActiveId
             )
         }
-        val prevActiveIdForPreview = state.activeTabId
-        if (prevActiveIdForPreview != tabId) {
-            invalidateTabPreview(tabId)
-            BackgroundYouTubeMediaHost.webViewPool.peek(tabId)?.invalidatePreviewForFreshCapture()
-        }
         pausedPreviousTabId?.let { BackgroundYouTubeMediaHost.webViewPool.pauseSessionMedia(it) }
         syncBackgroundMediaHost()
         if (!tab.isIncognito) persistNormalTabs()
@@ -3790,7 +3789,7 @@ class BrowserViewModel(
     fun setUiDesignTier(tier: UiDesignTier) {
         val preset = presetForUiDesignTier(tier)
         _uiState.update { state ->
-            state.copy(
+            val updated = state.copy(
                 uiDesignTier = tier,
                 animationScale = preset.animationScale,
                 lastActiveAnimationScale = preset.animationScale,
@@ -3804,6 +3803,7 @@ class BrowserViewModel(
                 floatingToolbarEnabled = if (preset.disableFloatingBars) false else state.floatingToolbarEnabled,
                 floatingAddressBarEnabled = if (preset.disableFloatingBars) false else state.floatingAddressBarEnabled
             )
+            recomputeTabPolicy(updated)
         }
         persistSettings()
     }
@@ -4027,6 +4027,11 @@ class BrowserViewModel(
 
     fun setSiteThemeColorBarEnabled(enabled: Boolean) {
         _uiState.update { it.copy(siteThemeColorBarEnabled = enabled) }
+        persistSettings()
+    }
+
+    fun setShowTabPreviews(enabled: Boolean) {
+        _uiState.update { it.copy(showTabPreviews = enabled) }
         persistSettings()
     }
 
@@ -5014,6 +5019,7 @@ class BrowserViewModel(
                 keepWebsitesLoggedIn = true,
                 pendingSaveLoginPrompt = null,
                 siteThemeColorBarEnabled = true,
+                showTabPreviews = true,
                 appSecurityEnabled = true,
                 sessionRestoreMode = SessionRestoreMode.RESTORE_LAST,
                 suggestionsPrivacyMode = SuggestionsPrivacyMode.SEARCH_ENGINE,
@@ -6148,12 +6154,19 @@ class BrowserViewModel(
         }
     }
 
-    fun updateFrozenTabIds(frozenIds: Set<String>) {
+    fun updateFrozenTabIds(frozenIds: Set<String>, stoppedIds: Set<String> = emptySet()) {
         _uiState.update { state ->
-            val merged = (frozenIds + state.manualFrozenTabIds + state.timedFrozenTabIds)
+            val effectiveStopped = stoppedIds
                 .filter { id -> state.showTabsSheet || id != state.activeTabId }
                 .toSet()
-            if (state.frozenTabIds == merged) state else state.copy(frozenTabIds = merged)
+            val mergedFrozen = ((frozenIds + state.manualFrozenTabIds + state.timedFrozenTabIds) - effectiveStopped)
+                .filter { id -> state.showTabsSheet || id != state.activeTabId }
+                .toSet()
+            if (state.frozenTabIds == mergedFrozen && state.stoppedTabIds == effectiveStopped) {
+                state
+            } else {
+                state.copy(frozenTabIds = mergedFrozen, stoppedTabIds = effectiveStopped)
+            }
         }
     }
 

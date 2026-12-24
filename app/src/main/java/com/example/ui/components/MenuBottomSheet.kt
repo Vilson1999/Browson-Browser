@@ -45,6 +45,8 @@ import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.WebAssetOff
+import androidx.compose.material.icons.filled.WebAssetOff
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
@@ -149,6 +151,7 @@ fun MenuBottomSheet(
     isForceWebThemeActive: Boolean = forceDarkWeb,
     blockedAdsCount: Int = 0,
     blockedTrackersCount: Int = 0,
+    blockedPopupsCount: Int = 0,
     blockedPrivacyCount: Int = 0,
     onOpenPrivacyDashboard: () -> Unit = {},
     onCloseApp: () -> Unit = {},
@@ -247,11 +250,16 @@ fun MenuBottomSheet(
     BackHandler { onDismiss() }
 
     val containerColor = appTheme.surface
-    val tileBg = appTheme.surfaceVariant
     val tileBorder = appTheme.cardBorder
-    val adsColor = if (appTheme.isDark) Color(0xFFF87171) else Color(0xFFDC2626)
-    val trackerColor = if (appTheme.isDark) Color(0xFFFBBF24) else Color(0xFFD97706)
-    val privacyColor = if (appTheme.isDark) Color(0xFF34D399) else Color(0xFF059669)
+    val statPillAlpha = MENU_STAT_PILL_ALPHA
+    val adsBaseColor = if (appTheme.isDark) Color(0xFFEF4444) else Color(0xFFDC2626)
+    val trackerBaseColor = if (appTheme.isDark) Color(0xFFF97316) else Color(0xFFEA580C)
+    val popupBaseColor = if (appTheme.isDark) Color(0xFF3B82F6) else Color(0xFF2563EB)
+    val privacyBaseColor = if (appTheme.isDark) Color(0xFF22C55E) else Color(0xFF16A34A)
+    val adsStatColors = resolveMenuStatPillColors(adsBaseColor, containerColor, statPillAlpha)
+    val trackerStatColors = resolveMenuStatPillColors(trackerBaseColor, containerColor, statPillAlpha)
+    val popupStatColors = resolveMenuStatPillColors(popupBaseColor, containerColor, statPillAlpha)
+    val privacyStatColors = resolveMenuStatPillColors(privacyBaseColor, containerColor, statPillAlpha)
     val closeAppColor = if (appTheme.isDark) ClearDataRedDark else ClearDataRedLight
     val closeAppBg = when {
         appTheme.isAmoled -> ClearDataBgAmoled
@@ -351,10 +359,10 @@ fun MenuBottomSheet(
                         icon = Icons.Filled.Block,
                         label = "Ads",
                         count = blockedAdsCount,
-                        accentColor = adsColor,
-                        backgroundColor = tileBg,
-                        borderColor = tileBorder,
-                        textColor = appTheme.onSurface,
+                        accentColor = adsStatColors.foreground,
+                        backgroundColor = adsStatColors.background,
+                        borderColor = adsStatColors.border,
+                        textColor = adsStatColors.foreground,
                         testTag = "menu_stat_ad_blocker",
                         modifier = Modifier.weight(1f),
                         onClick = {
@@ -366,11 +374,26 @@ fun MenuBottomSheet(
                         icon = Icons.Filled.VisibilityOff,
                         label = "Tracker",
                         count = blockedTrackersCount,
-                        accentColor = trackerColor,
-                        backgroundColor = tileBg,
-                        borderColor = tileBorder,
-                        textColor = appTheme.onSurface,
+                        accentColor = trackerStatColors.foreground,
+                        backgroundColor = trackerStatColors.background,
+                        borderColor = trackerStatColors.border,
+                        textColor = trackerStatColors.foreground,
                         testTag = "menu_stat_tracker_blocker",
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            onDismiss()
+                            onOpenPrivacyDashboard()
+                        }
+                    )
+                    HeaderBlockerStatChip(
+                        icon = Icons.Filled.WebAssetOff,
+                        label = "Popups",
+                        count = blockedPopupsCount,
+                        accentColor = popupStatColors.foreground,
+                        backgroundColor = popupStatColors.background,
+                        borderColor = popupStatColors.border,
+                        textColor = popupStatColors.foreground,
+                        testTag = "menu_stat_popup_blocker",
                         modifier = Modifier.weight(1f),
                         onClick = {
                             onDismiss()
@@ -381,10 +404,10 @@ fun MenuBottomSheet(
                         icon = Icons.Filled.Security,
                         label = "Privacy",
                         count = blockedPrivacyCount,
-                        accentColor = privacyColor,
-                        backgroundColor = tileBg,
-                        borderColor = tileBorder,
-                        textColor = appTheme.onSurface,
+                        accentColor = privacyStatColors.foreground,
+                        backgroundColor = privacyStatColors.background,
+                        borderColor = privacyStatColors.border,
+                        textColor = privacyStatColors.foreground,
                         testTag = "menu_stat_privacy_blocker",
                         modifier = Modifier.weight(1f),
                         onClick = {
@@ -529,27 +552,25 @@ fun MenuBottomSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (!isViewingWeb) {
-                    BottomActionPill(
-                        icon = themeIcon,
-                        contentDescription = themeContentDesc,
-                        backgroundColor = themeBg,
-                        borderColor = themeBorder,
-                        iconTint = themeIconTint,
-                        highlightIconOnClick = false,
-                        testTag = "tool_menu_bottom_theme_icon",
-                        modifier = Modifier.weight(1f),
-                        onClick = {
-                            onThemeModeChange(
-                                when (themeMode) {
-                                    ThemeMode.SYSTEM -> ThemeMode.LIGHT
-                                    ThemeMode.LIGHT -> ThemeMode.DARK
-                                    ThemeMode.DARK -> ThemeMode.SYSTEM
-                                }
-                            )
-                        }
-                    )
-                }
+                BottomActionPill(
+                    icon = themeIcon,
+                    contentDescription = themeContentDesc,
+                    backgroundColor = themeBg,
+                    borderColor = themeBorder,
+                    iconTint = themeIconTint,
+                    highlightIconOnClick = false,
+                    testTag = "tool_menu_bottom_theme_icon",
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        onThemeModeChange(
+                            when (themeMode) {
+                                ThemeMode.SYSTEM -> ThemeMode.LIGHT
+                                ThemeMode.LIGHT -> ThemeMode.DARK
+                                ThemeMode.DARK -> ThemeMode.SYSTEM
+                            }
+                        )
+                    }
+                )
                 BottomActionPill(
                     icon = Icons.Filled.BookmarkAdd,
                     contentDescription = stringResource(R.string.add_bookmark),
@@ -572,27 +593,6 @@ fun MenuBottomSheet(
                     modifier = Modifier.weight(1f),
                     onClick = onAddSpeedDial
                 )
-                if (isViewingWeb) {
-                    BottomActionPill(
-                        icon = themeIcon,
-                        contentDescription = themeContentDesc,
-                        backgroundColor = themeBg,
-                        borderColor = themeBorder,
-                        iconTint = themeIconTint,
-                        highlightIconOnClick = false,
-                        testTag = "tool_menu_bottom_theme_icon",
-                        modifier = Modifier.weight(1f),
-                        onClick = {
-                            onThemeModeChange(
-                                when (themeMode) {
-                                    ThemeMode.SYSTEM -> ThemeMode.LIGHT
-                                    ThemeMode.LIGHT -> ThemeMode.DARK
-                                    ThemeMode.DARK -> ThemeMode.SYSTEM
-                                }
-                            )
-                        }
-                    )
-                }
                 BottomActionPill(
                     icon = Icons.Filled.Settings,
                     contentDescription = stringResource(R.string.tool_settings),
@@ -693,8 +693,32 @@ private fun formatCompactStat(count: Int): String {
     }
 }
 
-internal const val TOOL_MENU_PILL_UNSELECTED_ALPHA = 0.30f
-internal const val TOOL_MENU_PILL_SELECTED_ALPHA = 0.60f
+internal const val MENU_STAT_PILL_ALPHA = 0.70f
+internal const val TOOL_MENU_PILL_UNSELECTED_ALPHA = 0.20f
+internal const val TOOL_MENU_PILL_SELECTED_ALPHA = 0.50f
+
+internal data class MenuStatPillColors(
+    val background: Color,
+    val border: Color,
+    val foreground: Color
+)
+
+internal fun resolveMenuStatPillColors(
+    baseColor: Color,
+    sheetSurface: Color,
+    alpha: Float = MENU_STAT_PILL_ALPHA
+): MenuStatPillColors {
+    val bg = baseColor.copy(alpha = alpha)
+    val compositedBg = bg.compositeOver(sheetSurface)
+    val whiteContrast = ColorUtils.calculateContrast(Color.White.toArgb(), compositedBg.toArgb())
+    val darkContrast = ColorUtils.calculateContrast(Color(0xFF0F172A).toArgb(), compositedBg.toArgb())
+    val fg = if (whiteContrast >= darkContrast) Color.White else Color(0xFF0F172A)
+    return MenuStatPillColors(
+        background = bg,
+        border = baseColor,
+        foreground = fg
+    )
+}
 
 internal data class ToolMenuPillColors(
     val background: Color,

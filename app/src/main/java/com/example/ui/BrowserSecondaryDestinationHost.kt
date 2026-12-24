@@ -160,6 +160,7 @@ fun BrowserSecondaryDestinationHost(
             onToggleHttpsOnly = { viewModel.setHttpsOnlyMode(it) },
             onToggleForceDarkWeb = { viewModel.setForceDarkWeb(it) },
             onToggleSiteThemeColorBar = { viewModel.setSiteThemeColorBarEnabled(it) },
+            onToggleShowTabPreviews = { viewModel.setShowTabPreviews(it) },
             onTextZoomChange = { viewModel.setTextZoomPercent(it) },
             onWebZoomChange = { viewModel.setWebZoomPercent(it) },
             onTogglePinchToZoom = { viewModel.setPinchToZoomEnabled(it) },

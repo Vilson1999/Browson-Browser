@@ -24,6 +24,7 @@
     <string name="settings_title">Settings</string>
     <string name="settings_account_sync">Device Sync</string>
     <string name="settings_home_screen">Home Screen</string>
+    <string name="settings_ui_and_design">UI and Design</string>
     <string name="settings_appearance">Appearance</string>
     <string name="settings_app_colour">Colour</string>
     <string name="settings_animation_scale">Animation Scale</string>
@@ -96,9 +97,12 @@
     <string name="download_popup_menu_desc">Show popup before downloading files</string>
     <string name="download_section_completed">Downloaded</string>
     <string name="download_open_file">Open file</string>
+    <string name="download_share_file">Share file</string>
     <string name="download_copy_link">Copy link</string>
     <string name="download_share_link">Share link</string>
     <string name="download_retry">Retry</string>
+    <string name="settings_show_tab_preview">Show Tab Preview</string>
+    <string name="settings_show_tab_preview_desc">Show page screenshots in tabs; when off, show website logo or first letter</string>
     <string name="bookmark_copy_link">Copy Link</string>
     <string name="settings_saved_logins">Saved Logins &amp; Sessions</string>
     <string name="popup_blocked_label">Popup blocked</string>
@@ -149,6 +153,7 @@
     <string name="tab_freeze_title">Tab freeze</string>
     <string name="tab_freeze_desc">Pause idle background tabs</string>
     <string name="tab_freeze_timeout_label">Time limit</string>
+    <string name="tab_stopped_label">Stopped</string>
     <string name="adult_warning_title">Adult Content Blocked</string>
     <string name="adult_blocker_title">Adult Blocker</string>
     <string name="adult_blocker_desc">Blocks adult, porn &amp; explicit sites</string>

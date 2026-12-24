@@ -372,10 +372,11 @@ object WebViewSessionBinder {
             )
         }
 
-        fun captureTopPreviewForPage(
+        fun executeSinglePreviewCapture(
             view: WebView?,
-            rawUrl: String?,
-            lockAfterSuccess: Boolean
+            resolvedUrl: String,
+            pageKey: String,
+            captureGen: Long
         ) {
             val wv = view ?: return
             if (session.isDestroyed || tabKey.isBlank()) return
@@ -383,27 +384,13 @@ object WebViewSessionBinder {
             if (liveUi != null && !liveUi.isCurrentCommittedTab(tabKey)) return
             val poolSession = pool.peek(tabKey) ?: return
             if (poolSession !== session || poolSession.isDestroyed || poolSession.webView !== wv) return
+            if (poolSession.previewCaptureGeneration != captureGen) return
             if (poolSession.pageError != null || !poolSession.hasPageCommitted) return
-            if ((poolSession.progress * 100f).toInt() < SystemWebViewEngine.PREVIEW_CAPTURE_MIN_PROGRESS) return
 
-            val resolvedUrl = rawUrl?.takeUnless { isBlankOrAboutBlank(it) }
-                ?: poolSession.currentDisplayUrl.takeUnless { isBlankOrAboutBlank(it) }
-                ?: session.pageUrlRef.get().takeUnless { isBlankOrAboutBlank(it) }
-                ?: return
-            val pageKey = SystemWebViewEngine.normalizePreviewPageKey(resolvedUrl)
-            if (pageKey.isBlank()) return
             val actualWebViewKey = SystemWebViewEngine.normalizePreviewPageKey(wv.url)
             if (actualWebViewKey.isNotBlank() && actualWebViewKey != pageKey) return
 
-            if (poolSession.previewLockedForCurrentPage &&
-                poolSession.previewCapturedPageKey == pageKey &&
-                !poolSession.pendingBackForwardPreviewUpdate
-            ) {
-                return
-            }
-
             val config = cfg()
-            val captureGen = poolSession.previewCaptureGeneration
             val allowPixelCopy = config != null &&
                 config.isScreenActive &&
                 !config.capturePreviewSignal &&
@@ -414,8 +401,8 @@ object WebViewSessionBinder {
 
             SystemWebViewEngine.captureTopTabPreviewBitmap(
                 webView = wv,
-                maxWidthPx = 200,
-                jpegQuality = 40,
+                maxWidthPx = SystemWebViewEngine.PREVIEW_MAX_WIDTH_PX,
+                jpegQuality = SystemWebViewEngine.PREVIEW_JPEG_QUALITY,
                 backgroundColor = config?.webViewBgArgb ?: android.graphics.Color.WHITE,
                 allowPixelCopy = allowPixelCopy,
                 shouldCancel = {
@@ -436,12 +423,52 @@ object WebViewSessionBinder {
                         return@captureTopTabPreviewBitmap
                     }
                     persistent()?.onTabPreviewCapturedForPage(tabKey, pageKey, preview)
-                    poolSession.previewCapturedPageKey = pageKey
-                    poolSession.pendingBackForwardPreviewUpdate = false
-                    poolSession.lastPreviewProgressCaptured = 100
-                    poolSession.previewLockedForCurrentPage = true
                 }
             }
+        }
+
+        fun scheduleSinglePreviewSnapshot(view: WebView?, rawUrl: String?) {
+            val wv = view ?: return
+            if (session.isDestroyed || tabKey.isBlank()) return
+            if (session.pageError != null || !session.hasPageCommitted) return
+            val progressPercent = (session.progress * 100f).toInt()
+            if (progressPercent !in SystemWebViewEngine.PREVIEW_CAPTURE_MIN_PROGRESS..100) return
+
+            val resolvedUrl = rawUrl?.takeUnless { isBlankOrAboutBlank(it) }
+                ?: session.currentDisplayUrl.takeUnless { isBlankOrAboutBlank(it) }
+                ?: session.pageUrlRef.get().takeUnless { isBlankOrAboutBlank(it) }
+                ?: return
+            val pageKey = SystemWebViewEngine.normalizePreviewPageKey(resolvedUrl)
+            if (pageKey.isBlank()) return
+            val actualWebViewKey = SystemWebViewEngine.normalizePreviewPageKey(wv.url)
+            if (actualWebViewKey.isNotBlank() && actualWebViewKey != pageKey) return
+
+            // Single snapshot rule: lock immediately so only 1 snapshot is scheduled/taken per loaded page.
+            if (session.previewLockedForCurrentPage &&
+                session.previewCapturedPageKey == pageKey &&
+                !session.pendingBackForwardPreviewUpdate
+            ) {
+                return
+            }
+
+            if (session.pendingBackForwardPreviewUpdate || session.previewCapturedPageKey != pageKey) {
+                persistent()?.onInvalidateTabPreview(tabKey)
+            }
+            session.previewCapturedPageKey = pageKey
+            session.previewLockedForCurrentPage = true
+            session.pendingBackForwardPreviewUpdate = false
+            session.lastPreviewProgressCaptured = 100
+            val gen = ++session.previewCaptureGeneration
+            wv.postDelayed({
+                if (!session.isDestroyed && session.previewCaptureGeneration == gen) {
+                    executeSinglePreviewCapture(
+                        view = wv,
+                        resolvedUrl = resolvedUrl,
+                        pageKey = pageKey,
+                        captureGen = gen
+                    )
+                }
+            }, SystemWebViewEngine.PREVIEW_CAPTURE_DELAY_MS)
         }
 
         fun injectLoginScriptsAndDetectAutofill(wv: WebView?, targetUrl: String) {
@@ -1180,7 +1207,7 @@ object WebViewSessionBinder {
             // Keep above combined top + bottom chrome height (~117dp) so hiding bars cannot clamp
             // scrollY back to 0 and trigger an immediate hide/show oscillation loop.
             val minScrollYToHidePx = (160f * resources.displayMetrics.density).toInt().coerceAtLeast(240)
-            val pullTriggerPx = (105.6f * resources.displayMetrics.density).coerceAtLeast(158.4f)
+            val pullTriggerPx = (73.92f * resources.displayMetrics.density).coerceAtLeast(110.88f)
             val scrollBarController = WebViewScrollBarController(
                 hideThresholdPx = hideThresholdPx,
                 showThresholdPx = showThresholdPx,
@@ -1294,13 +1321,19 @@ object WebViewSessionBinder {
                             val pullSlopPx = (24f * d).coerceAtLeast(32f)
                             val pulledOffset = ((pullDy - pullSlopPx) * 0.45f).coerceIn(0f, pullTriggerPx * 1.4f)
                             if (pulledOffset >= pullTriggerPx) {
+                                session.isLoading = true
+                                session.progress = 0.08f
+                                session.pageError = null
                                 liveUi?.onPullRefreshTriggeredUi()
                                 session.clearBackForwardPending()
                                 (v as? WebView)?.let { wv ->
-                                    wv.settings.cacheMode = if (liveCfg?.isIncognitoMode == true) {
+                                    val desiredCacheMode = if (liveCfg?.isIncognitoMode == true) {
                                         WebSettings.LOAD_NO_CACHE
                                     } else {
                                         WebSettings.LOAD_DEFAULT
+                                    }
+                                    if (wv.settings.cacheMode != desiredCacheMode) {
+                                        wv.settings.cacheMode = desiredCacheMode
                                     }
                                     if (isBlankOrAboutBlank(wv.url)) {
                                         val targetFallback = liveUi?.currentUrlForSession(session.currentDisplayUrl)
@@ -1495,6 +1528,75 @@ object WebViewSessionBinder {
                 }
             }
 
+            fun applyExternalAppPlan(
+                plan: ExternalAppLaunchPlan,
+                ctx: Context,
+                hostView: WebView?,
+                liveCfg: TabWebViewHostConfig?,
+                refererUrl: String?
+            ): Boolean {
+                if (!plan.shouldOverride) return false
+                fun loadFallbackInWebView(url: String) {
+                    hostView?.let {
+                        SystemWebViewEngine.loadUrlWithPrivacyHeaders(
+                            it,
+                            url,
+                            liveCfg?.antiTrackingStrictEnabled == true,
+                            resolvePreferredColorScheme(liveCfg),
+                            liveCfg?.dataSavingEnabled == true,
+                            referer = refererUrl
+                        )
+                    }
+                }
+                if (plan.blockedMessage != null) {
+                    hostView?.post {
+                        if (!session.isDestroyed && isCurrentTab()) {
+                            AppNotificationBus.show(plan.blockedMessage, isError = true)
+                        }
+                    }
+                    return true
+                }
+                if (plan.launchImmediately && plan.launchIntent != null) {
+                    val launched = ExternalAppLinkHelper.tryLaunchIntent(ctx, plan.launchIntent)
+                    if (!launched) {
+                        val fallback = plan.fallbackWebUrl
+                        if (fallback != null) {
+                            loadFallbackInWebView(fallback)
+                        } else if (plan.notFoundMessage != null) {
+                            hostView?.post {
+                                if (!session.isDestroyed && isCurrentTab()) {
+                                    AppNotificationBus.show(plan.notFoundMessage, isError = true)
+                                }
+                            }
+                        }
+                    }
+                    return true
+                }
+                if (plan.promptAppName != null && plan.launchIntent != null) {
+                    val label = plan.promptAppName
+                    val intent = plan.launchIntent
+                    val fallback = plan.fallbackWebUrl
+                    hostView?.post {
+                        if (!session.isDestroyed && isCurrentTab()) {
+                            ui()?.onExternalAppPromptUi(label, intent, fallback)
+                        }
+                    }
+                    return true
+                }
+                if (plan.fallbackWebUrl != null) {
+                    loadFallbackInWebView(plan.fallbackWebUrl)
+                    return true
+                }
+                if (plan.notFoundMessage != null) {
+                    hostView?.post {
+                        if (!session.isDestroyed && isCurrentTab()) {
+                            AppNotificationBus.show(plan.notFoundMessage, isError = true)
+                        }
+                    }
+                }
+                return true
+            }
+
             fun handleExternalSchemeUrl(
                 targetUri: Uri,
                 rawUrl: String,
@@ -1505,115 +1607,21 @@ object WebViewSessionBinder {
                 liveCfg: TabWebViewHostConfig?
             ): Boolean {
                 val extMode = liveCfg?.externalAppLinkMode ?: ExternalAppLinkMode.ASK
-                if (scheme == "intent") {
-                    val handled = runCatching {
-                        val intent = Intent.parseUri(rawUrl, Intent.URI_INTENT_SCHEME).apply {
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        }
-                        val resolved = intent.resolveActivity(ctx.packageManager)
-                        val fallbackUrl = intent.getStringExtra("browser_fallback_url")
-                        val safeHttpFallback = fallbackUrl?.takeIf {
-                            it.isNotBlank() &&
-                                (it.startsWith("http://", ignoreCase = true) ||
-                                    it.startsWith("https://", ignoreCase = true))
-                        }
-                        if (!hasGesture && safeHttpFallback != null && extMode != ExternalAppLinkMode.OPEN_APP) {
-                            hostView?.let {
-                                SystemWebViewEngine.loadUrlWithPrivacyHeaders(
-                                    it,
-                                    safeHttpFallback,
-                                    liveCfg?.antiTrackingStrictEnabled == true,
-                                    resolvePreferredColorScheme(liveCfg),
-                                    liveCfg?.dataSavingEnabled == true,
-                                    referer = session.pageUrlRef.get()
-                                )
-                            }
-                            true
-                        } else if (resolved != null && resolved.packageName != ctx.packageName) {
-                            when (extMode) {
-                                ExternalAppLinkMode.OPEN_APP -> ctx.startActivity(intent)
-                                ExternalAppLinkMode.BROWSER_ONLY -> {
-                                    if (safeHttpFallback != null) {
-                                        hostView?.let {
-                                            SystemWebViewEngine.loadUrlWithPrivacyHeaders(
-                                                it,
-                                                safeHttpFallback,
-                                                liveCfg?.antiTrackingStrictEnabled == true,
-                                                resolvePreferredColorScheme(liveCfg),
-                                                liveCfg?.dataSavingEnabled == true,
-                                                referer = session.pageUrlRef.get()
-                                            )
-                                        }
-                                    } else {
-                                        AppNotificationBus.show("Blocked external app launch", isError = true)
-                                    }
-                                }
-                                ExternalAppLinkMode.ASK -> {
-                                    val appLabel = runCatching {
-                                        val ai = ctx.packageManager.getApplicationInfo(resolved.packageName, 0)
-                                        ctx.packageManager.getApplicationLabel(ai).toString()
-                                    }.getOrDefault(resolved.packageName)
-                                    hostView?.post {
-                                        if (!session.isDestroyed && isCurrentTab()) {
-                                            ui()?.onExternalAppPromptUi(appLabel, intent)
-                                        }
-                                    }
-                                }
-                            }
-                            true
-                        } else if (safeHttpFallback != null) {
-                            hostView?.let {
-                                SystemWebViewEngine.loadUrlWithPrivacyHeaders(
-                                    it,
-                                    safeHttpFallback,
-                                    liveCfg?.antiTrackingStrictEnabled == true,
-                                    resolvePreferredColorScheme(liveCfg),
-                                    liveCfg?.dataSavingEnabled == true,
-                                    referer = session.pageUrlRef.get()
-                                )
-                            }
-                            true
-                        } else {
-                            false
-                        }
-                    }.getOrDefault(false)
-                    if (handled) return true
-                }
-
-                val launchedOrPrompted = runCatching {
-                    val intent = Intent(Intent.ACTION_VIEW, targetUri).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
-                    val resolved = intent.resolveActivity(ctx.packageManager)
-                    if (resolved != null && resolved.packageName != ctx.packageName) {
-                        when (extMode) {
-                            ExternalAppLinkMode.OPEN_APP -> ctx.startActivity(intent)
-                            ExternalAppLinkMode.BROWSER_ONLY -> AppNotificationBus.show("Blocked external app launch", isError = true)
-                            ExternalAppLinkMode.ASK -> {
-                                val appLabel = runCatching {
-                                    val ai = ctx.packageManager.getApplicationInfo(resolved.packageName, 0)
-                                    ctx.packageManager.getApplicationLabel(ai).toString()
-                                }.getOrDefault(resolved.packageName)
-                                hostView?.post {
-                                    if (!session.isDestroyed && isCurrentTab()) {
-                                        ui()?.onExternalAppPromptUi(appLabel, intent)
-                                    }
-                                }
-                            }
-                        }
-                        true
-                    } else {
-                        false
-                    }
-                }.getOrDefault(false)
-                if (!launchedOrPrompted && hasGesture && scheme.isNotBlank()) {
-                    hostView?.post {
-                        if (!session.isDestroyed && isCurrentTab()) {
-                            AppNotificationBus.show("No app found to open $scheme links", isError = true)
-                        }
-                    }
-                }
-                return true
+                val plan = ExternalAppLinkHelper.planExternalScheme(
+                    context = ctx,
+                    targetUri = targetUri,
+                    rawUrl = rawUrl,
+                    scheme = scheme,
+                    hasGesture = hasGesture,
+                    extMode = extMode
+                )
+                return applyExternalAppPlan(
+                    plan = plan,
+                    ctx = ctx,
+                    hostView = hostView,
+                    liveCfg = liveCfg,
+                    refererUrl = session.pageUrlRef.get()
+                )
             }
 
             webViewClient = object : WebViewClient() {
@@ -1776,6 +1784,25 @@ object WebViewSessionBinder {
                                 }
                                 return true
                             }
+                        }
+                        val appLinkPlan = ExternalAppLinkHelper.planHttpAppLink(
+                            context = ctx,
+                            targetUri = reqUri,
+                            currentPageUrl = currentPageUrl,
+                            extMode = liveCfg?.externalAppLinkMode ?: ExternalAppLinkMode.ASK,
+                            hasGesture = request?.hasGesture() == true,
+                            isMainFrame = isMainFrame,
+                            isHttpRedirect = isHttpRedirect,
+                            preserveAuthOrDownloadUrl = preserveAuthUrl
+                        )
+                        if (appLinkPlan.shouldOverride) {
+                            return applyExternalAppPlan(
+                                plan = appLinkPlan,
+                                ctx = ctx,
+                                hostView = view,
+                                liveCfg = liveCfg,
+                                refererUrl = currentPageUrl
+                            )
                         }
                         return false
                     }
@@ -2416,19 +2443,7 @@ object WebViewSessionBinder {
                         session.previewLockedForCurrentPage = false
                         session.lastPreviewProgressCaptured = 0
                         persistent()?.onInvalidateTabPreview(tabKey)
-                        val gen = ++session.previewCaptureGeneration
-                        view?.postDelayed({
-                            if (!session.isDestroyed &&
-                                session.previewCaptureGeneration == gen &&
-                                (session.progress * 100f).toInt() >= SystemWebViewEngine.PREVIEW_CAPTURE_MIN_PROGRESS
-                            ) {
-                                captureTopPreviewForPage(
-                                    view = view,
-                                    rawUrl = url,
-                                    lockAfterSuccess = true
-                                )
-                            }
-                        }, SystemWebViewEngine.PREVIEW_CAPTURE_DELAY_MS)
+                        scheduleSinglePreviewSnapshot(view = view, rawUrl = url)
                     }
                     if (baseChanged && targetUrl != previousHistoryUrl) {
                         val inYouTube = YouTubeAdBlocker.isYouTubePage(targetUrl)
@@ -2742,33 +2757,7 @@ object WebViewSessionBinder {
                     if (isCurrentTabNow) {
                         injectLoginScriptsAndDetectAutofill(view, targetUrl)
                     }
-                    val finishPageKey = SystemWebViewEngine.normalizePreviewPageKey(targetUrl)
-                    val isFullyLoaded = (session.progress * 100f).toInt() >= SystemWebViewEngine.PREVIEW_CAPTURE_MIN_PROGRESS
-                    if (isFullyLoaded) {
-                        session.lastPreviewProgressCaptured = 100
-                    }
-                    if (isFullyLoaded && (
-                        !session.previewLockedForCurrentPage ||
-                            session.previewCapturedPageKey != finishPageKey ||
-                            session.pendingBackForwardPreviewUpdate
-                        )
-                    ) {
-                        if (session.pendingBackForwardPreviewUpdate || session.previewCapturedPageKey != finishPageKey) {
-                            persistent()?.onInvalidateTabPreview(tabKey)
-                            session.previewCapturedPageKey = null
-                            session.previewLockedForCurrentPage = false
-                        }
-                        val gen = ++session.previewCaptureGeneration
-                        view?.postDelayed({
-                            if (!session.isDestroyed && session.previewCaptureGeneration == gen) {
-                                captureTopPreviewForPage(
-                                    view = view,
-                                    rawUrl = targetUrl,
-                                    lockAfterSuccess = true
-                                )
-                            }
-                        }, SystemWebViewEngine.PREVIEW_CAPTURE_DELAY_MS)
-                    }
+                    scheduleSinglePreviewSnapshot(view = view, rawUrl = targetUrl)
 
                     val incog = liveCfg?.isIncognitoMode == true
                     val smartEnabled = liveCfg?.smartCacheEnabled == true
@@ -3298,35 +3287,14 @@ object WebViewSessionBinder {
                     if (isCurrentTab()) {
                         ui()?.onProgressChangedUi(nextProg, newProgress)
                     }
-                    if (newProgress in SystemWebViewEngine.PREVIEW_CAPTURE_MIN_PROGRESS..100 &&
-                        session.hasPageCommitted &&
-                        session.pageError == null &&
-                        view != null &&
-                        SystemWebViewEngine.shouldCapturePreviewAtProgress(
+                    if (SystemWebViewEngine.shouldCapturePreviewAtProgress(
                             progressPercent = newProgress,
                             lastCapturedProgress = session.lastPreviewProgressCaptured
                         )
                     ) {
-                        val progressUrl = view.url?.takeIf { it.isNotBlank() }
+                        val progressUrl = view?.url?.takeIf { it.isNotBlank() }
                             ?: session.currentDisplayUrl.ifBlank { session.pageUrlRef.get() }
-                        val progressPageKey = SystemWebViewEngine.normalizePreviewPageKey(progressUrl)
-                        if (progressPageKey.isNotBlank() &&
-                            (!session.previewLockedForCurrentPage ||
-                                session.previewCapturedPageKey != progressPageKey ||
-                                session.pendingBackForwardPreviewUpdate)
-                        ) {
-                            session.lastPreviewProgressCaptured = newProgress
-                            val gen = session.previewCaptureGeneration
-                            view.postDelayed({
-                                if (!session.isDestroyed && session.previewCaptureGeneration == gen) {
-                                    captureTopPreviewForPage(
-                                        view = view,
-                                        rawUrl = progressUrl,
-                                        lockAfterSuccess = true
-                                    )
-                                }
-                            }, SystemWebViewEngine.PREVIEW_CAPTURE_DELAY_MS)
-                        }
+                        scheduleSinglePreviewSnapshot(view = view, rawUrl = progressUrl)
                     }
                 }
 

@@ -793,6 +793,11 @@ fun DownloadScreen(
                             cm?.setPrimaryClip(ClipData.newPlainText("Download URL", item.url))
                             AppNotificationBus.show(context.getString(R.string.history_link_copied), sizeScale = 1.3f)
                         },
+                        onShareFile = {
+                            if (!BrowserDownloadManager.shareDownloadedFile(context, item)) {
+                                AppNotificationBus.show("Unable to share ${item.fileName}", isError = true, sizeScale = 1.3f)
+                            }
+                        },
                         onShareLink = {
                             val sendIntent = Intent(Intent.ACTION_SEND).apply {
                                 putExtra(Intent.EXTRA_SUBJECT, item.fileName)
@@ -1028,6 +1033,7 @@ private fun DownloadItemCard(
     onRetry: () -> Unit,
     onOpenFile: () -> Unit,
     onCopyLink: () -> Unit,
+    onShareFile: () -> Unit = {},
     onShareLink: () -> Unit,
     onRefreshLink: () -> Unit = {},
     onVerifyChecksum: () -> Unit = {},
@@ -1241,6 +1247,11 @@ private fun DownloadItemCard(
                                     leadingIcon = { Icon(Icons.AutoMirrored.Filled.OpenInNew, null, Modifier.size(18.dp)) },
                                     onClick = { showItemMenu = false; onOpenFile() }
                                 )
+                                BouncyDropdownMenuItem(
+                                    text = { Text(stringResource(R.string.download_share_file)) },
+                                    leadingIcon = { Icon(Icons.Filled.Share, null, Modifier.size(18.dp)) },
+                                    onClick = { showItemMenu = false; onShareFile() }
+                                )
                             } else {
                                 val isQueued = item.status == DownloadStatus.QUEUED
                                 val isPaused = item.status == DownloadStatus.PAUSED
@@ -1405,11 +1416,13 @@ private fun DownloadItemCard(
                                 leadingIcon = { Icon(Icons.Filled.ContentCopy, null, Modifier.size(18.dp)) },
                                 onClick = { showItemMenu = false; onCopyLink() }
                             )
-                            BouncyDropdownMenuItem(
-                                text = { Text(stringResource(R.string.download_share_link)) },
-                                leadingIcon = { Icon(Icons.Filled.Share, null, Modifier.size(18.dp)) },
-                                onClick = { showItemMenu = false; onShareLink() }
-                            )
+                            if (!isComplete) {
+                                BouncyDropdownMenuItem(
+                                    text = { Text(stringResource(R.string.download_share_link)) },
+                                    leadingIcon = { Icon(Icons.Filled.Share, null, Modifier.size(18.dp)) },
+                                    onClick = { showItemMenu = false; onShareLink() }
+                                )
+                            }
                             BouncyDropdownMenuItem(
                                 text = { Text(stringResource(R.string.action_delete), color = MaterialTheme.colorScheme.error) },
                                 leadingIcon = { Icon(Icons.Filled.Close, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp)) },

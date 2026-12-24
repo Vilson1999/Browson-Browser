@@ -171,8 +171,8 @@ class MaterialExpressiveThemeTest {
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_menu_appearance"))
-        composeRule.onNodeWithTag("settings_menu_appearance").performClick()
+        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_menu_ui_and_design"))
+        composeRule.onNodeWithTag("settings_menu_ui_and_design").performClick()
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("settings_subpage_list").performScrollToNode(hasTestTag("switch_material_design_ui"))

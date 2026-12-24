@@ -6,6 +6,7 @@ import android.app.DownloadManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.ClipData
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -4881,6 +4882,33 @@ class BrowserDownloadManager(
                     true
                 }.getOrDefault(false)
             }
+        }
+
+        fun buildShareFileIntent(context: Context, item: DownloadItem): Intent? {
+            val uri = resolveShareableUri(context, item) ?: return null
+            val mime = resolveMimeType(item.fileName, item.mimeType)
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = mime
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, item.fileName)
+                putExtra(Intent.EXTRA_TITLE, item.fileName)
+                clipData = ClipData.newRawUri(item.fileName, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            return Intent.createChooser(sendIntent, "Share file").apply {
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                if (context !is android.app.Activity) {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            }
+        }
+
+        fun shareDownloadedFile(context: Context, item: DownloadItem): Boolean {
+            val intent = buildShareFileIntent(context, item) ?: return false
+            return runCatching {
+                context.startActivity(intent)
+                true
+            }.getOrDefault(false)
         }
 
         val EXTRA_EXT_TO_MIME: Map<String, String>

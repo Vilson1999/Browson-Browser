@@ -481,45 +481,52 @@ fun AskForDownloadSheet(
                             )
                         }
                         Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = resolvedLocationDisplay,
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = appTheme.onSurface,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.testTag("ask_download_location_text")
-                            )
+                        Text(
+                            text = resolvedLocationDisplay,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = appTheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("ask_download_location_text")
+                        )
+                        Column(
+                            horizontalAlignment = Alignment.End,
+                            modifier = Modifier.padding(start = 4.dp)
+                        ) {
+                            BouncyTextButton(
+                                onClick = onChooseCustomFolder,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("ask_download_choose_location_btn")
+                            ) {
+                                Text(
+                                    text = "Choose",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = appTheme.primary
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Icon(
+                                    imageVector = Icons.Filled.FolderOpen,
+                                    contentDescription = "Choose download location",
+                                    tint = appTheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                             if (availableBytes > 0L) {
                                 Text(
                                     text = "Free: ${BrowserDownloadManager.formatBytes(availableBytes)}",
                                     fontSize = 11.sp,
                                     color = if (isLowStorage) Color(0xFFDC2626) else appTheme.onSurfaceVariant,
-                                    modifier = Modifier.testTag("ask_download_free_space_text")
+                                    modifier = Modifier
+                                        .padding(end = 12.dp, bottom = 2.dp)
+                                        .testTag("ask_download_free_space_text")
                                 )
                             }
-                        }
-                        BouncyTextButton(
-                            onClick = onChooseCustomFolder,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                            modifier = Modifier
-                                .height(48.dp)
-                                .testTag("ask_download_choose_location_btn")
-                        ) {
-                            Text(
-                                text = "Choose",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = appTheme.primary
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Icon(
-                                imageVector = Icons.Filled.FolderOpen,
-                                contentDescription = "Choose download location",
-                                tint = appTheme.primary,
-                                modifier = Modifier.size(18.dp)
-                            )
                         }
                     }
                 }

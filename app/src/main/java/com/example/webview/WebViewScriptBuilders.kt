@@ -604,7 +604,24 @@ internal object WebViewScriptBuilders {
                 var imgEl = el.tagName === 'IMG' ? el : (el.closest ? el.closest('img') : null);
                 var videoEl = el.tagName === 'VIDEO' ? el : (el.closest ? el.closest('video') : null);
                 if (!videoEl && el.parentElement) {
-                    videoEl = el.parentElement.querySelector('video');
+                    var scanNode = el.parentElement;
+                    for (var depth = 0; depth < 4 && scanNode && !videoEl; depth++) {
+                        var candidateVideos = scanNode.querySelectorAll ? scanNode.querySelectorAll('video') : [];
+                        for (var vi = 0; vi < candidateVideos.length; vi++) {
+                            var cv = candidateVideos[vi];
+                            var vr = cv.getBoundingClientRect ? cv.getBoundingClientRect() : null;
+                            if (vr && vr.width > 0 && vr.height > 0 &&
+                                x >= vr.left - 8 && x <= vr.right + 8 &&
+                                y >= vr.top - 8 && y <= vr.bottom + 8) {
+                                videoEl = cv;
+                                break;
+                            }
+                        }
+                        if (!videoEl && depth === 0 && scanNode.querySelector) {
+                            videoEl = scanNode.querySelector('video');
+                        }
+                        scanNode = scanNode.parentElement;
+                    }
                 }
                 var audioEl = el.tagName === 'AUDIO' ? el : (el.closest ? el.closest('audio') : null);
 
@@ -618,7 +635,7 @@ internal object WebViewScriptBuilders {
                         var srcEl = videoEl.querySelector('source[src]');
                         if (srcEl) mediaUrl = srcEl.src || srcEl.getAttribute('src') || '';
                     }
-                    mediaKind = mediaUrl ? 'VIDEO' : 'NONE';
+                    mediaKind = 'VIDEO';
                     altText = videoEl.getAttribute('aria-label') || videoEl.getAttribute('title') || '';
                 } else if (imgEl) {
                     mediaUrl = imgEl.currentSrc || imgEl.src || imgEl.getAttribute('data-src') || '';
@@ -688,13 +705,16 @@ internal object WebViewScriptBuilders {
                 it.startsWith("blob:", ignoreCase = true)
         }
         val resolvedKind = when {
+            jsMediaKind == WebMediaKind.VIDEO -> WebMediaKind.VIDEO
             resolvedMediaUrl == null -> WebMediaKind.NONE
             jsMediaKind != WebMediaKind.NONE -> jsMediaKind
             hitImageUrl != null -> WebMediaKind.IMAGE
             else -> WebMediaKind.NONE
         }
 
-        if (resolvedLinkUrl == null && resolvedMediaUrl == null) return null
+        if (resolvedLinkUrl == null && resolvedMediaUrl == null && resolvedKind != WebMediaKind.VIDEO) {
+            return null
+        }
         return WebLongPressTarget(
             linkUrl = resolvedLinkUrl,
             mediaUrl = resolvedMediaUrl,

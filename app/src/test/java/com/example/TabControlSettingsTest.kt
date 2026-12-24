@@ -18,6 +18,7 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.BrowserPreferencesStore
 import com.example.model.BrowserTab
+import com.example.model.UiDesignTier
 import com.example.ui.BrowserViewModel
 import com.example.ui.ThemeMode
 import com.example.ui.components.TabsBottomSheet
@@ -63,26 +64,41 @@ class TabControlSettingsTest {
     }
 
     @Test
-    fun `smart tab control freezes older tabs and caps live webviews across 15 and 50 open tabs`() {
+    fun `smart tab control applies exact ui tier rules across smooth lite normal balance and high`() {
         val vm = BrowserViewModel()
         vm.navigateToUrl("https://site0.example.com", "Site 0")
-        for (i in 1..49) {
+        for (i in 1..14) {
             vm.openUrlInNewTab("https://site$i.example.com", isIncognito = false)
         }
+        assertEquals(15, vm.uiState.value.tabs.size)
+        assertTrue(vm.uiState.value.smartTabControlEnabled)
 
-        val state = vm.uiState.value
-        assertEquals(50, state.tabs.size)
-        assertTrue(state.smartTabControlEnabled)
-        // Active newest tab is never frozen; 49 older tabs freeze under heavy load (50 tabs)
-        assertFalse(state.activeTabId in state.frozenTabIds)
-        assertEquals(49, state.frozenTabIds.size)
+        val expectedByTier = listOf(
+            UiDesignTier.LITE to (1 to 1),          // Smooth: 1 current + 1 bg, 1 frozen, stop 4th+
+            UiDesignTier.LITE_BALANCE to (2 to 2),  // Lite: 1 current + 2 bg, 2 frozen, stop 6th+
+            UiDesignTier.NORMAL to (3 to 3),        // Normal: 1 current + 3 bg, 3 frozen, stop 8th+
+            UiDesignTier.HIGH_BALANCE to (4 to 4),  // Balance: 1 current + 4 bg, 4 frozen, stop 10th+
+            UiDesignTier.HIGH to (5 to 5)           // High: 1 current + 5 bg, 5 frozen, stop 12th+
+        )
 
-        // Verify TabWebViewPool freezes and evicts older sessions when 15+ tabs are created
+        expectedByTier.forEach { (tier, counts) ->
+            val (bgRunning, frozenCount) = counts
+            val keptCount = 1 + bgRunning + frozenCount
+            vm.setUiDesignTier(tier)
+            val state = vm.uiState.value
+            assertFalse(state.activeTabId in state.frozenTabIds)
+            assertFalse(state.activeTabId in state.stoppedTabIds)
+            assertEquals("Frozen count for ${tier.label}", frozenCount, state.frozenTabIds.size)
+            assertEquals("Stopped count for ${tier.label}", 15 - keptCount, state.stoppedTabIds.size)
+        }
+
+        // Verify TabWebViewPool keeps running + frozen and stops/evicts overflow sessions
         val pool = TabWebViewPool()
-        val first15Ids = state.tabs.take(15).map { it.id }
+        val first15Ids = vm.uiState.value.tabs.map { it.id }
         first15Ids.forEach { id -> pool.getOrCreate(id) { WebView(context) } }
         val newestOf15 = first15Ids.last()
-        val frozen15 = pool.applyTabControlPolicy(
+
+        val frozenNormal = pool.applyTabControlPolicy(
             allWebTabIds = first15Ids,
             activeTabId = newestOf15,
             orderedMruTabIds = first15Ids.asReversed(),
@@ -90,12 +106,18 @@ class TabControlSettingsTest {
             runningTabLimitEnabled = false,
             runningTabLimitCount = 3,
             isViewingWeb = true,
-            isSecondaryScreenOpen = false
+            isSecondaryScreenOpen = false,
+            uiDesignTier = UiDesignTier.NORMAL
         )
-        assertFalse(newestOf15 in frozen15)
-        assertEquals(12, frozen15.size)
-        assertTrue(pool.activeSessionCount <= 3)
+        assertFalse(newestOf15 in frozenNormal)
+        assertEquals(3, frozenNormal.size)
+        assertEquals(8, pool.lastPolicyStoppedTabIds.size)
+        assertEquals(4, pool.runningSessionCount)
+        assertEquals(7, pool.activeSessionCount)
         assertNotNull(pool.get(newestOf15))
+        pool.lastPolicyStoppedTabIds.forEach { stoppedId ->
+            assertEquals(null, pool.peek(stoppedId))
+        }
         pool.destroyAll()
     }
 

@@ -77,7 +77,7 @@ class AnimationSettingsTest {
             ) {
                 SettingsScreen(
                     uiState = state,
-                    initialSubPage = SettingsMenuPage.APPEARANCE,
+                    initialSubPage = SettingsMenuPage.UI_AND_DESIGN,
                     onBack = {},
                     onThemeModeChange = {},
                     onToggleMaterialDesignUi = {},

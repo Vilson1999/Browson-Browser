@@ -86,10 +86,11 @@ class SettingsRedesignTest {
         // All 15 individual setting cards are directly accessible on Settings home screen
         val allMenuTags = listOf(
             "settings_menu_home_screen",
+            "settings_menu_ui_and_design",
+            "settings_menu_appearance",
             "settings_menu_search",
             "settings_menu_accessibility",
             "settings_menu_webpage_zoom",
-            "settings_menu_appearance",
             "settings_menu_tool_menu",
             "settings_menu_toolbar",
             "settings_menu_privacy_dashboard",

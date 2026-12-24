@@ -143,33 +143,39 @@ class PerformanceOptimizationUnitTest {
     }
 
     @Test
-    fun `tab control policy caps live renderer pool tightly for memory efficiency`() {
+    fun `tab control policy caps running frozen and stopped tabs by ui tier`() {
         val ids6 = (1..6).map { "tab-$it" }
-        val plan6 = TabWebViewPool.computeTabControlPolicy(
+        val planNormal6 = TabWebViewPool.computeTabControlPolicy(
             allWebTabIds = ids6,
             activeTabId = "tab-6",
             orderedMruTabIds = ids6.reversed(),
             forcedFrozenTabIds = emptySet(),
             smartTabControlEnabled = true,
             runningTabLimitEnabled = false,
-            runningTabLimitCount = 3
+            runningTabLimitCount = 3,
+            uiDesignTier = com.example.model.UiDesignTier.NORMAL
         )
-        assertTrue(plan6.activeTabIds.contains("tab-6"))
-        assertEquals(6, plan6.activeTabIds.size)
-        assertEquals(6, plan6.maxLivePoolSize)
+        assertTrue(planNormal6.activeTabIds.contains("tab-6"))
+        assertEquals(4, planNormal6.activeTabIds.size)
+        assertEquals(2, planNormal6.frozenTabIds.size)
+        assertEquals(0, planNormal6.stoppedTabIds.size)
+        assertEquals(7, planNormal6.maxLivePoolSize)
 
         val ids12 = (1..12).map { "tab-$it" }
-        val plan12 = TabWebViewPool.computeTabControlPolicy(
+        val planSmooth12 = TabWebViewPool.computeTabControlPolicy(
             allWebTabIds = ids12,
             activeTabId = "tab-12",
             orderedMruTabIds = ids12.reversed(),
             forcedFrozenTabIds = emptySet(),
             smartTabControlEnabled = true,
             runningTabLimitEnabled = false,
-            runningTabLimitCount = 3
+            runningTabLimitCount = 3,
+            uiDesignTier = com.example.model.UiDesignTier.LITE
         )
-        assertEquals(4, plan12.activeTabIds.size)
-        assertEquals(4, plan12.maxLivePoolSize)
+        assertEquals(2, planSmooth12.activeTabIds.size)
+        assertEquals(1, planSmooth12.frozenTabIds.size)
+        assertEquals(9, planSmooth12.stoppedTabIds.size)
+        assertEquals(3, planSmooth12.maxLivePoolSize)
     }
 
     @Test
@@ -219,11 +225,12 @@ class PerformanceOptimizationUnitTest {
     }
 
     @Test
-    fun `smart tab limit scales aggressively for low-ram devices to avoid renderer OOM`() {
-        assertEquals(1, TabWebViewPool.computeSmartTabLimit(totalWebTabs = 8, deviceRamGib = 2.0f))
-        assertEquals(2, TabWebViewPool.computeSmartTabLimit(totalWebTabs = 5, deviceRamGib = 2.0f))
-        assertEquals(8, TabWebViewPool.computeSmartTabLimit(totalWebTabs = 8, deviceRamGib = 8.0f))
-        assertEquals(1, TabWebViewPool.computeSmartTabLimit(totalWebTabs = 30, deviceRamGib = 8.0f))
+    fun `smart tab limit maps each ui tier to expected running tab count`() {
+        assertEquals(2, TabWebViewPool.computeSmartTabLimit(totalWebTabs = 8, uiDesignTier = com.example.model.UiDesignTier.LITE))
+        assertEquals(3, TabWebViewPool.computeSmartTabLimit(totalWebTabs = 8, uiDesignTier = com.example.model.UiDesignTier.LITE_BALANCE))
+        assertEquals(4, TabWebViewPool.computeSmartTabLimit(totalWebTabs = 8, uiDesignTier = com.example.model.UiDesignTier.NORMAL))
+        assertEquals(5, TabWebViewPool.computeSmartTabLimit(totalWebTabs = 8, uiDesignTier = com.example.model.UiDesignTier.HIGH_BALANCE))
+        assertEquals(6, TabWebViewPool.computeSmartTabLimit(totalWebTabs = 8, uiDesignTier = com.example.model.UiDesignTier.HIGH))
     }
 
     @Test

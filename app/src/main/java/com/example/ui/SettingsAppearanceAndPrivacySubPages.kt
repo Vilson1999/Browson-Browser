@@ -45,6 +45,7 @@ import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.ViewStream
 import androidx.compose.material.icons.filled.Visibility
@@ -110,23 +111,17 @@ import com.example.ui.theme.paletteForUiDesignTier
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-internal fun LazyListScope.settingsAppearanceSubPage(
+internal fun LazyListScope.settingsUiAndDesignSubPage(
     uiState: BrowserUiState,
     badgeBgColor: Color,
     onToggleMaterialDesignUi: (Boolean) -> Unit,
-    onThemeModeChange: (ThemeMode) -> Unit,
-    onToggleAmoledMode: (Boolean) -> Unit,
-    onSelectNormalColor: (Long) -> Unit,
-    onResetColor: () -> Unit,
-    onToggleSiteThemeColorBar: (Boolean) -> Unit,
-    onToggleForceDarkWeb: (Boolean) -> Unit,
+    onUiDesignTierChange: (UiDesignTier) -> Unit = {},
     onToggleAnimationsEnabled: (Boolean) -> Unit,
     onToggleReduceAnimations: (Boolean) -> Unit,
     onAnimationScaleChange: (Float) -> Unit,
-    onAnimationTypeChange: (AnimationType) -> Unit,
-    onUiDesignTierChange: (UiDesignTier) -> Unit = {},
-    onToggleFloatingToolbar: (Boolean) -> Unit = {},
-    onToggleFloatingAddressBar: (Boolean) -> Unit = {}
+    onToggleTabAnimation: (Boolean) -> Unit = {},
+    onTabAnimationScaleChange: (Float) -> Unit = {},
+    onAnimationTypeChange: (AnimationType) -> Unit
 ) {
     item {
         SettingsOptionCard {
@@ -147,6 +142,234 @@ internal fun LazyListScope.settingsAppearanceSubPage(
             onSelectTier = onUiDesignTierChange
         )
     }
+    item {
+        val appTheme = LocalAppTheme.current
+        SettingsOptionCard {
+            val animationsEnabled = uiState.animationScale > 0f
+            SettingsIconToggleRow(
+                title = stringResource(R.string.settings_animation_scale),
+                checked = animationsEnabled,
+                onCheckedChange = { enabled ->
+                    onToggleAnimationsEnabled(enabled)
+                    onToggleReduceAnimations(!enabled)
+                },
+                icon = Icons.Filled.Speed,
+                iconTint = Color(0xFF10B981),
+                modifier = Modifier.testTag("toggle_animation_scale")
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .alpha(if (animationsEnabled) 1f else 0.45f)
+                    .testTag("animation_scale_pills_row"),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf("High" to 1f, "Medium" to 0.75f, "Low" to 0.5f, "Smooth" to 0.25f).forEach { (label, scale) ->
+                    val selected = animationsEnabled && abs(uiState.animationScale - scale) < 0.05f
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (selected) appTheme.primary.copy(alpha = 0.18f) else badgeBgColor,
+                        border = BorderStroke(
+                            width = if (selected) 1.5.dp else 1.dp,
+                            color = if (selected) appTheme.primary else appTheme.cardBorder
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(40.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .bouncyClickable {
+                                onAnimationScaleChange(scale)
+                                onToggleReduceAnimations(scale < 0.75f)
+                            }
+                            .testTag("animation_scale_pill_$label")
+                    ) {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = label,
+                                fontSize = 12.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) appTheme.primary else appTheme.onSurface,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+    item {
+        val appTheme = LocalAppTheme.current
+        val isAnimOn = uiState.tabAnimationEnabled
+        val currentScale = uiState.tabAnimationScale.coerceIn(0.25f, 1f)
+        val scaleOptions = listOf(
+            1.0f to "1x",
+            0.75f to "0.75x",
+            0.5f to "0.5x",
+            0.25f to "0.25x"
+        )
+        SettingsOptionCard {
+            SettingsIconToggleRow(
+                title = "Tab switching animation",
+                checked = isAnimOn,
+                onCheckedChange = onToggleTabAnimation,
+                icon = Icons.Filled.SwapHoriz,
+                iconTint = Color(0xFF8B5CF6),
+                modifier = Modifier.testTag("toggle_tab_animation")
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = if (isAnimOn) "Animation speed" else "Off — no animation when switching tabs",
+                fontSize = 12.sp,
+                color = appTheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 46.dp, bottom = 8.dp)
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 46.dp, end = 4.dp, bottom = 4.dp)
+                    .alpha(if (isAnimOn) 1f else 0.45f),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                scaleOptions.forEach { (value, label) ->
+                    val isSelected = abs(currentScale - value) < 0.01f
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (isSelected && isAnimOn) {
+                            appTheme.primary
+                        } else {
+                            appTheme.onSurfaceVariant.copy(alpha = 0.10f)
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (isSelected && isAnimOn) {
+                                appTheme.primary
+                            } else {
+                                appTheme.cardBorder
+                            }
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 38.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .bouncyClickable(enabled = isAnimOn, pressedScale = 0.90f) {
+                                onTabAnimationScaleChange(value)
+                            }
+                            .testTag("tab_anim_scale_${label}")
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                text = label,
+                                fontSize = 12.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isSelected && isAnimOn) {
+                                    Color.White
+                                } else {
+                                    appTheme.onSurface
+                                },
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+    item {
+        val appTheme = LocalAppTheme.current
+        val animationsEnabled = uiState.animationScale > 0f
+        SettingsOptionCard(
+            title = stringResource(R.string.settings_animation_type),
+            modifier = Modifier.testTag("animation_type_menu_header")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .alpha(if (animationsEnabled) 1f else 0.45f),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                AnimationType.entries.forEach { type ->
+                    val selected = animationsEnabled && uiState.animationType == type
+                    val modeIcon = if (type == AnimationType.LITE) Icons.Filled.Bolt else Icons.Filled.AutoAwesome
+                    val modeTint = if (type == AnimationType.LITE) Color(0xFFF59E0B) else Color(0xFF7C3AED)
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (selected) appTheme.primary.copy(alpha = 0.12f) else Color.Transparent,
+                        border = BorderStroke(
+                            width = if (selected) 1.5.dp else 1.dp,
+                            color = if (selected) appTheme.primary else appTheme.cardBorder
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .bouncyClickable(enabled = animationsEnabled, pressedScale = 0.96f) {
+                                onAnimationTypeChange(type)
+                            }
+                            .testTag("animation_type_${type.name.lowercase()}")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            SettingsIconBadge(
+                                icon = modeIcon,
+                                tint = if (selected) appTheme.primary else modeTint,
+                                size = 32.dp,
+                                iconSize = 17.dp,
+                                cornerRadius = 9.dp
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = type.label,
+                                    fontSize = 13.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = appTheme.onSurface
+                                )
+                                Text(
+                                    text = type.summary,
+                                    fontSize = 11.sp,
+                                    color = appTheme.onSurfaceVariant
+                                )
+                            }
+                            if (selected) {
+                                Icon(
+                                    imageVector = Icons.Filled.CheckCircle,
+                                    contentDescription = "Selected",
+                                    tint = appTheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+internal fun LazyListScope.settingsAppearanceSubPage(
+    uiState: BrowserUiState,
+    badgeBgColor: Color,
+    onThemeModeChange: (ThemeMode) -> Unit,
+    onToggleAmoledMode: (Boolean) -> Unit,
+    onSelectNormalColor: (Long) -> Unit,
+    onResetColor: () -> Unit,
+    onToggleSiteThemeColorBar: (Boolean) -> Unit,
+    onToggleShowTabPreviews: (Boolean) -> Unit = {},
+    onToggleForceDarkWeb: (Boolean) -> Unit,
+    onToggleFloatingToolbar: (Boolean) -> Unit = {},
+    onToggleFloatingAddressBar: (Boolean) -> Unit = {}
+) {
     item {
         val appTheme = LocalAppTheme.current
         SettingsOptionCard(title = "Bars & Navigation") {
@@ -325,138 +548,16 @@ internal fun LazyListScope.settingsAppearanceSubPage(
                 icon = Icons.Filled.DarkMode,
                 iconTint = Color(0xFF6366F1)
             )
-        }
-    }
-    item {
-        val appTheme = LocalAppTheme.current
-        SettingsOptionCard {
-            val animationsEnabled = uiState.animationScale > 0f
+            HorizontalDivider(color = appTheme.cardBorder)
             SettingsIconToggleRow(
-                title = stringResource(R.string.settings_animation_scale),
-                checked = animationsEnabled,
-                onCheckedChange = { enabled ->
-                    onToggleAnimationsEnabled(enabled)
-                    onToggleReduceAnimations(!enabled)
-                },
-                icon = Icons.Filled.Speed,
+                title = stringResource(R.string.settings_show_tab_preview),
+                subtitle = stringResource(R.string.settings_show_tab_preview_desc),
+                checked = uiState.showTabPreviews,
+                onCheckedChange = onToggleShowTabPreviews,
+                icon = Icons.Filled.Visibility,
                 iconTint = Color(0xFF10B981),
-                modifier = Modifier.testTag("toggle_animation_scale")
+                modifier = Modifier.testTag("toggle_show_tab_previews")
             )
-            Spacer(modifier = Modifier.height(6.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .alpha(if (animationsEnabled) 1f else 0.45f)
-                    .testTag("animation_scale_pills_row"),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                listOf("High" to 1f, "Medium" to 0.75f, "Low" to 0.5f, "Smooth" to 0.25f).forEach { (label, scale) ->
-                    val selected = animationsEnabled && abs(uiState.animationScale - scale) < 0.05f
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = if (selected) appTheme.primary.copy(alpha = 0.18f) else badgeBgColor,
-                        border = BorderStroke(
-                            width = if (selected) 1.5.dp else 1.dp,
-                            color = if (selected) appTheme.primary else appTheme.cardBorder
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(40.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                            .bouncyClickable {
-                                onAnimationScaleChange(scale)
-                                onToggleReduceAnimations(scale < 0.75f)
-                            }
-                            .testTag("animation_scale_pill_$label")
-                    ) {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = label,
-                                fontSize = 12.sp,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (selected) appTheme.primary else appTheme.onSurface,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-    item {
-        val appTheme = LocalAppTheme.current
-        val animationsEnabled = uiState.animationScale > 0f
-        SettingsOptionCard(
-            title = stringResource(R.string.settings_animation_type),
-            modifier = Modifier.testTag("animation_type_menu_header")
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .alpha(if (animationsEnabled) 1f else 0.45f),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                AnimationType.entries.forEach { type ->
-                    val selected = animationsEnabled && uiState.animationType == type
-                    val modeIcon = if (type == AnimationType.LITE) Icons.Filled.Bolt else Icons.Filled.AutoAwesome
-                    val modeTint = if (type == AnimationType.LITE) Color(0xFFF59E0B) else Color(0xFF7C3AED)
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (selected) appTheme.primary.copy(alpha = 0.12f) else Color.Transparent,
-                        border = BorderStroke(
-                            width = if (selected) 1.5.dp else 1.dp,
-                            color = if (selected) appTheme.primary else appTheme.cardBorder
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .bouncyClickable(enabled = animationsEnabled, pressedScale = 0.96f) {
-                                onAnimationTypeChange(type)
-                            }
-                            .testTag("animation_type_${type.name.lowercase()}")
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            SettingsIconBadge(
-                                icon = modeIcon,
-                                tint = if (selected) appTheme.primary else modeTint,
-                                size = 32.dp,
-                                iconSize = 17.dp,
-                                cornerRadius = 9.dp
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = type.label,
-                                    fontSize = 13.sp,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    color = appTheme.onSurface
-                                )
-                                Text(
-                                    text = type.summary,
-                                    fontSize = 11.sp,
-                                    color = appTheme.onSurfaceVariant
-                                )
-                            }
-                            if (selected) {
-                                Icon(
-                                    imageVector = Icons.Filled.CheckCircle,
-                                    contentDescription = "Selected",
-                                    tint = appTheme.primary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
         }
     }
 }

@@ -57,6 +57,7 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.StopCircle
 import androidx.compose.material.icons.filled.Tab
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -153,6 +154,7 @@ fun TabsBottomSheet(
     modifier: Modifier = Modifier,
     isDarkTheme: Boolean = isSystemInDarkTheme(),
     tabPreviews: Map<String, Bitmap> = emptyMap(),
+    showTabPreviews: Boolean = true,
     closedTabs: List<ClosedTabEntry> = emptyList(),
     onReopenClosedTab: (String) -> Unit = {},
     onClearClosedTabs: () -> Unit = {},
@@ -169,6 +171,7 @@ fun TabsBottomSheet(
     onUngroupTabGroup: (groupName: String) -> Unit = {},
     onCloseTabGroup: (groupName: String) -> Unit = {},
     frozenTabIds: Set<String> = emptySet(),
+    stoppedTabIds: Set<String> = emptySet(),
     smartTabControlEnabled: Boolean = true,
     onToggleSmartTabControl: (Boolean) -> Unit = {},
     runningTabLimitEnabled: Boolean = false,
@@ -702,12 +705,14 @@ fun TabsBottomSheet(
                                     tab = tab,
                                     isSelected = tab.id == activeTabId,
                                     isFrozen = !tab.isHome && tab.url.isNotBlank() && tab.id in frozenTabIds,
+                                    isStopped = !tab.isHome && tab.url.isNotBlank() && tab.id in stoppedTabIds,
                                     isInGroupFolder = true,
                                     isMediaPlaying = tab.id in playingMediaTabIds,
                                     showCenterPlayPause = !tab.isHome && tab.id in playingMediaTabIds,
                                     cardWidth = cardWidth,
                                     cardHeight = cardHeight,
                                     previewBitmap = tabPreviews[tab.id],
+                                    showTabPreviews = showTabPreviews,
                                     isDragging = isBeingDragged,
                                     dragOffsetX = if (isBeingDragged) dragOffsetX else animatedShiftX,
                                     dragOffsetY = if (isBeingDragged) dragOffsetY else 0f,
@@ -802,11 +807,13 @@ fun TabsBottomSheet(
                                             tab = tab,
                                             isSelected = tab.id == activeTabId,
                                             isFrozen = !tab.isHome && tab.url.isNotBlank() && tab.id in frozenTabIds,
+                                            isStopped = !tab.isHome && tab.url.isNotBlank() && tab.id in stoppedTabIds,
                                             isMediaPlaying = tab.id in playingMediaTabIds,
                                             showCenterPlayPause = !tab.isHome && tab.id in playingMediaTabIds,
                                             cardWidth = cardWidth,
                                             cardHeight = cardHeight,
                                             previewBitmap = tabPreviews[tab.id],
+                                            showTabPreviews = showTabPreviews,
                                             isDragging = isBeingDragged,
                                             dragOffsetX = if (isBeingDragged) dragOffsetX else animatedShiftX,
                                             dragOffsetY = if (isBeingDragged) dragOffsetY else 0f,
@@ -863,6 +870,7 @@ fun TabsBottomSheet(
                                             cardWidth = cardWidth,
                                             cardHeight = cardHeight,
                                             tabPreviews = tabPreviews,
+                                            showTabPreviews = showTabPreviews,
                                             isDragging = isBeingDragged,
                                             dragOffsetX = if (isBeingDragged) dragOffsetX else animatedShiftX,
                                             dragOffsetY = if (isBeingDragged) dragOffsetY else 0f,
@@ -1284,6 +1292,7 @@ private fun TabGroupFolderCard(
     cardWidth: Dp,
     cardHeight: Dp,
     tabPreviews: Map<String, Bitmap>,
+    showTabPreviews: Boolean = true,
     isDragging: Boolean = false,
     dragOffsetX: Float = 0f,
     dragOffsetY: Float = 0f,
@@ -1539,6 +1548,7 @@ private fun TabGroupFolderCard(
                                         FolderMiniTabSlot(
                                             tab = miniTab,
                                             previewBitmap = miniTab?.let { tabPreviews[it.id] },
+                                            showTabPreviews = showTabPreviews,
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .fillMaxHeight()
@@ -1593,6 +1603,7 @@ private fun TabGroupFolderCard(
 private fun FolderMiniTabSlot(
     tab: BrowserTab?,
     previewBitmap: Bitmap?,
+    showTabPreviews: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val appTheme = LocalAppTheme.current
@@ -1608,8 +1619,8 @@ private fun FolderMiniTabSlot(
         return
     }
 
-    val imageBitmap = remember(previewBitmap) {
-        if (previewBitmap != null && !previewBitmap.isRecycled) {
+    val imageBitmap = remember(previewBitmap, showTabPreviews) {
+        if (showTabPreviews && previewBitmap != null && !previewBitmap.isRecycled) {
             runCatching { previewBitmap.asImageBitmap() }.getOrNull()
         } else {
             null
@@ -1633,7 +1644,7 @@ private fun FolderMiniTabSlot(
                     contentDescription = label,
                     contentScale = ContentScale.Crop,
                     alignment = Alignment.TopCenter,
-                    filterQuality = FilterQuality.Low,
+                    filterQuality = FilterQuality.Medium,
                     modifier = Modifier.fillMaxSize()
                 )
                 Box(
@@ -1669,21 +1680,13 @@ private fun FolderMiniTabSlot(
                         modifier = Modifier.size(16.dp)
                     )
                 } else {
-                    FaviconImage(
-                        url = faviconForUrl(tab.url),
-                        contentDescription = null,
-                        fallbackText = tab.title,
-                        fallbackColor = Color.Transparent,
-                        iconSize = 18.dp,
-                        modifier = Modifier.clip(RoundedCornerShape(4.dp)),
-                        fallback = {
-                            Icon(
-                                imageVector = Icons.Filled.Language,
-                                contentDescription = null,
-                                tint = appTheme.primary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
+                    TabWebsiteLogo(
+                        tab = tab,
+                        domain = domain,
+                        size = if (showTabPreviews) 18.dp else 26.dp,
+                        cornerRadius = if (showTabPreviews) 5.dp else 7.dp,
+                        fontSize = if (showTabPreviews) 10.sp else 13.sp,
+                        accentColor = appTheme.primary
                     )
                 }
                 Spacer(modifier = Modifier.height(3.dp))
@@ -1801,12 +1804,14 @@ private fun TabPosterView(
     tab: BrowserTab,
     isSelected: Boolean,
     isFrozen: Boolean = false,
+    isStopped: Boolean = false,
     isInGroupFolder: Boolean = false,
     isMediaPlaying: Boolean = false,
     showCenterPlayPause: Boolean = false,
     cardWidth: Dp,
     cardHeight: Dp,
     previewBitmap: Bitmap?,
+    showTabPreviews: Boolean = true,
     isDragging: Boolean = false,
     dragOffsetX: Float = 0f,
     dragOffsetY: Float = 0f,
@@ -2219,7 +2224,13 @@ private fun TabPosterView(
                             if (tab.isHome || tab.url.isBlank()) {
                                 HomeScreenPreview()
                             } else {
-                                WebsitePreview(tab = tab, previewBitmap = previewBitmap, isFrozen = isFrozen)
+                                WebsitePreview(
+                                    tab = tab,
+                                    previewBitmap = previewBitmap,
+                                    showTabPreviews = showTabPreviews,
+                                    isFrozen = isFrozen,
+                                    isStopped = isStopped
+                                )
                             }
                             if (showCenterPlayPause) {
                                 Surface(
@@ -2363,16 +2374,100 @@ private fun HomeScreenPreview() {
     }
 }
 
+private val TAB_LOGO_BADGE_COLORS = listOf(
+    Color(0xFF2563EB),
+    Color(0xFF7C3AED),
+    Color(0xFFDB2777),
+    Color(0xFFEA580C),
+    Color(0xFF0D9488),
+    Color(0xFF16A34A),
+    Color(0xFF4F46E5),
+    Color(0xFFDC2626)
+)
+
+internal fun resolveTabDomainInitial(url: String, title: String = ""): String {
+    val cleanDomain = extractDomain(url)
+        .trim()
+        .removePrefix("www.")
+    val candidate = cleanDomain.firstOrNull { it.isLetterOrDigit() }
+        ?: title.trim().firstOrNull { it.isLetterOrDigit() }
+        ?: 'W'
+    return candidate.uppercaseChar().toString()
+}
+
+private fun resolveTabLogoBadgeColor(domainKey: String, fallback: Color): Color {
+    val normalized = domainKey.trim().lowercase()
+    if (normalized.isEmpty()) return fallback
+    val index = (normalized.hashCode() and Int.MAX_VALUE) % TAB_LOGO_BADGE_COLORS.size
+    return TAB_LOGO_BADGE_COLORS[index]
+}
+
+@Composable
+private fun TabWebsiteLogo(
+    tab: BrowserTab,
+    domain: String,
+    size: Dp,
+    cornerRadius: Dp,
+    fontSize: androidx.compose.ui.unit.TextUnit,
+    accentColor: Color,
+    modifier: Modifier = Modifier
+) {
+    val initial = remember(tab.url, tab.title) { resolveTabDomainInitial(tab.url, tab.title) }
+    val badgeColor = remember(domain, accentColor) { resolveTabLogoBadgeColor(domain, accentColor) }
+    val isHttpUrl = tab.url.startsWith("http://", ignoreCase = true) ||
+        tab.url.startsWith("https://", ignoreCase = true)
+
+    val letterFallback: @Composable () -> Unit = {
+        Box(
+            modifier = Modifier
+                .size(size)
+                .clip(RoundedCornerShape(cornerRadius))
+                .background(badgeColor)
+                .testTag("tab_logo_fallback_${tab.id}"),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = initial,
+                fontSize = fontSize,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+                maxLines = 1
+            )
+        }
+    }
+
+    if (isHttpUrl) {
+        FaviconImage(
+            url = faviconForUrl(tab.url, sizePx = 128),
+            contentDescription = "${domain.ifBlank { tab.title }} logo",
+            fallbackText = initial,
+            fallbackColor = badgeColor,
+            iconSize = size,
+            fallbackCornerRadius = cornerRadius,
+            modifier = modifier
+                .clip(RoundedCornerShape(cornerRadius))
+                .testTag("tab_logo_icon_${tab.id}"),
+            fallback = letterFallback
+        )
+    } else {
+        Box(modifier = modifier.testTag("tab_logo_icon_${tab.id}")) {
+            letterFallback()
+        }
+    }
+}
+
 @Composable
 private fun WebsitePreview(
     tab: BrowserTab,
     previewBitmap: Bitmap? = null,
-    isFrozen: Boolean = false
+    showTabPreviews: Boolean = true,
+    isFrozen: Boolean = false,
+    isStopped: Boolean = false
 ) {
     val appTheme = LocalAppTheme.current
     val domain = extractDomain(tab.url).ifBlank { tab.title }
-    val imageBitmap = remember(previewBitmap) {
-        if (previewBitmap != null && !previewBitmap.isRecycled) {
+    val imageBitmap = remember(previewBitmap, showTabPreviews) {
+        if (showTabPreviews && previewBitmap != null && !previewBitmap.isRecycled) {
             runCatching { previewBitmap.asImageBitmap() }.getOrNull()
         } else {
             null
@@ -2391,7 +2486,7 @@ private fun WebsitePreview(
                 contentDescription = "${tab.title.ifBlank { domain }} page preview",
                 contentScale = ContentScale.Crop,
                 alignment = Alignment.TopCenter,
-                filterQuality = FilterQuality.Low,
+                filterQuality = FilterQuality.Medium,
                 modifier = Modifier
                     .fillMaxSize()
                     .testTag("tab_preview_image_${tab.id}")
@@ -2400,7 +2495,7 @@ private fun WebsitePreview(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(8.dp),
+                    .padding(10.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Column(
@@ -2413,31 +2508,23 @@ private fun WebsitePreview(
                             contentDescription = stringResource(R.string.home_label),
                             tint = appTheme.primary,
                             modifier = Modifier
-                                .size(26.dp)
+                                .size(if (showTabPreviews) 26.dp else 44.dp)
                                 .testTag("tab_preview_home_icon_${tab.id}")
                         )
                     } else {
-                        FaviconImage(
-                            url = faviconForUrl(tab.url),
-                            contentDescription = null,
-                            fallbackText = tab.title,
-                            fallbackColor = Color.Transparent,
-                            iconSize = 26.dp,
-                            modifier = Modifier.clip(RoundedCornerShape(6.dp)),
-                            fallback = {
-                                Icon(
-                                    Icons.Filled.Language,
-                                    contentDescription = null,
-                                    tint = appTheme.primary,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
+                        TabWebsiteLogo(
+                            tab = tab,
+                            domain = domain,
+                            size = if (showTabPreviews) 34.dp else 62.dp,
+                            cornerRadius = if (showTabPreviews) 9.dp else 16.dp,
+                            fontSize = if (showTabPreviews) 16.sp else 28.sp,
+                            accentColor = appTheme.primary
                         )
                     }
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(if (showTabPreviews) 6.dp else 10.dp))
                     Text(
-                        text = tab.title.ifEmpty { domain },
-                        fontSize = 11.sp,
+                        text = if (showTabPreviews) tab.title.ifEmpty { domain } else domain.ifEmpty { tab.title },
+                        fontSize = if (showTabPreviews) 11.sp else 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = appTheme.onSurface,
                         maxLines = 2,
@@ -2469,6 +2556,34 @@ private fun WebsitePreview(
                     )
                     Text(
                         text = "Frozen",
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White
+                    )
+                }
+            }
+        } else if (isStopped) {
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = Color.Black.copy(alpha = 0.68f),
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(6.dp)
+                    .testTag("tab_stopped_badge_${tab.id}")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.StopCircle,
+                        contentDescription = stringResource(R.string.tab_stopped_label),
+                        tint = Color(0xFFFCA5A5),
+                        modifier = Modifier.size(10.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.tab_stopped_label),
                         fontSize = 9.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = Color.White

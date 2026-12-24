@@ -28,17 +28,17 @@ class DownloadImprovementsRound2UnitTest {
 
     @Test
     fun `bandwidth limiter sanitizes and formats speed presets`() {
-        assertEquals(listOf(0, 512, 1024, 2048, 5120, 20), DownloadBandwidthLimiter.SPEED_LIMIT_OPTIONS_KBPS)
-        assertEquals(20, DownloadBandwidthLimiter.SPEED_LIMIT_OPTIONS_KBPS.last())
+        assertEquals(listOf(0, 512, 1024, 2048, 5120, 16), DownloadBandwidthLimiter.SPEED_LIMIT_OPTIONS_KBPS)
+        assertEquals(16, DownloadBandwidthLimiter.SPEED_LIMIT_OPTIONS_KBPS.last())
         assertEquals(0, DownloadBandwidthLimiter.sanitizeKbps(0))
         assertEquals(0, DownloadBandwidthLimiter.sanitizeKbps(-256))
-        assertEquals(20, DownloadBandwidthLimiter.sanitizeKbps(20))
+        assertEquals(16, DownloadBandwidthLimiter.sanitizeKbps(16))
         assertEquals(64, DownloadBandwidthLimiter.sanitizeKbps(32))
         assertEquals(1024, DownloadBandwidthLimiter.sanitizeKbps(1024))
         assertEquals(102_400, DownloadBandwidthLimiter.sanitizeKbps(500_000))
 
         assertEquals(0L, DownloadBandwidthLimiter.kbpsToBytesPerSec(0))
-        assertEquals(20L * 1024L, DownloadBandwidthLimiter.kbpsToBytesPerSec(20))
+        assertEquals(16L * 1024L, DownloadBandwidthLimiter.kbpsToBytesPerSec(16))
         assertEquals(512L * 1024L, DownloadBandwidthLimiter.kbpsToBytesPerSec(512))
         assertEquals(2048L * 1024L, DownloadBandwidthLimiter.kbpsToBytesPerSec(2048))
 
@@ -47,7 +47,7 @@ class DownloadImprovementsRound2UnitTest {
         assertEquals("1 MB/s", DownloadBandwidthLimiter.formatLimitLabel(1024))
         assertEquals("2 MB/s", DownloadBandwidthLimiter.formatLimitLabel(2048))
         assertEquals("5 MB/s", DownloadBandwidthLimiter.formatLimitLabel(5120))
-        assertEquals("Turtle Mode", DownloadBandwidthLimiter.formatLimitLabel(20))
+        assertEquals("Turtle Mode", DownloadBandwidthLimiter.formatLimitLabel(16))
 
         assertEquals(2 * 1024, DownloadBandwidthLimiter.readChunkBytes(turtleEnabled = true))
         assertEquals(64 * 1024, DownloadBandwidthLimiter.readChunkBytes(turtleEnabled = false))
@@ -96,11 +96,11 @@ class DownloadImprovementsRound2UnitTest {
             initialKbps = DownloadBandwidthLimiter.TURTLE_MODE_KBPS,
             nanoClock = { virtualClock.get() }
         )
-        // Consume ~20 KB on file A (1000 ms worth of tokens at 20 KB/s).
-        fileALimiter.reserveDelayMs(20 * 1024)
+        // Consume ~16 KB on file A (1000 ms worth of tokens at 16 KB/s).
+        fileALimiter.reserveDelayMs(16 * 1024)
         val fileANextDelay = fileALimiter.reserveDelayMs(2 * 1024)
-        assertTrue("File A should be delayed after consuming 20 KB/s budget", fileANextDelay >= 700L)
-        // File B has its own separate 20 KB/s budget and should not be delayed by file A.
+        assertTrue("File A should be delayed after consuming 16 KB/s budget", fileANextDelay >= 700L)
+        // File B has its own separate 16 KB/s budget and should not be delayed by file A.
         val fileBFirstDelay = fileBLimiter.reserveDelayMs(2 * 1024)
         assertEquals(0L, fileBFirstDelay)
     }

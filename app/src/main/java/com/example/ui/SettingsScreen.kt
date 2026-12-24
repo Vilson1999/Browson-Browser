@@ -39,6 +39,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -89,17 +90,22 @@ import com.example.ui.components.BrowserWindowWidthClass
 import com.example.ui.components.LiteTopAppBar
 import com.example.ui.components.MediaGrabberAddSiteDialog
 import com.example.ui.components.PredictiveBackSurface
+import com.example.ui.components.SettingsSearchEntry
+import com.example.ui.components.SettingsSearchTargetType
+import com.example.ui.components.SettingsSearchTopBar
 import com.example.ui.components.adaptiveMaxContentWidth
 import com.example.ui.components.computeWindowWidthClass
 import com.example.ui.components.settingsAutoBackupSection
 import com.example.ui.components.settingsRootItems
+import com.example.ui.components.settingsSearchResultItems
 import com.example.ui.theme.LocalAppTheme
 
 enum class SettingsMenuPage(val titleResId: Int) {
     ACCOUNT_SYNC(R.string.settings_account_sync),
     HOME_SCREEN(R.string.settings_home_screen),
-    SEARCH(R.string.settings_search_engine),
+    UI_AND_DESIGN(R.string.settings_ui_and_design),
     APPEARANCE(R.string.settings_appearance),
+    SEARCH(R.string.settings_search_engine),
     WALLPAPER(R.string.settings_wallpaper),
     TOOL_MENU(R.string.settings_tool_menu),
     TOOLBAR(R.string.settings_toolbar),
@@ -169,6 +175,7 @@ fun SettingsScreen(
     onToggleHttpsOnly: (Boolean) -> Unit,
     onToggleForceDarkWeb: (Boolean) -> Unit,
     onToggleSiteThemeColorBar: (Boolean) -> Unit = {},
+    onToggleShowTabPreviews: (Boolean) -> Unit = {},
     onTextZoomChange: (Int) -> Unit,
     onWebZoomChange: (Int) -> Unit = {},
     onTogglePinchToZoom: (Boolean) -> Unit = {},
@@ -316,6 +323,38 @@ fun SettingsScreen(
     var deviceSyncNameInput by remember { mutableStateOf("") }
     var showDeviceSyncQrScanner by remember { mutableStateOf(false) }
     var showMediaFolderAddDialogFor by remember { mutableStateOf<SettingsMenuPage?>(null) }
+    var isSearchingSettings by rememberSaveable { mutableStateOf(false) }
+    var settingsSearchQuery by rememberSaveable { mutableStateOf("") }
+
+    fun handleSearchResultSelected(entry: SettingsSearchEntry) {
+        isSearchingSettings = false
+        settingsSearchQuery = ""
+        when (entry.targetType) {
+            SettingsSearchTargetType.BOOKMARKS -> onOpenBookmarks()
+            SettingsSearchTargetType.PRIVACY_DASHBOARD -> onOpenPrivacyDashboard()
+            SettingsSearchTargetType.SAVED_LOGINS -> {
+                onRequireSavedLoginAuth?.invoke { currentSubPage = SettingsMenuPage.SAVED_LOGINS }
+                    ?: run { currentSubPage = SettingsMenuPage.SAVED_LOGINS }
+            }
+            SettingsSearchTargetType.SUB_PAGE -> entry.targetPage?.let { currentSubPage = it }
+        }
+    }
+    var isSearchingSettings by rememberSaveable { mutableStateOf(false) }
+    var settingsSearchQuery by rememberSaveable { mutableStateOf("") }
+
+    fun handleSearchResultSelected(entry: SettingsSearchEntry) {
+        isSearchingSettings = false
+        settingsSearchQuery = ""
+        when (entry.targetType) {
+            SettingsSearchTargetType.BOOKMARKS -> onOpenBookmarks()
+            SettingsSearchTargetType.PRIVACY_DASHBOARD -> onOpenPrivacyDashboard()
+            SettingsSearchTargetType.SAVED_LOGINS -> {
+                onRequireSavedLoginAuth?.invoke { currentSubPage = SettingsMenuPage.SAVED_LOGINS }
+                    ?: run { currentSubPage = SettingsMenuPage.SAVED_LOGINS }
+            }
+            SettingsSearchTargetType.SUB_PAGE -> entry.targetPage?.let { currentSubPage = it }
+        }
+    }
 
     fun parentSubPageFor(page: SettingsMenuPage?): SettingsMenuPage? = when (page) {
         SettingsMenuPage.WALLPAPER -> SettingsMenuPage.HOME_SCREEN
@@ -362,6 +401,10 @@ fun SettingsScreen(
                 encryptedLoginPassphrase = ""
             }
             currentSubPage != null -> handleSubPageBack(currentSubPage)
+            isSearchingSettings -> {
+                isSearchingSettings = false
+                settingsSearchQuery = ""
+            }
             else -> onBack()
         }
     }
@@ -470,11 +513,21 @@ fun SettingsScreen(
                 onToggleHideToolbarOnScroll = onToggleHideToolbarOnScroll,
                 onOpenWallpaperFolder = { currentSubPage = SettingsMenuPage.WALLPAPER }
             )
-            SettingsMenuPage.APPEARANCE -> settingsAppearanceSubPage(
+            SettingsMenuPage.UI_AND_DESIGN -> settingsUiAndDesignSubPage(
                 uiState = uiState,
                 badgeBgColor = badgeBgColor,
                 onToggleMaterialDesignUi = onToggleMaterialDesignUi,
                 onUiDesignTierChange = onUiDesignTierChange,
+                onToggleAnimationsEnabled = onToggleAnimationsEnabled,
+                onToggleReduceAnimations = onToggleReduceAnimations,
+                onAnimationScaleChange = onAnimationScaleChange,
+                onToggleTabAnimation = onToggleTabAnimation,
+                onTabAnimationScaleChange = onTabAnimationScaleChange,
+                onAnimationTypeChange = onAnimationTypeChange
+            )
+            SettingsMenuPage.APPEARANCE -> settingsAppearanceSubPage(
+                uiState = uiState,
+                badgeBgColor = badgeBgColor,
                 onToggleFloatingToolbar = onToggleFloatingToolbar,
                 onToggleFloatingAddressBar = onToggleFloatingAddressBar,
                 onThemeModeChange = onThemeModeChange,
@@ -482,11 +535,8 @@ fun SettingsScreen(
                 onSelectNormalColor = onSelectNormalColor,
                 onResetColor = onResetColor,
                 onToggleSiteThemeColorBar = onToggleSiteThemeColorBar,
-                onToggleForceDarkWeb = onToggleForceDarkWeb,
-                onToggleAnimationsEnabled = onToggleAnimationsEnabled,
-                onToggleReduceAnimations = onToggleReduceAnimations,
-                onAnimationScaleChange = onAnimationScaleChange,
-                onAnimationTypeChange = onAnimationTypeChange
+                onToggleShowTabPreviews = onToggleShowTabPreviews,
+                onToggleForceDarkWeb = onToggleForceDarkWeb
             )
             SettingsMenuPage.WALLPAPER -> settingsWallpaperSubPage(
                 uiState = uiState,
@@ -517,9 +567,7 @@ fun SettingsScreen(
                 onRunningTabLimitCountChange = onRunningTabLimitCountChange,
                 onToggleTabGrouping = onToggleTabGrouping,
                 onToggleTabFreeze = onToggleTabFreeze,
-                onTabFreezeTimeoutMinutesChange = onTabFreezeTimeoutMinutesChange,
-                onToggleTabAnimation = onToggleTabAnimation,
-                onTabAnimationScaleChange = onTabAnimationScaleChange
+                onTabFreezeTimeoutMinutesChange = onTabFreezeTimeoutMinutesChange
             )
             SettingsMenuPage.DOWNLOAD_MANAGER -> settingsDownloadManagerSubPage(
                 context = context,
@@ -760,12 +808,38 @@ fun SettingsScreen(
                             .fillMaxHeight()
                             .background(appTheme.background)
                     ) {
-                        LiteTopAppBar(
-                            title = stringResource(R.string.settings_title),
-                            onBack = onBack,
-                            backContentDescription = stringResource(R.string.nav_back),
-                            backButtonTestTag = "settings_back_button"
-                        )
+                        if (isSearchingSettings) {
+                            SettingsSearchTopBar(
+                                query = settingsSearchQuery,
+                                onQueryChange = { settingsSearchQuery = it },
+                                onClose = {
+                                    isSearchingSettings = false
+                                    settingsSearchQuery = ""
+                                }
+                            )
+                        } else {
+                            LiteTopAppBar(
+                                title = stringResource(R.string.settings_title),
+                                onBack = onBack,
+                                backContentDescription = stringResource(R.string.nav_back),
+                                backButtonTestTag = "settings_back_button",
+                                actions = {
+                                    BouncyIconButton(
+                                        onClick = { isSearchingSettings = true },
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("settings_search_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Search,
+                                            contentDescription = "Search settings",
+                                            tint = appTheme.onSurface,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                }
+                            )
+                        }
                         LazyColumn(
                             state = rootListState,
                             modifier = Modifier
@@ -774,15 +848,22 @@ fun SettingsScreen(
                             contentPadding = PaddingValues(start = 14.dp, top = 12.dp, end = 14.dp, bottom = 12.dp + navBottomPadding),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            settingsRootItems(
-                                uiState = uiState,
-                                blockerState = blockerState,
-                                onOpenSubPage = { page -> currentSubPage = page },
-                                onOpenBookmarks = onOpenBookmarks,
-                                onOpenPrivacyDashboard = onOpenPrivacyDashboard,
-                                onRequireSavedLoginAuth = onRequireSavedLoginAuth,
-                                syncState = syncState
-                            )
+                            if (isSearchingSettings) {
+                                settingsSearchResultItems(
+                                    query = settingsSearchQuery,
+                                    onSelectResult = ::handleSearchResultSelected
+                                )
+                            } else {
+                                settingsRootItems(
+                                    uiState = uiState,
+                                    blockerState = blockerState,
+                                    onOpenSubPage = { page -> currentSubPage = page },
+                                    onOpenBookmarks = onOpenBookmarks,
+                                    onOpenPrivacyDashboard = onOpenPrivacyDashboard,
+                                    onRequireSavedLoginAuth = onRequireSavedLoginAuth,
+                                    syncState = syncState
+                                )
+                            }
                         }
                     }
 
@@ -904,20 +985,48 @@ fun SettingsScreen(
                         containerColor = appTheme.background,
                         contentWindowInsets = WindowInsets(0),
                         topBar = {
-                            LiteTopAppBar(
-                                title = topBarTitle,
-                                onBack = {
-                                    if (targetPage != null) {
-                                        if (currentSubPage == targetPage) {
-                                            handleSubPageBack(targetPage)
-                                        }
-                                    } else if (currentSubPage == null) {
-                                        onBack()
+                            if (targetPage == null && isSearchingSettings) {
+                                SettingsSearchTopBar(
+                                    query = settingsSearchQuery,
+                                    onQueryChange = { settingsSearchQuery = it },
+                                    onClose = {
+                                        isSearchingSettings = false
+                                        settingsSearchQuery = ""
                                     }
-                                },
-                                backContentDescription = backDesc,
-                                backButtonTestTag = backTag
-                            )
+                                )
+                            } else {
+                                LiteTopAppBar(
+                                    title = topBarTitle,
+                                    onBack = {
+                                        if (targetPage != null) {
+                                            if (currentSubPage == targetPage) {
+                                                handleSubPageBack(targetPage)
+                                            }
+                                        } else if (currentSubPage == null) {
+                                            onBack()
+                                        }
+                                    },
+                                    backContentDescription = backDesc,
+                                    backButtonTestTag = backTag,
+                                    actions = {
+                                        if (targetPage == null) {
+                                            BouncyIconButton(
+                                                onClick = { isSearchingSettings = true },
+                                                modifier = Modifier
+                                                    .size(48.dp)
+                                                    .testTag("settings_search_button")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Search,
+                                                    contentDescription = "Search settings",
+                                                    tint = appTheme.onSurface,
+                                                    modifier = Modifier.size(22.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                )
+                            }
                         },
                         floatingActionButton = {
                             MediaFolderFloatingAddButton(
@@ -942,15 +1051,22 @@ fun SettingsScreen(
                                     contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 12.dp + navBottomPadding),
                                     verticalArrangement = Arrangement.spacedBy(11.dp)
                                 ) {
-                                    settingsRootItems(
-                                        uiState = uiState,
-                                        blockerState = blockerState,
-                                        onOpenSubPage = { page -> currentSubPage = page },
-                                        onOpenBookmarks = onOpenBookmarks,
-                                        onOpenPrivacyDashboard = onOpenPrivacyDashboard,
-                                        onRequireSavedLoginAuth = onRequireSavedLoginAuth,
-                                        syncState = syncState
-                                    )
+                                    if (isSearchingSettings) {
+                                        settingsSearchResultItems(
+                                            query = settingsSearchQuery,
+                                            onSelectResult = ::handleSearchResultSelected
+                                        )
+                                    } else {
+                                        settingsRootItems(
+                                            uiState = uiState,
+                                            blockerState = blockerState,
+                                            onOpenSubPage = { page -> currentSubPage = page },
+                                            onOpenBookmarks = onOpenBookmarks,
+                                            onOpenPrivacyDashboard = onOpenPrivacyDashboard,
+                                            onRequireSavedLoginAuth = onRequireSavedLoginAuth,
+                                            syncState = syncState
+                                        )
+                                    }
                                 }
                             } else {
                                 LazyColumn(

@@ -551,16 +551,20 @@ class DesktopAndTabPreviewTest {
     }
 
     @Test
-    fun `shouldCapturePreviewAtProgress only triggers once at or above 99 percent`() {
-        assertEquals(99, SystemWebViewEngine.PREVIEW_CAPTURE_MIN_PROGRESS)
-        assertEquals(1000L, SystemWebViewEngine.PREVIEW_CAPTURE_DELAY_MS)
+    fun `shouldCapturePreviewAtProgress only triggers once around 98 percent at medium quality`() {
+        assertEquals(97, SystemWebViewEngine.PREVIEW_CAPTURE_MIN_PROGRESS)
+        assertEquals(80L, SystemWebViewEngine.PREVIEW_CAPTURE_DELAY_MS)
+        assertEquals(360, SystemWebViewEngine.PREVIEW_MAX_WIDTH_PX)
+        assertEquals(72, SystemWebViewEngine.PREVIEW_JPEG_QUALITY)
         assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(0, 0))
         assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(50, 0))
         assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(80, 0))
-        assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(98, 0))
+        assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(96, 0))
+        assertTrue(SystemWebViewEngine.shouldCapturePreviewAtProgress(97, 0))
+        assertTrue(SystemWebViewEngine.shouldCapturePreviewAtProgress(98, 0))
         assertTrue(SystemWebViewEngine.shouldCapturePreviewAtProgress(99, 0))
-        assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(99, 99))
-        assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(100, 99))
+        assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(97, 97))
+        assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(100, 97))
         assertTrue(SystemWebViewEngine.shouldCapturePreviewAtProgress(100, 0))
         assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(100, 100))
     }

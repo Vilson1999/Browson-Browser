@@ -13,6 +13,7 @@ import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewDatabase
 import com.example.blocker.ContentBlockerEngine
+import com.example.model.UiDesignTier
 import java.util.concurrent.ConcurrentHashMap
 
 class TabWebViewPool(
@@ -47,6 +48,10 @@ class TabWebViewPool(
 
     val frozenSessionIds: Set<String>
         get() = sessions.filterValues { !it.isDestroyed && it.isFrozen }.keys.toSet()
+
+    @Volatile
+    var lastPolicyStoppedTabIds: Set<String> = emptySet()
+        private set
 
     fun hasSpareWebView(): Boolean = spareWebView != null
 
@@ -440,7 +445,8 @@ class TabWebViewPool(
         forcedFrozenTabIds: Set<String> = emptySet(),
         allowFreezeActiveTab: Boolean = false,
         deferBackgroundPause: Boolean = false,
-        keepAliveTabIds: Set<String> = emptySet()
+        keepAliveTabIds: Set<String> = emptySet(),
+        uiDesignTier: UiDesignTier = UiDesignTier.NORMAL
     ): Set<String> {
         val gen = ++policyGeneration
         pendingBackgroundPolicyRunnable?.let { mainHandlerOrNull()?.removeCallbacks(it) }
@@ -456,14 +462,17 @@ class TabWebViewPool(
             runningTabLimitEnabled = runningTabLimitEnabled,
             runningTabLimitCount = runningTabLimitCount,
             forcedFrozenTabIds = effectiveForcedFrozen,
-            allowFreezeActiveTab = allowFreezeActiveTab
+            allowFreezeActiveTab = allowFreezeActiveTab,
+            uiDesignTier = uiDesignTier
         )
-        val effectiveFrozen = plan.frozenTabIds - effectiveKeepAliveIds
+        val effectiveStopped = plan.stoppedTabIds - effectiveKeepAliveIds - setOfNotNull(activeTabId)
+        val effectiveFrozen = (plan.frozenTabIds - effectiveKeepAliveIds) - effectiveStopped
         val effectiveActive = plan.activeTabIds + effectiveKeepAliveIds.filter { it in allWebTabIds }
         dynamicMaxPoolSize = maxOf(plan.maxLivePoolSize, effectiveActive.size).coerceAtLeast(1)
+        lastPolicyStoppedTabIds = effectiveStopped
 
         // Immediately resume the newly active foreground web tab so switching back feels instant.
-        if (!isSecondaryScreenOpen && isViewingWeb && activeTabId != null && activeTabId !in effectiveFrozen) {
+        if (!isSecondaryScreenOpen && isViewingWeb && activeTabId != null && activeTabId !in effectiveFrozen && activeTabId !in effectiveStopped) {
             sessions[activeTabId]?.takeIf { !it.isDestroyed }?.let { session ->
                 session.isFrozen = false
                 val needsResume = session.lastAppliedPowerState != POWER_STATE_ACTIVE_FOREGROUND
@@ -499,6 +508,18 @@ class TabWebViewPool(
         }
 
         fun applyBackgroundAndEvictions() {
+            // Stop and evict overflow unused tabs first so they release WebView memory immediately.
+            effectiveStopped.forEach { stoppedId ->
+                val session = sessions[stoppedId] ?: return@forEach
+                if (session.isDestroyed) return@forEach
+                val isKeepAliveBg = stoppedId in effectiveKeepAliveIds || (!session.isFrozen && session.lastKnownMediaPlaying)
+                if (isKeepAliveBg) return@forEach
+                sessions.remove(stoppedId)?.let { evicted ->
+                    saveSessionStateIfEligible(stoppedId, evicted)
+                    destroySessionSafely(evicted)
+                }
+            }
+
             sessions.forEach { (id, session) ->
                 if (session.isDestroyed) return@forEach
                 val isKeepAliveBg = id in effectiveKeepAliveIds || (!session.isFrozen && session.lastKnownMediaPlaying)
@@ -558,7 +579,8 @@ class TabWebViewPool(
 
             val maxLive = dynamicMaxPoolSize
             while (sessions.size > maxLive) {
-                val candidateKey = sessions.keys.firstOrNull { it != activeTabId && it !in effectiveKeepAliveIds && it in effectiveFrozen }
+                val candidateKey = sessions.keys.firstOrNull { it != activeTabId && it !in effectiveKeepAliveIds && it in effectiveStopped }
+                    ?: sessions.keys.firstOrNull { it != activeTabId && it !in effectiveKeepAliveIds && it in effectiveFrozen }
                     ?: sessions.keys.firstOrNull { it != activeTabId && it !in effectiveKeepAliveIds && it !in effectiveActive }
                     ?: sessions.keys.firstOrNull { it != activeTabId && it !in effectiveKeepAliveIds }
                     ?: break
@@ -927,45 +949,30 @@ class TabWebViewPool(
             }
         }
 
+        data class SmartTabTierLimits(
+            val maxBackgroundRunningTabs: Int,
+            val maxFrozenTabs: Int
+        ) {
+            val maxRunningTabs: Int get() = 1 + maxBackgroundRunningTabs
+            val maxKeptTabs: Int get() = maxRunningTabs + maxFrozenTabs
+        }
+
+        fun smartTabLimitsForTier(uiDesignTier: UiDesignTier): SmartTabTierLimits {
+            return when (uiDesignTier) {
+                UiDesignTier.LITE -> SmartTabTierLimits(maxBackgroundRunningTabs = 1, maxFrozenTabs = 1)
+                UiDesignTier.LITE_BALANCE -> SmartTabTierLimits(maxBackgroundRunningTabs = 2, maxFrozenTabs = 2)
+                UiDesignTier.NORMAL -> SmartTabTierLimits(maxBackgroundRunningTabs = 3, maxFrozenTabs = 3)
+                UiDesignTier.HIGH_BALANCE -> SmartTabTierLimits(maxBackgroundRunningTabs = 4, maxFrozenTabs = 4)
+                UiDesignTier.HIGH -> SmartTabTierLimits(maxBackgroundRunningTabs = 5, maxFrozenTabs = 5)
+            }
+        }
+
         fun computeSmartTabLimit(
             totalWebTabs: Int,
-            deviceRamGib: Float = detectedDeviceRamGib
+            deviceRamGib: Float = detectedDeviceRamGib,
+            uiDesignTier: UiDesignTier = UiDesignTier.NORMAL
         ): Int {
-            return when {
-                // 2 GB RAM device
-                deviceRamGib <= 2.35f -> when {
-                    totalWebTabs >= 8 -> 1
-                    totalWebTabs >= 5 -> 2
-                    else -> 3
-                }
-                // 3 GB RAM device
-                deviceRamGib <= 3.35f -> when {
-                    totalWebTabs >= 15 -> 1
-                    totalWebTabs >= 12 -> 2
-                    totalWebTabs >= 10 -> 3
-                    else -> 4
-                }
-                // 4 GB RAM device
-                deviceRamGib <= 4.35f -> when {
-                    totalWebTabs > 20 -> 1
-                    totalWebTabs >= 18 -> 2
-                    totalWebTabs >= 15 -> 3
-                    totalWebTabs >= 12 -> 4
-                    totalWebTabs >= 9 -> 5
-                    else -> 6
-                }
-                // Above 4 GB RAM device
-                else -> when {
-                    totalWebTabs > 28 -> 1
-                    totalWebTabs >= 26 -> 2
-                    totalWebTabs >= 23 -> 3
-                    totalWebTabs >= 20 -> 4
-                    totalWebTabs >= 17 -> 5
-                    totalWebTabs >= 14 -> 6
-                    totalWebTabs >= 11 -> 7
-                    else -> 8
-                }
-            }
+            return smartTabLimitsForTier(uiDesignTier).maxRunningTabs
         }
 
         fun computeTabControlPolicy(
@@ -977,7 +984,8 @@ class TabWebViewPool(
             runningTabLimitCount: Int,
             forcedFrozenTabIds: Set<String> = emptySet(),
             allowFreezeActiveTab: Boolean = false,
-            deviceRamGib: Float = detectedDeviceRamGib
+            deviceRamGib: Float = detectedDeviceRamGib,
+            uiDesignTier: UiDesignTier = UiDesignTier.NORMAL
         ): TabControlPolicyPlan {
             val distinctWebIds = allWebTabIds.distinct()
             val webSet = distinctWebIds.toSet()
@@ -1003,25 +1011,38 @@ class TabWebViewPool(
             val totalWebTabs = distinctWebIds.size
             val clampedRunningLimit = runningTabLimitCount.coerceIn(MIN_RUNNING_TABS, MAX_RUNNING_TABS)
 
-            val (allowedActiveCount, maxLivePoolSize) = when {
-                runningTabLimitEnabled -> {
-                    clampedRunningLimit to clampedRunningLimit
-                }
-                smartTabControlEnabled -> {
-                    val smartLimit = computeSmartTabLimit(totalWebTabs, deviceRamGib)
-                    smartLimit to smartLimit
-                }
-                else -> {
-                    totalWebTabs.coerceAtLeast(1) to 20
-                }
+            if (runningTabLimitEnabled) {
+                val activeTabIds = prioritized.take(clampedRunningLimit).toSet()
+                val frozenTabIds = validForcedFrozen + prioritized.drop(clampedRunningLimit)
+                return TabControlPolicyPlan(
+                    activeTabIds = activeTabIds,
+                    frozenTabIds = frozenTabIds,
+                    maxLivePoolSize = clampedRunningLimit,
+                    stoppedTabIds = emptySet()
+                )
             }
 
+            if (smartTabControlEnabled) {
+                val limits = smartTabLimitsForTier(uiDesignTier)
+                val activeTabIds = prioritized.take(limits.maxRunningTabs).toSet()
+                val keptFrozenTabIds = prioritized.drop(limits.maxRunningTabs).take(limits.maxFrozenTabs).toSet()
+                val stoppedTabIds = prioritized.drop(limits.maxKeptTabs).toSet()
+                return TabControlPolicyPlan(
+                    activeTabIds = activeTabIds,
+                    frozenTabIds = validForcedFrozen + keptFrozenTabIds,
+                    maxLivePoolSize = limits.maxKeptTabs,
+                    stoppedTabIds = stoppedTabIds
+                )
+            }
+
+            val allowedActiveCount = totalWebTabs.coerceAtLeast(1)
             val activeTabIds = prioritized.take(allowedActiveCount).toSet()
             val frozenTabIds = validForcedFrozen + prioritized.drop(allowedActiveCount)
             return TabControlPolicyPlan(
                 activeTabIds = activeTabIds,
                 frozenTabIds = frozenTabIds,
-                maxLivePoolSize = maxLivePoolSize
+                maxLivePoolSize = 20,
+                stoppedTabIds = emptySet()
             )
         }
     }

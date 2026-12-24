@@ -62,7 +62,7 @@ class DownloadBandwidthLimiter(
 
     companion object {
         const val UNLIMITED_KBPS = 0
-        const val TURTLE_MODE_KBPS = 20
+        const val TURTLE_MODE_KBPS = 16
         const val MIN_SLIDER_LIMIT_KBPS = 64
         const val MAX_SLIDER_LIMIT_KBPS = 2048
         const val SLIDER_STEP_KBPS = 64
