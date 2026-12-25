@@ -338,12 +338,11 @@ class SkeletonZoomAndYouTubeTest {
         assertTrue(script.contains("video.videoWidth"))
         assertTrue(script.contains("fullWidthH <= maxWithHeader"))
 
-        // Shorts horizontal row on watch pages with medium-sized 9:16 cards while preserving native Home Shorts grid
-        assertTrue(script.contains("flex-wrap: nowrap !important"))
-        assertTrue(script.contains("overflow-x: auto !important"))
+        // Shorts 2-column vertical grid with 9:16 cards and no row count cap
+        assertTrue(script.contains("grid-template-columns: repeat(2, minmax(0, 1fr)) !important"))
+        assertTrue(script.contains("grid-auto-flow: row !important"))
         assertTrue(script.contains("reel-shelf-items"))
-        assertTrue(script.contains("flex: 0 0 136px !important"))
-        assertTrue(script.contains("width: 136px !important"))
+        assertTrue(script.contains("width: 100% !important"))
         assertTrue(script.contains("aspect-ratio: 9 / 16 !important"))
 
         // YouTube settings bottom-sheets, dialogs, and clickable backdrops stay above player/header and scroll within viewport
@@ -419,15 +418,16 @@ class SkeletonZoomAndYouTubeTest {
         assertTrue(shortsScript.contains("html.browson-yt-shorts:not(.browson-yt-shorts-landscape) .html5-video-player video.video-stream"))
         assertFalse(shortsScript.contains("padding: 2px 1px !important"))
 
-        // 2-row horizontal Shorts shelf at YouTube Home (handling ytm-reel-shelf-renderer, ytm-rich-shelf-renderer, and grid-shelf-view-model)
+        // 2-column vertical Shorts grid at YouTube Home with no row count limit (handling ytm-reel-shelf-renderer, ytm-rich-shelf-renderer, and grid-shelf-view-model)
         val homeJs = SystemWebViewEngine.buildYouTubeLayoutFixJs("https://m.youtube.com/")
         assertNotNull(homeJs)
         val homeScript = homeJs!!
         assertTrue(homeScript.contains("html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .reel-shelf-items"))
-        assertTrue(homeScript.contains("grid-template-rows: repeat(2, minmax(0, auto)) !important"))
-        assertTrue(homeScript.contains("grid-auto-flow: column !important"))
-        assertTrue(homeScript.contains("data-browson-shorts-single-row"))
-        assertTrue(homeScript.contains("browsonShortsRows"))
+        assertTrue(homeScript.contains("grid-template-columns: repeat(2, minmax(0, 1fr)) !important"))
+        assertTrue(homeScript.contains("grid-auto-flow: row !important"))
+        assertFalse(homeScript.contains("grid-template-rows: repeat(2"))
+        assertFalse(homeScript.contains("data-browson-shorts-single-row"))
+        assertFalse(homeScript.contains("browsonShortsRows"))
         assertTrue(homeScript.contains("ytm-rich-shelf-renderer"))
         assertTrue(homeScript.contains("[data-browson-shorts-track=\"1\"]"))
         assertTrue(homeScript.contains("[data-browson-shorts-flatten=\"1\"]"))

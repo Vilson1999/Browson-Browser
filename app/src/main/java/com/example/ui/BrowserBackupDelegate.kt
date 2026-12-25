@@ -21,6 +21,7 @@ import com.example.network.SearchSettingsStore
 import com.example.network.WebViewDnsResolver
 import com.example.webview.SystemWebViewEngine
 import com.example.webview.TabWebViewPool
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -61,12 +62,16 @@ internal object BrowserBackupDelegate {
 
         if (bookmarkRepository != null) {
             scope.launch(Dispatchers.IO) {
-                bookmarkRepository.ensureDefaultFolders(DEFAULT_BOOKMARK_FOLDERS)
-                payload.bookmarkFolders.forEach { bookmarkRepository.saveFolder(it) }
-                bookmarkRepository.clearAllBookmarks()
-                if (payload.bookmarks.isNotEmpty()) {
-                    bookmarkRepository.saveBookmarks(payload.bookmarks)
-                }
+                try {
+                    bookmarkRepository.ensureDefaultFolders(DEFAULT_BOOKMARK_FOLDERS)
+                    payload.bookmarkFolders.forEach { bookmarkRepository.saveFolder(it) }
+                    bookmarkRepository.clearAllBookmarks()
+                    if (payload.bookmarks.isNotEmpty()) {
+                        bookmarkRepository.saveBookmarks(payload.bookmarks)
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {}
             }
         }
 
@@ -183,12 +188,16 @@ internal object BrowserBackupDelegate {
 
         if (bookmarkRepository != null) {
             scope.launch(Dispatchers.IO) {
-                bookmarkRepository.ensureDefaultFolders(DEFAULT_BOOKMARK_FOLDERS)
-                payload.bookmarkFolders.forEach { bookmarkRepository.saveFolder(it) }
-                bookmarkRepository.clearAllBookmarks()
-                if (payload.bookmarks.isNotEmpty()) {
-                    bookmarkRepository.saveBookmarks(payload.bookmarks)
-                }
+                try {
+                    bookmarkRepository.ensureDefaultFolders(DEFAULT_BOOKMARK_FOLDERS)
+                    payload.bookmarkFolders.forEach { bookmarkRepository.saveFolder(it) }
+                    bookmarkRepository.clearAllBookmarks()
+                    if (payload.bookmarks.isNotEmpty()) {
+                        bookmarkRepository.saveBookmarks(payload.bookmarks)
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {}
             }
         }
 
@@ -449,24 +458,36 @@ internal object BrowserBackupDelegate {
             val restoredBookmarks = current.bookmarks
             val restoredFolders = payload.bookmarkFolders.orEmpty()
             scope.launch(Dispatchers.IO) {
-                bookmarkRepository.ensureDefaultFolders(DEFAULT_BOOKMARK_FOLDERS)
-                restoredFolders.forEach { bookmarkRepository.saveFolder(it) }
-                bookmarkRepository.clearAllBookmarks()
-                if (restoredBookmarks.isNotEmpty()) {
-                    bookmarkRepository.saveBookmarks(restoredBookmarks)
-                }
+                try {
+                    bookmarkRepository.ensureDefaultFolders(DEFAULT_BOOKMARK_FOLDERS)
+                    restoredFolders.forEach { bookmarkRepository.saveFolder(it) }
+                    bookmarkRepository.clearAllBookmarks()
+                    if (restoredBookmarks.isNotEmpty()) {
+                        bookmarkRepository.saveBookmarks(restoredBookmarks)
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {}
             }
         } else if (restoreHomeBookmarks && mergedHomeBookmarksToPersist.isNotEmpty() && bookmarkRepository != null) {
             val toSave = mergedHomeBookmarksToPersist
             scope.launch(Dispatchers.IO) {
-                bookmarkRepository.ensureDefaultFolders(DEFAULT_BOOKMARK_FOLDERS)
-                bookmarkRepository.saveBookmarks(toSave)
+                try {
+                    bookmarkRepository.ensureDefaultFolders(DEFAULT_BOOKMARK_FOLDERS)
+                    bookmarkRepository.saveBookmarks(toSave)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {}
             }
         }
         if (restoreHistory && payload.historyItems != null && historyRepository != null) {
             val restoredHistory = payload.historyItems
             scope.launch(Dispatchers.IO) {
-                historyRepository.replaceAllHistory(restoredHistory)
+                try {
+                    historyRepository.replaceAllHistory(restoredHistory)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {}
             }
         }
 

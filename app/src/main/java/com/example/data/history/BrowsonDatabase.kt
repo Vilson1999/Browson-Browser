@@ -31,6 +31,9 @@ abstract class BrowsonDatabase : RoomDatabase() {
         @Volatile
         private var INSTANCE: BrowsonDatabase? = null
 
+        @Volatile
+        private var INSTANCE_DB_PATH: String? = null
+
         val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(
@@ -110,15 +113,32 @@ abstract class BrowsonDatabase : RoomDatabase() {
         }
 
         fun getInstance(context: Context): BrowsonDatabase {
-            return INSTANCE ?: synchronized(this) {
-                INSTANCE ?: Room.databaseBuilder(
-                    context.applicationContext,
-                    BrowsonDatabase::class.java,
-                    "browson_browser.db"
-                )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
-                    .build()
-                    .also { INSTANCE = it }
+            val appCtx = context.applicationContext ?: context
+            val dbPath = appCtx.getDatabasePath("browson_browser.db").absolutePath
+            val current = INSTANCE
+            if (current != null && INSTANCE_DB_PATH == dbPath && current.isOpen) {
+                return current
+            }
+            return synchronized(this) {
+                val existing = INSTANCE
+                if (existing != null && INSTANCE_DB_PATH == dbPath && existing.isOpen) {
+                    existing
+                } else {
+                    if (existing != null && INSTANCE_DB_PATH != dbPath && existing.isOpen) {
+                        runCatching { existing.close() }
+                    }
+                    Room.databaseBuilder(
+                        appCtx,
+                        BrowsonDatabase::class.java,
+                        "browson_browser.db"
+                    )
+                        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                        .build()
+                        .also {
+                            INSTANCE = it
+                            INSTANCE_DB_PATH = dbPath
+                        }
+                }
             }
         }
     }

@@ -28,7 +28,9 @@ import com.example.ui.SettingsScreen
 import com.example.ui.ThemeMode
 import com.example.ui.components.TabsBottomSheet
 import com.example.ui.theme.BrowsonTheme
+import androidx.lifecycle.ViewModelStore
 import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -47,6 +49,18 @@ class BrowserEnhancementsTest {
 
     @get:Rule
     val composeRule = createComposeRule()
+
+    private val viewModelStore = ViewModelStore()
+
+    private fun createManagedViewModel(key: String): BrowserViewModel {
+        return BrowserViewModel().also { vm -> viewModelStore.put(key, vm) }
+    }
+
+    @After
+    fun tearDown() {
+        viewModelStore.clear()
+        drainMainAndIo(80L)
+    }
 
     private fun drainMainAndIo(waitMs: Long = 180L) {
         Thread.sleep(waitMs)
@@ -88,7 +102,7 @@ class BrowserEnhancementsTest {
     @Test
     fun `tab pinning duplicate close others and adjacent swipe work cleanly`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val vm = BrowserViewModel()
+        val vm = createManagedViewModel("tab_pinning")
         vm.attachPersistence(context)
         drainMainAndIo()
 
@@ -129,7 +143,7 @@ class BrowserEnhancementsTest {
     @Test
     fun `pinned tab keeps position and cannot be closed manually or by close all until unpinned`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val vm = BrowserViewModel()
+        val vm = createManagedViewModel("pinned_tab_pos")
         vm.attachPersistence(context)
         drainMainAndIo()
 
@@ -176,7 +190,7 @@ class BrowserEnhancementsTest {
     @Test
     fun `pinned incognito tabs stay preserved on close all and group close`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val vm = BrowserViewModel()
+        val vm = createManagedViewModel("pinned_incognito")
         vm.attachPersistence(context)
         drainMainAndIo()
 
@@ -229,7 +243,7 @@ class BrowserEnhancementsTest {
     @Test
     fun `new tabs open on right side and link tabs open on left side of active tab`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val vm = BrowserViewModel()
+        val vm = createManagedViewModel("new_tabs_order")
         vm.attachPersistence(context)
         drainMainAndIo()
 
@@ -270,7 +284,7 @@ class BrowserEnhancementsTest {
         SiteSettingsStore.init(context)
         SiteSettingsStore.clearVisitedDomains()
 
-        val vm1 = BrowserViewModel()
+        val vm1 = createManagedViewModel("visited_vm1")
         vm1.attachPersistence(context)
         drainMainAndIo()
 
@@ -284,7 +298,7 @@ class BrowserEnhancementsTest {
         val backupJson = vm1.exportFullBackupJson()
 
         // Restart into fresh ViewModel
-        val vm2 = BrowserViewModel()
+        val vm2 = createManagedViewModel("visited_vm2")
         vm2.attachPersistence(context)
         drainMainAndIo()
         assertEquals(ExternalAppLinkMode.BROWSER_ONLY, vm2.uiState.value.externalAppLinkMode)
@@ -301,6 +315,7 @@ class BrowserEnhancementsTest {
         assertEquals(ExternalAppLinkMode.ASK, vm2.uiState.value.externalAppLinkMode)
         assertTrue(vm2.uiState.value.pullToRefreshEnabled)
         vm2.importFullBackupJson(backupJson).getOrThrow()
+        drainMainAndIo()
         assertEquals(ExternalAppLinkMode.BROWSER_ONLY, vm2.uiState.value.externalAppLinkMode)
         assertFalse(vm2.uiState.value.pullToRefreshEnabled)
         assertFalse(vm2.uiState.value.swipeToolbarToSwitchTabsEnabled)
@@ -339,6 +354,7 @@ class BrowserEnhancementsTest {
                     "non-existent-id"
                 )
             )
+            drainMainAndIo(120L)
             sampleFile.delete()
         }
     }

@@ -297,7 +297,7 @@ class MenuLongPressAndUiCleanupTest {
     }
 
     @Test
-    fun `tool menu pill uses 20 percent unselected and 50 percent selected accent with readable contrast`() {
+    fun `tool menu pill uses 20 percent unselected and 40 percent selected accent with readable contrast`() {
         val yellow = Color(0xFFFACC15)
         val lightSurface = Color(0xFFFFFCFC)
         val lightOnSurface = Color(0xFF261010)
@@ -320,7 +320,7 @@ class MenuLongPressAndUiCleanupTest {
         assertEquals(yellow, selectedLight.border)
         assertEquals(yellow.copy(alpha = 0.42f), unselectedLight.border)
         assertEquals(0.20f, unselectedLight.background.alpha, 0.005f)
-        assertEquals(0.50f, selectedLight.background.alpha, 0.005f)
+        assertEquals(0.40f, selectedLight.background.alpha, 0.005f)
 
         val cases = listOf(
             Triple(Color(0xFFFACC15), Color(0xFFFFFCFC), Color(0xFF261010)),
@@ -356,8 +356,8 @@ class MenuLongPressAndUiCleanupTest {
     }
 
     @Test
-    fun `tool menu top stat pills use 50 percent opacity across red orange blue and green`() {
-        assertEquals(0.50f, com.example.ui.components.MENU_STAT_PILL_ALPHA, 0.001f)
+    fun `tool menu top stat pills use 40 percent opacity across red orange blue and green`() {
+        assertEquals(0.40f, com.example.ui.components.MENU_STAT_PILL_ALPHA, 0.001f)
         val surfaces = listOf(Color(0xFFFFFCFC), Color(0xFF141B29))
         val bases = listOf(
             Color(0xFFDC2626), // Red (Ad Blocker)
@@ -371,7 +371,7 @@ class MenuLongPressAndUiCleanupTest {
                     baseColor = base,
                     sheetSurface = surface
                 )
-                assertEquals(0.50f, resolved.background.alpha, 0.005f)
+                assertEquals(0.40f, resolved.background.alpha, 0.005f)
                 assertEquals(base, resolved.border)
                 val bg = resolved.background.compositeOver(surface).toArgb()
                 val contrast = ColorUtils.calculateContrast(resolved.foreground.toArgb(), bg)

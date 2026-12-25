@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="app/src/main/res/drawable-nodpi/ic_launcher_tricolor.webp" alt="Browson Browser logo" width="140" />
+  <img src="app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png" alt="Browson Browser logo" width="140" />
 </p>
 
 <h1 align="center">Browson Browser</h1>
@@ -20,30 +20,30 @@
 <table align="center">
   <tr>
     <td align="center" width="33%">
-      <img src="screenshots/home-screen.png" alt="Home Screen with Wallpaper and Speed Dial" width="220" /><br />
-      <sub><strong>Home Screen</strong></sub>
-    </td>
-    <td align="center" width="33%">
-      <img src="screenshots/tabs-switcher.png" alt="Tab Switcher with Previews" width="220" /><br />
+      <img src="screenshots/tabs-switcher.png" alt="Tabs and Previews" width="220" /><br />
       <sub><strong>Tabs &amp; Previews</strong></sub>
     </td>
     <td align="center" width="33%">
-      <img src="screenshots/tool-menu.png" alt="Quick Tool Menu and Blocker Stats" width="220" /><br />
-      <sub><strong>Quick Tool Menu</strong></sub>
+      <img src="screenshots/scan-media.png" alt="Scan Media" width="220" /><br />
+      <sub><strong>Scan Media</strong></sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="screenshots/stream-grabber.png" alt="Stream Grabber" width="220" /><br />
+      <sub><strong>Stream Grabber</strong></sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="33%">
-      <img src="screenshots/scan-media.png" alt="Scan Media Sheet with Stream Detection" width="220" /><br />
-      <sub><strong>Scan Media</strong></sub>
+      <img src="screenshots/download-prompt.png" alt="Download Prompt" width="220" /><br />
+      <sub><strong>Download Prompt</strong></sub>
     </td>
     <td align="center" width="33%">
-      <img src="screenshots/stream-grabber.png" alt="Blob Stream Grabber Action Sheet" width="220" /><br />
-      <sub><strong>Stream Grabber</strong></sub>
+      <img src="screenshots/youtube-browsing.png" alt="YouTube Browsing" width="220" /><br />
+      <sub><strong>YouTube Browsing</strong></sub>
     </td>
     <td align="center" width="33%">
-      <img src="screenshots/settings.png" alt="Settings with Device Sync and General Controls" width="220" /><br />
-      <sub><strong>Settings</strong></sub>
+      <img src="screenshots/sync-settings.png" alt="Sync Settings" width="220" /><br />
+      <sub><strong>Account &amp; Sync</strong></sub>
     </td>
   </tr>
 </table>

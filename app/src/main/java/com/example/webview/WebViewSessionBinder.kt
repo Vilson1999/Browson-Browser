@@ -448,9 +448,16 @@ object WebViewSessionBinder {
             if (session.isDestroyed || tabKey.isBlank()) return
             if (session.pageError != null || !session.hasPageCommitted) return
             val progressPercent = (progressOverride ?: (session.progress * 100f).toInt()).coerceIn(0, 100)
+            val loadElapsedMs = if (session.pageLoadStartedAtMs > 0L) {
+                (SystemClock.elapsedRealtime() - session.pageLoadStartedAtMs).coerceAtLeast(0L)
+            } else {
+                0L
+            }
+            val targetProgress = SystemWebViewEngine.resolveAdaptivePreviewTargetProgress(loadElapsedMs)
             if (!SystemWebViewEngine.shouldCapturePreviewAtProgress(
                     progressPercent = progressPercent,
-                    lastCapturedProgress = session.lastPreviewProgressCaptured
+                    lastCapturedProgress = session.lastPreviewProgressCaptured,
+                    targetProgress = targetProgress
                 )
             ) {
                 return
@@ -485,7 +492,7 @@ object WebViewSessionBinder {
             } else {
                 session.previewLockedForCurrentPage = false
                 session.lastPreviewProgressCaptured = progressPercent.coerceIn(
-                    SystemWebViewEngine.PREVIEW_CAPTURE_MIN_PROGRESS,
+                    targetProgress.coerceAtMost(99),
                     99
                 )
             }
@@ -2132,6 +2139,7 @@ object WebViewSessionBinder {
                         session.navigationGeneration.incrementAndGet()
                         session.hasPageCommitted = false
                         session.progress = 0f
+                        session.pageLoadStartedAtMs = SystemClock.elapsedRealtime()
                         session.lastKnownMediaPlaying = false
                         session.lastKnownVideoPlaying = false
                         session.lastAutoMediaScanUrl = null
@@ -3349,9 +3357,16 @@ object WebViewSessionBinder {
                     if (isCurrentTab()) {
                         ui()?.onProgressChangedUi(nextProg, newProgress)
                     }
+                    val loadElapsedMs = if (session.pageLoadStartedAtMs > 0L) {
+                        (SystemClock.elapsedRealtime() - session.pageLoadStartedAtMs).coerceAtLeast(0L)
+                    } else {
+                        0L
+                    }
+                    val targetProgress = SystemWebViewEngine.resolveAdaptivePreviewTargetProgress(loadElapsedMs)
                     if (SystemWebViewEngine.shouldCapturePreviewAtProgress(
                             progressPercent = newProgress,
-                            lastCapturedProgress = session.lastPreviewProgressCaptured
+                            lastCapturedProgress = session.lastPreviewProgressCaptured,
+                            targetProgress = targetProgress
                         )
                     ) {
                         val progressUrl = view?.url?.takeIf { it.isNotBlank() }

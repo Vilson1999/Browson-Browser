@@ -7,6 +7,8 @@ import androidx.core.app.NotificationManagerCompat
 import com.example.data.downloads.DownloadRepository
 import com.example.data.history.BrowsonDatabase
 import com.example.model.DownloadStatus
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -24,8 +26,9 @@ class DownloadNotificationActionReceiver : BroadcastReceiver() {
         }
 
         val appCtx = context.applicationContext ?: context
-        val pendingResult = goAsync()
-        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+        val pendingResult = runCatching { goAsync() }.getOrNull()
+        val exceptionHandler = CoroutineExceptionHandler { _, _ -> }
+        CoroutineScope(SupervisorJob() + Dispatchers.IO + exceptionHandler).launch {
             try {
                 val dao = BrowsonDatabase.getInstance(appCtx).downloadDao()
                 val repo = DownloadRepository(dao)
@@ -64,8 +67,12 @@ class DownloadNotificationActionReceiver : BroadcastReceiver() {
                     DownloadForegroundService.stop(appCtx)
                     DownloadResumeWorker.cancel(appCtx)
                 }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                // Ignore background teardown errors from invalidated DB/receiver state.
             } finally {
-                pendingResult.finish()
+                runCatching { pendingResult?.finish() }
             }
         }
     }

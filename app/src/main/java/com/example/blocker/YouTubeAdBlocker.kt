@@ -512,8 +512,8 @@ object YouTubeAdBlocker {
                             shelfObj.maxVisibleItems = 10;
                             stripMutated = true;
                         }
-                        if (typeof shelfObj.collapsedRowCount === 'number' && shelfObj.collapsedRowCount > 0 && shelfObj.collapsedRowCount < 5) {
-                            shelfObj.collapsedRowCount = 5;
+                        if ('collapsedRowCount' in shelfObj) {
+                            delete shelfObj.collapsedRowCount;
                             stripMutated = true;
                         }
                     }

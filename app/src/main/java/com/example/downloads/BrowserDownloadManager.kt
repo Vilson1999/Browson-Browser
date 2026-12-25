@@ -38,6 +38,7 @@ import com.example.model.DuplicateResolutionMode
 import com.example.model.ExistingDownloadMatch
 import com.example.model.StreamQualityOption
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -95,7 +96,9 @@ class BrowserDownloadManager(
     private val hlsMuxerEngine: HlsMp4MuxerEngine = AndroidMediaMuxerEngine
 ) {
     private val appContext: Context = context.applicationContext
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, _ -> }
+    )
     private val hlsDownloader = HlsToMp4Downloader(
         httpClient = httpClient,
         muxerEngine = hlsMuxerEngine
@@ -3990,10 +3993,13 @@ class BrowserDownloadManager(
 
         fun dispatchNotificationAction(action: String, downloadId: String): Boolean {
             val mgr = activeManagerRef?.get() ?: return false
+            if (mgr.isReleased.get()) return false
             mgr.scope.launch {
-                when (action) {
-                    ACTION_NOTIFICATION_PAUSE -> mgr.pauseById(downloadId)
-                    ACTION_NOTIFICATION_CANCEL -> mgr.cancelDownloadById(downloadId)
+                runCatching {
+                    when (action) {
+                        ACTION_NOTIFICATION_PAUSE -> mgr.pauseById(downloadId)
+                        ACTION_NOTIFICATION_CANCEL -> mgr.cancelDownloadById(downloadId)
+                    }
                 }
             }
             return true
