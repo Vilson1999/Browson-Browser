@@ -1027,43 +1027,32 @@ internal fun resolveCategoryPillPalette(
     onPrimaryColor: Color,
     isDark: Boolean
 ): CategoryPillPalette {
-    if (category == DownloadCategory.ALL) {
-        return CategoryPillPalette(
-            selectedBackground = primaryColor,
-            selectedContent = onPrimaryColor,
-            unselectedBackground = primaryColor.copy(alpha = if (isDark) 0.22f else 0.14f),
-            unselectedBorder = primaryColor.copy(alpha = if (isDark) 0.50f else 0.40f),
-            unselectedContent = primaryColor
-        )
-    }
-
-    val (brightBg, brightFg, lightText, darkText) = when (category) {
-        DownloadCategory.VIDEO -> Quad(Color(0xFF2563EB), Color.White, Color(0xFF1D4ED8), Color(0xFF93C5FD))
-        DownloadCategory.IMAGES -> Quad(Color(0xFFFACC15), Color(0xFF1F2937), Color(0xFFA16207), Color(0xFFFDE047))
-        DownloadCategory.APK -> Quad(Color(0xFF16A34A), Color.White, Color(0xFF15803D), Color(0xFF86EFAC))
-        DownloadCategory.ZIP -> Quad(Color(0xFFFACC15), Color(0xFF1F2937), Color(0xFFA16207), Color(0xFFFDE047))
-        DownloadCategory.RAR -> Quad(Color(0xFFFBBF24), Color(0xFF1F2937), Color(0xFFB45309), Color(0xFFFCD34D))
-        DownloadCategory.TAR -> Quad(Color(0xFFEAB308), Color(0xFF1F2937), Color(0xFFA16207), Color(0xFFFDE047))
-        DownloadCategory.AUDIO -> Quad(Color(0xFF9333EA), Color.White, Color(0xFF7E22CE), Color(0xFFD8B4FE))
-        DownloadCategory.PDF -> Quad(Color(0xFFDC2626), Color.White, Color(0xFFB91C1C), Color(0xFFFCA5A5))
-        DownloadCategory.DOCS -> Quad(Color(0xFF4F46E5), Color.White, Color(0xFF4338CA), Color(0xFFA5B4FC))
-        DownloadCategory.TXT -> Quad(Color(0xFF0891B2), Color.White, Color(0xFF0E7490), Color(0xFF67E8F9))
-        DownloadCategory.XML -> Quad(Color(0xFFEA580C), Color.White, Color(0xFFC2410C), Color(0xFFFDBA74))
-        DownloadCategory.PROGRAMS -> Quad(Color(0xFF475569), Color.White, Color(0xFF334155), Color(0xFFCBD5E1))
-        DownloadCategory.FONTS -> Quad(Color(0xFFDB2777), Color.White, Color(0xFFBE185D), Color(0xFFF9A8D4))
-        else -> Quad(Color(0xFF64748B), Color.White, Color(0xFF475569), Color(0xFFCBD5E1))
+    val (unselectedBase, lightText, darkText) = when (category) {
+        DownloadCategory.ALL -> Triple(Color(0xFF64748B), Color(0xFF334155), Color(0xFFCBD5E1))
+        DownloadCategory.VIDEO -> Triple(Color(0xFF2563EB), Color(0xFF1D4ED8), Color(0xFF93C5FD))
+        DownloadCategory.IMAGES -> Triple(Color(0xFF06B6D4), Color(0xFF0E7490), Color(0xFF67E8F9))
+        DownloadCategory.APK -> Triple(Color(0xFF16A34A), Color(0xFF15803D), Color(0xFF86EFAC))
+        DownloadCategory.ZIP -> Triple(Color(0xFFDC2626), Color(0xFFB91C1C), Color(0xFFFCA5A5))
+        DownloadCategory.RAR -> Triple(Color(0xFFFBBF24), Color(0xFFB45309), Color(0xFFFCD34D))
+        DownloadCategory.TAR -> Triple(Color(0xFFEAB308), Color(0xFFA16207), Color(0xFFFDE047))
+        DownloadCategory.AUDIO -> Triple(Color(0xFF9333EA), Color(0xFF7E22CE), Color(0xFFD8B4FE))
+        DownloadCategory.PDF -> Triple(Color(0xFFDC2626), Color(0xFFB91C1C), Color(0xFFFCA5A5))
+        DownloadCategory.DOCS -> Triple(Color(0xFF4F46E5), Color(0xFF4338CA), Color(0xFFA5B4FC))
+        DownloadCategory.TXT -> Triple(Color(0xFF0891B2), Color(0xFF0E7490), Color(0xFF67E8F9))
+        DownloadCategory.XML -> Triple(Color(0xFFEA580C), Color(0xFFC2410C), Color(0xFFFDBA74))
+        DownloadCategory.PROGRAMS -> Triple(Color(0xFF475569), Color(0xFF334155), Color(0xFFCBD5E1))
+        DownloadCategory.FONTS -> Triple(Color(0xFFDB2777), Color(0xFFBE185D), Color(0xFFF9A8D4))
+        else -> Triple(Color(0xFF64748B), Color(0xFF475569), Color(0xFFCBD5E1))
     }
 
     return CategoryPillPalette(
-        selectedBackground = brightBg,
-        selectedContent = brightFg,
-        unselectedBackground = brightBg.copy(alpha = if (isDark) 0.22f else 0.16f),
-        unselectedBorder = brightBg.copy(alpha = if (isDark) 0.50f else 0.45f),
+        selectedBackground = primaryColor,
+        selectedContent = onPrimaryColor,
+        unselectedBackground = unselectedBase.copy(alpha = if (isDark) 0.22f else 0.16f),
+        unselectedBorder = unselectedBase.copy(alpha = if (isDark) 0.50f else 0.45f),
         unselectedContent = if (isDark) darkText else lightText
     )
 }
-
-private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
 
 @Composable
 private fun ExtensionPill(

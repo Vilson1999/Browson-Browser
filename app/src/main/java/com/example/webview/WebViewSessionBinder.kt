@@ -473,7 +473,7 @@ object WebViewSessionBinder {
             }
 
             val normalizedTarget = if (progressPercent >= 100) 100 else SystemWebViewEngine.PREVIEW_CAPTURE_MIN_PROGRESS
-            // Do not push back an already scheduled 2s timer for the same page and target progress level.
+            // Do not push back an already scheduled 3s timer for the same page and target progress level.
             if (!session.pendingBackForwardPreviewUpdate &&
                 session.previewCapturedPageKey == pageKey &&
                 session.previewPendingProgress == normalizedTarget
@@ -495,7 +495,7 @@ object WebViewSessionBinder {
                 if (session.isDestroyed || session.previewCaptureGeneration != gen) return@postDelayed
                 val currentProgress = (session.progress * 100f).toInt().coerceIn(0, 100)
                 if (normalizedTarget == SystemWebViewEngine.PREVIEW_CAPTURE_MIN_PROGRESS) {
-                    // If the website reached 100%, let the 100% 2s timer take the snapshot instead.
+                    // If the website reached 100%, let the 100% 3s timer take the snapshot instead.
                     if (currentProgress >= 100) {
                         if (session.previewPendingProgress == normalizedTarget) {
                             session.previewPendingProgress = 0

@@ -886,8 +886,8 @@ fun HomeScreen(
     }
 }
 
-internal const val HOME_PILL_UNSELECTED_ALPHA = 0.20f
-internal const val HOME_PILL_SELECTED_ALPHA = 0.50f
+internal const val HOME_PILL_UNSELECTED_ALPHA = 0.30f
+internal const val HOME_PILL_SELECTED_ALPHA = 0.70f
 internal const val HOME_PILL_ICON_ALPHA = 0.30f
 
 @Composable
@@ -899,7 +899,7 @@ private fun HomeThreePillMenuBar(
     modifier: Modifier = Modifier
 ) {
     val appTheme = LocalAppTheme.current
-    val unselectedText = appTheme.onSurfaceVariant
+    val unselectedText = if (isDark) Color.White else Color.Black
     val unselectedBorder = appTheme.cardBorder
     val speedDialBaseBg = if (isDark) Color(0xFF3B1518) else Color(0xFFFFE4E6)
     val bookmarkBaseBg = if (isDark) Color(0xFF0E301C) else Color(0xFFDCFCE7)
@@ -916,7 +916,7 @@ private fun HomeThreePillMenuBar(
                     title = "Speed Dial",
                     icon = Icons.Filled.Speed,
                     isSelected = selectedIndex == idx,
-                    selectedTextColor = if (isDark) Color(0xFFFCA5A5) else Color(0xFFDC2626),
+                    selectedTextColor = if (isDark) Color(0xFFFCA5A5) else Color(0xFF991B1B),
                     selectedPillColor = speedDialBaseBg.copy(alpha = HOME_PILL_SELECTED_ALPHA),
                     selectedBorderColor = if (isDark) Color(0xFFEF4444).copy(alpha = 0.45f) else Color(0xFFFDA4AF),
                     unselectedBg = speedDialBaseBg.copy(alpha = HOME_PILL_UNSELECTED_ALPHA),
@@ -930,7 +930,7 @@ private fun HomeThreePillMenuBar(
                     title = "Bookmark",
                     icon = Icons.Filled.Bookmark,
                     isSelected = selectedIndex == idx,
-                    selectedTextColor = if (isDark) Color(0xFF86EFAC) else Color(0xFF15803D),
+                    selectedTextColor = if (isDark) Color(0xFF86EFAC) else Color(0xFF166534),
                     selectedPillColor = bookmarkBaseBg.copy(alpha = HOME_PILL_SELECTED_ALPHA),
                     selectedBorderColor = if (isDark) Color(0xFF22C55E).copy(alpha = 0.45f) else Color(0xFF86EFAC),
                     unselectedBg = bookmarkBaseBg.copy(alpha = HOME_PILL_UNSELECTED_ALPHA),
@@ -944,7 +944,7 @@ private fun HomeThreePillMenuBar(
                     title = "Recent",
                     icon = Icons.Filled.History,
                     isSelected = selectedIndex == idx,
-                    selectedTextColor = if (isDark) Color(0xFF93C5FD) else Color(0xFF1D4ED8),
+                    selectedTextColor = if (isDark) Color(0xFF93C5FD) else Color(0xFF1E40AF),
                     selectedPillColor = recentBaseBg.copy(alpha = HOME_PILL_SELECTED_ALPHA),
                     selectedBorderColor = if (isDark) Color(0xFF3B82F6).copy(alpha = 0.45f) else Color(0xFF93C5FD),
                     unselectedBg = recentBaseBg.copy(alpha = HOME_PILL_UNSELECTED_ALPHA),

@@ -472,7 +472,7 @@ class DownloadScreenSummaryTest {
     }
 
     @Test
-    fun `category pills use bright selected and lite unselected colors with browser default for all`() {
+    fun `category pills use app default when selected and requested unselected colors`() {
         val defaultPrimary = androidx.compose.ui.graphics.Color(0xFFEC4899)
         val onPrimary = androidx.compose.ui.graphics.Color.White
 
@@ -483,7 +483,7 @@ class DownloadScreenSummaryTest {
             isDark = false
         )
         assertEquals(defaultPrimary, all.selectedBackground)
-        assertTrue(all.unselectedBackground.alpha < all.selectedBackground.alpha)
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF64748B).copy(alpha = 0.16f), all.unselectedBackground)
 
         val video = com.example.ui.resolveCategoryPillPalette(
             com.example.model.DownloadCategory.VIDEO,
@@ -491,8 +491,8 @@ class DownloadScreenSummaryTest {
             onPrimary,
             isDark = false
         )
-        assertEquals(androidx.compose.ui.graphics.Color(0xFF2563EB), video.selectedBackground)
-        assertTrue(video.unselectedBackground.alpha < video.selectedBackground.alpha)
+        assertEquals(defaultPrimary, video.selectedBackground)
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF2563EB).copy(alpha = 0.16f), video.unselectedBackground)
 
         val images = com.example.ui.resolveCategoryPillPalette(
             com.example.model.DownloadCategory.IMAGES,
@@ -500,17 +500,8 @@ class DownloadScreenSummaryTest {
             onPrimary,
             isDark = false
         )
-        assertEquals(androidx.compose.ui.graphics.Color(0xFFFACC15), images.selectedBackground)
-        assertTrue(images.unselectedBackground.alpha < images.selectedBackground.alpha)
-
-        val apk = com.example.ui.resolveCategoryPillPalette(
-            com.example.model.DownloadCategory.APK,
-            defaultPrimary,
-            onPrimary,
-            isDark = false
-        )
-        assertEquals(androidx.compose.ui.graphics.Color(0xFF16A34A), apk.selectedBackground)
-        assertTrue(apk.unselectedBackground.alpha < apk.selectedBackground.alpha)
+        assertEquals(defaultPrimary, images.selectedBackground)
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF06B6D4).copy(alpha = 0.16f), images.unselectedBackground)
 
         val zip = com.example.ui.resolveCategoryPillPalette(
             com.example.model.DownloadCategory.ZIP,
@@ -518,8 +509,17 @@ class DownloadScreenSummaryTest {
             onPrimary,
             isDark = false
         )
-        assertEquals(androidx.compose.ui.graphics.Color(0xFFFACC15), zip.selectedBackground)
-        assertTrue(zip.unselectedBackground.alpha < zip.selectedBackground.alpha)
+        assertEquals(defaultPrimary, zip.selectedBackground)
+        assertEquals(androidx.compose.ui.graphics.Color(0xFFDC2626).copy(alpha = 0.16f), zip.unselectedBackground)
+
+        val audio = com.example.ui.resolveCategoryPillPalette(
+            com.example.model.DownloadCategory.AUDIO,
+            defaultPrimary,
+            onPrimary,
+            isDark = false
+        )
+        assertEquals(defaultPrimary, audio.selectedBackground)
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF9333EA).copy(alpha = 0.16f), audio.unselectedBackground)
     }
 
     @Test

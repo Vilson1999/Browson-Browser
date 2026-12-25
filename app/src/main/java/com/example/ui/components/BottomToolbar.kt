@@ -40,6 +40,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -103,6 +104,11 @@ fun BottomToolbar(
     val hasSiteBarColor = effectiveBarColorArgb != null
     val isLightSiteBar = effectiveBarColorArgb?.let { SiteThemeColorExtractor.isLightColor(it) } ?: false
     val colorAnimSpec = appTheme.barColorMotionSpec()
+    val lastForceSolidThemeBar = remember { mutableStateOf(forceSolidThemeBar) }
+    val forceSolidJustToggled = lastForceSolidThemeBar.value != forceSolidThemeBar
+    SideEffect {
+        lastForceSolidThemeBar.value = forceSolidThemeBar
+    }
     // Animate the full resolved color (including 0.10f alpha for wallpaper tint) so switching
     // Home -> Web transitions smoothly without ever flashing the wallpaper color at full opacity.
     val targetSolidBarBg = overrideBarBgColor ?: when {
@@ -116,13 +122,15 @@ fun BottomToolbar(
         rememberThemeAwareColor(
             targetValue = targetSolidBarBg,
             animationSpec = colorAnimSpec,
-            label = "bottom_toolbar_bg_color"
+            label = "bottom_toolbar_bg_color",
+            snapImmediately = forceSolidJustToggled
         )
     }
     val animatedFloatingBackdrop = rememberThemeAwareColor(
         targetValue = floatingBackdropColor ?: Color.Transparent,
         animationSpec = colorAnimSpec,
-        label = "bottom_toolbar_floating_backdrop"
+        label = "bottom_toolbar_floating_backdrop",
+        snapImmediately = forceSolidJustToggled
     )
     val iconColor = rememberThemeAwareColor(
         targetValue = when {
@@ -131,7 +139,8 @@ fun BottomToolbar(
             else -> Color.White
         },
         animationSpec = colorAnimSpec,
-        label = "bottom_toolbar_icon_color"
+        label = "bottom_toolbar_icon_color",
+        snapImmediately = forceSolidJustToggled
     )
     val iconDisabledColor = rememberThemeAwareColor(
         targetValue = when {
@@ -140,7 +149,8 @@ fun BottomToolbar(
             else -> Color.White.copy(alpha = 0.38f)
         },
         animationSpec = colorAnimSpec,
-        label = "bottom_toolbar_icon_disabled_color"
+        label = "bottom_toolbar_icon_disabled_color",
+        snapImmediately = forceSolidJustToggled
     )
     val density = LocalDensity.current
     val swipeThresholdPx = remember(density) { with(density) { 48.dp.toPx() } }
@@ -262,7 +272,8 @@ fun BottomToolbar(
                 else -> Color.White.copy(alpha = 0.22f)
             },
             animationSpec = colorAnimSpec,
-            label = "bottom_toolbar_border_color"
+            label = "bottom_toolbar_border_color",
+            snapImmediately = forceSolidJustToggled
         )
         Box(modifier = Modifier.fillMaxWidth()) {
             if (!isFloating || includeNavigationBarsPadding || forceSolidThemeBar) {

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -41,7 +42,6 @@ import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.VideoFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -59,6 +59,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -77,7 +79,7 @@ import com.example.webview.SniffedMediaKind
 
 private enum class PageMediaCategory(val label: String) {
     VIDEO("Video"),
-    STREAM("Stream/Live"),
+    STREAM("Stream"),
     MUSIC("Music")
 }
 
@@ -159,19 +161,65 @@ fun PageMediaSheet(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(start = 4.dp)
                     ) {
-                        if (!isBlacklisted) {
+                        Text(
+                            text = "Scanned Media",
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = appTheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("page_media_title")
+                        )
+                        Text(
+                            text = subtitleText,
+                            fontSize = 11.sp,
+                            color = if (isBlacklisted) Color(0xFFDC2626) else appTheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (!isBlacklisted) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = appTheme.primary.copy(alpha = 0.12f),
+                                border = BorderStroke(1.dp, appTheme.primary.copy(alpha = 0.25f)),
+                                modifier = Modifier
+                                    .defaultMinSize(minWidth = 28.dp, minHeight = 28.dp)
+                                    .semantics { contentDescription = "${items.size} detected" }
+                                    .testTag("page_media_count_badge")
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(horizontal = 6.dp)
+                                ) {
+                                    Text(
+                                        text = items.size.toString(),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = appTheme.primary,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            }
                             BouncyIconButton(
                                 onClick = onRescan,
                                 modifier = Modifier
@@ -186,127 +234,74 @@ fun PageMediaSheet(
                                 )
                             }
                         }
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(start = if (!isBlacklisted) 0.dp else 4.dp)
-                        ) {
-                            Text(
-                                text = "Scanned Media",
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = appTheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.testTag("page_media_title")
-                            )
-                            Text(
-                                text = subtitleText,
-                                fontSize = 11.sp,
-                                color = if (isBlacklisted) Color(0xFFDC2626) else appTheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                    if (!isBlacklisted) {
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = appTheme.primary.copy(alpha = 0.12f),
-                            border = BorderStroke(1.dp, appTheme.primary.copy(alpha = 0.25f)),
-                            modifier = Modifier.testTag("page_media_count_badge")
-                        ) {
-                            Text(
-                                text = "${items.size} detected",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = appTheme.primary,
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
-                        }
                     }
                 }
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 480.dp)
+                        .heightIn(max = 510.dp)
                         .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     if (host.isNotBlank() && (onToggleWishlist != null || onToggleBlacklist != null)) {
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                        if (onToggleWishlist != null) {
-                            FilterChip(
-                                selected = isWishlisted,
-                                onClick = onToggleWishlist,
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = if (isWishlisted) Icons.Filled.Star else Icons.Filled.StarBorder,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                },
-                                label = { Text(if (isWishlisted) "In Wish list" else "Add to Wish list", fontSize = 11.sp) },
-                                modifier = Modifier.testTag("page_media_wishlist_chip")
-                            )
+                            if (onToggleWishlist != null) {
+                                MediaListToggleChip(
+                                    label = if (isWishlisted) "In Wish list" else "Add to Wish list",
+                                    icon = if (isWishlisted) Icons.Filled.Star else Icons.Filled.StarBorder,
+                                    selected = isWishlisted,
+                                    onClick = onToggleWishlist,
+                                    testTag = "page_media_wishlist_chip"
+                                )
+                            }
+                            if (onToggleBlacklist != null) {
+                                MediaListToggleChip(
+                                    label = if (isBlacklisted) "Black listed" else "Add to Black list",
+                                    icon = Icons.Filled.Block,
+                                    selected = isBlacklisted,
+                                    onClick = onToggleBlacklist,
+                                    testTag = "page_media_blacklist_chip"
+                                )
+                            }
                         }
-                        if (onToggleBlacklist != null) {
-                            FilterChip(
-                                selected = isBlacklisted,
-                                onClick = onToggleBlacklist,
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Filled.Block,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                },
-                                label = { Text(if (isBlacklisted) "Black listed" else "Add to Black list", fontSize = 11.sp) },
-                                modifier = Modifier.testTag("page_media_blacklist_chip")
+                    }
+                    if (!isBlacklisted && items.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("page_media_category_row"),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            MediaCategoryPill(
+                                label = "Video ($videoCount)",
+                                selected = activeCategory == PageMediaCategory.VIDEO,
+                                enabled = videoCount > 0,
+                                onClick = { selectedCategory = PageMediaCategory.VIDEO },
+                                testTag = "page_media_filter_video",
+                                modifier = Modifier.weight(1f)
+                            )
+                            MediaCategoryPill(
+                                label = "Stream ($streamCount)",
+                                selected = activeCategory == PageMediaCategory.STREAM,
+                                enabled = streamCount > 0,
+                                onClick = { selectedCategory = PageMediaCategory.STREAM },
+                                testTag = "page_media_filter_stream",
+                                modifier = Modifier.weight(1f)
+                            )
+                            MediaCategoryPill(
+                                label = "Music ($musicCount)",
+                                selected = activeCategory == PageMediaCategory.MUSIC,
+                                enabled = musicCount > 0,
+                                onClick = { selectedCategory = PageMediaCategory.MUSIC },
+                                testTag = "page_media_filter_audio",
+                                modifier = Modifier.weight(1f)
                             )
                         }
                     }
-                }
-                if (!isBlacklisted && items.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("page_media_category_row"),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        MediaCategoryPill(
-                            label = "Video ($videoCount)",
-                            selected = activeCategory == PageMediaCategory.VIDEO,
-                            enabled = videoCount > 0,
-                            onClick = { selectedCategory = PageMediaCategory.VIDEO },
-                            testTag = "page_media_filter_video",
-                            modifier = Modifier.weight(1f)
-                        )
-                        MediaCategoryPill(
-                            label = "Stream/Live ($streamCount)",
-                            selected = activeCategory == PageMediaCategory.STREAM,
-                            enabled = streamCount > 0,
-                            onClick = { selectedCategory = PageMediaCategory.STREAM },
-                            testTag = "page_media_filter_stream",
-                            modifier = Modifier.weight(1.38f)
-                        )
-                        MediaCategoryPill(
-                            label = "Music ($musicCount)",
-                            selected = activeCategory == PageMediaCategory.MUSIC,
-                            enabled = musicCount > 0,
-                            onClick = { selectedCategory = PageMediaCategory.MUSIC },
-                            testTag = "page_media_filter_audio",
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
                 if (isBlacklisted) {
                     Surface(
                         shape = RoundedCornerShape(14.dp),
@@ -401,17 +396,6 @@ fun PageMediaSheet(
                         }
                     }
                     if (otherMediaItems.isNotEmpty()) {
-                        MediaSectionHeader(
-                            title = "Other media",
-                            count = otherMediaItems.size,
-                            accent = appTheme.onSurfaceVariant,
-                            testTag = "page_media_section_other",
-                            modifier = if (mainVideoItems.isNotEmpty()) {
-                                Modifier.padding(top = 4.dp)
-                            } else {
-                                Modifier
-                            }
-                        )
                         otherMediaItems.forEachIndexed { offset, item ->
                             PageMediaItemCard(
                                 idx = mainVideoItems.size + offset,
@@ -430,17 +414,70 @@ fun PageMediaSheet(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End
                 ) {
-                    BouncyTextButton(
-                        onClick = onDismiss,
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                    Box(
+                        contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .heightIn(min = 48.dp)
+                            .height(28.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onDismiss)
+                            .padding(horizontal = 14.dp)
                             .testTag("page_media_close_btn")
                     ) {
-                        Text("Close")
+                        Text(
+                            text = "Close",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = appTheme.primary,
+                            maxLines = 1
+                        )
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun MediaListToggleChip(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    selected: Boolean,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    val appTheme = LocalAppTheme.current
+    val bgColor = if (selected) appTheme.primary.copy(alpha = 0.14f) else Color.Transparent
+    val borderColor = if (selected) appTheme.primary else appTheme.cardBorder
+    val contentColor = if (selected) appTheme.primary else appTheme.onSurfaceVariant
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = bgColor,
+        border = BorderStroke(1.dp, borderColor),
+        modifier = Modifier
+            .height(32.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(15.dp)
+            )
+            Text(
+                text = label,
+                fontSize = 11.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                color = contentColor,
+                maxLines = 1,
+                softWrap = false
+            )
         }
     }
 }
@@ -466,19 +503,19 @@ private fun MediaCategoryPill(
         selected -> appTheme.primary
         else -> appTheme.onSurface
     }
-    Box(
+    Surface(
+        shape = CircleShape,
+        color = bgColor,
+        border = BorderStroke(1.dp, borderColor),
         modifier = modifier
-            .heightIn(min = 48.dp)
+            .height(32.dp)
             .clip(CircleShape)
             .clickable(enabled = enabled, onClick = onClick)
-            .testTag(testTag),
-        contentAlignment = Alignment.Center
+            .testTag(testTag)
     ) {
-        Surface(
-            shape = CircleShape,
-            color = bgColor,
-            border = BorderStroke(1.dp, borderColor),
-            modifier = Modifier.fillMaxWidth()
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp)
         ) {
             Text(
                 text = label,
@@ -489,10 +526,7 @@ private fun MediaCategoryPill(
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 6.dp, vertical = 7.dp)
+                textAlign = TextAlign.Center
             )
         }
     }
@@ -749,20 +783,6 @@ private fun PageMediaItemCard(
                                 )
                             }
                         }
-                    }
-                }
-            }
-
-            if (item.availableQualities.size > 1) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    item.availableQualities.take(5).forEach { qLabel ->
-                        MediaMetadataBadge(
-                            label = qLabel,
-                            accent = appTheme.primary
-                        )
                     }
                 }
             }

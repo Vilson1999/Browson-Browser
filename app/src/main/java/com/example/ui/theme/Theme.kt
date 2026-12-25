@@ -380,7 +380,8 @@ val LocalAppTheme = staticCompositionLocalOf {
 fun rememberThemeAwareColor(
     targetValue: Color,
     animationSpec: FiniteAnimationSpec<Color>,
-    label: String
+    label: String,
+    snapImmediately: Boolean = false
 ): Color {
     val appTheme = LocalAppTheme.current
     val currentThemeKey = Triple(
@@ -395,12 +396,13 @@ fun rememberThemeAwareColor(
     SideEffect {
         lastThemeKey.value = currentThemeKey
     }
+    val shouldSnap = themeJustChanged || snapImmediately
     val animated by animateColorAsState(
         targetValue = targetValue,
-        animationSpec = if (themeJustChanged) snap() else animationSpec,
+        animationSpec = if (shouldSnap) snap() else animationSpec,
         label = label
     )
-    return if (themeJustChanged) targetValue else animated
+    return if (shouldSnap) targetValue else animated
 }
 
 @Composable

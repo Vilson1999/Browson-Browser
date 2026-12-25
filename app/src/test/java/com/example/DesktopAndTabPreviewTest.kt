@@ -562,9 +562,9 @@ class DesktopAndTabPreviewTest {
     }
 
     @Test
-    fun `shouldCapturePreviewAtProgress triggers at 99 or 100 percent with 2 second wait`() {
+    fun `shouldCapturePreviewAtProgress triggers at 99 or 100 percent with 3 second wait`() {
         assertEquals(99, SystemWebViewEngine.PREVIEW_CAPTURE_MIN_PROGRESS)
-        assertEquals(2_000L, SystemWebViewEngine.PREVIEW_CAPTURE_DELAY_MS)
+        assertEquals(3_000L, SystemWebViewEngine.PREVIEW_CAPTURE_DELAY_MS)
         assertEquals(360, SystemWebViewEngine.PREVIEW_MAX_WIDTH_PX)
         assertEquals(72, SystemWebViewEngine.PREVIEW_JPEG_QUALITY)
 

@@ -972,7 +972,7 @@ object SystemWebViewEngine {
     }
 
     const val PREVIEW_CAPTURE_MIN_PROGRESS: Int = 99
-    const val PREVIEW_CAPTURE_DELAY_MS: Long = 2_000L
+    const val PREVIEW_CAPTURE_DELAY_MS: Long = 3_000L
     const val PREVIEW_MAX_WIDTH_PX: Int = 360
     const val PREVIEW_JPEG_QUALITY: Int = 72
     const val DUPLICATE_POPUP_WINDOW_MS: Long = 1500L
