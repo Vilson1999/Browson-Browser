@@ -577,7 +577,7 @@ class DesktopAndTabPreviewTest {
         assertEquals(100, SystemWebViewEngine.resolveAdaptivePreviewTargetProgress(3001L))
         assertEquals(100, SystemWebViewEngine.resolveAdaptivePreviewTargetProgress(8500L))
 
-        // Fast site (target 98%): first at 98-99%, second at 100%
+        // Fast site (target 98%): 98% triggers, 99% also triggers if load advances/stalls, then 100% finalizes
         assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(0, 0, targetProgress = 98))
         assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(50, 0, targetProgress = 98))
         assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(80, 0, targetProgress = 98))
@@ -585,7 +585,8 @@ class DesktopAndTabPreviewTest {
         assertTrue(SystemWebViewEngine.shouldCapturePreviewAtProgress(98, 0, targetProgress = 98))
         assertTrue(SystemWebViewEngine.shouldCapturePreviewAtProgress(99, 0, targetProgress = 98))
         assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(98, 98, targetProgress = 98))
-        assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(99, 98, targetProgress = 98))
+        assertTrue(SystemWebViewEngine.shouldCapturePreviewAtProgress(99, 98, targetProgress = 98))
+        assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(99, 99, targetProgress = 98))
         assertTrue(SystemWebViewEngine.shouldCapturePreviewAtProgress(100, 98, targetProgress = 98))
         assertTrue(SystemWebViewEngine.shouldCapturePreviewAtProgress(100, 99, targetProgress = 98))
         assertTrue(SystemWebViewEngine.shouldCapturePreviewAtProgress(100, 0, targetProgress = 98))
@@ -603,6 +604,20 @@ class DesktopAndTabPreviewTest {
         assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(99, 0, targetProgress = 100))
         assertTrue(SystemWebViewEngine.shouldCapturePreviewAtProgress(100, 0, targetProgress = 100))
         assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(100, 100, targetProgress = 100))
+
+        // Stuck-load rule: wait 1s at 98%/99%/100%, then take snapshot under 2s total
+        assertEquals(1000L, SystemWebViewEngine.PREVIEW_CAPTURE_STUCK_WAIT_MS)
+        assertTrue(SystemWebViewEngine.previewCaptureTotalDelayForStuckLoadMs() in 1000L until 2000L)
+        assertTrue(SystemWebViewEngine.isPreviewProgressStuckCandidate(98))
+        assertTrue(SystemWebViewEngine.isPreviewProgressStuckCandidate(99))
+        assertTrue(SystemWebViewEngine.isPreviewProgressStuckCandidate(100))
+        assertFalse(SystemWebViewEngine.isPreviewProgressStuckCandidate(97))
+        assertTrue(SystemWebViewEngine.shouldCaptureAfterStuckWait(98, 98, isStillLoading = true))
+        assertTrue(SystemWebViewEngine.shouldCaptureAfterStuckWait(99, 99, isStillLoading = true))
+        assertTrue(SystemWebViewEngine.shouldCaptureAfterStuckWait(100, 100, isStillLoading = true))
+        assertTrue(SystemWebViewEngine.shouldCaptureAfterStuckWait(100, 100, isStillLoading = false))
+        assertFalse(SystemWebViewEngine.shouldCaptureAfterStuckWait(98, 40, isStillLoading = true))
+        assertFalse(SystemWebViewEngine.shouldCaptureAfterStuckWait(98, 99, isStillLoading = false))
     }
 
     @Test

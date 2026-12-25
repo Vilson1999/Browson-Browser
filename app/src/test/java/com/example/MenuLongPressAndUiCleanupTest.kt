@@ -297,7 +297,7 @@ class MenuLongPressAndUiCleanupTest {
     }
 
     @Test
-    fun `tool menu pill uses 20 percent unselected and 40 percent selected accent with readable contrast`() {
+    fun `tool menu pill uses 10 percent unselected and 40 percent selected accent with readable contrast`() {
         val yellow = Color(0xFFFACC15)
         val lightSurface = Color(0xFFFFFCFC)
         val lightOnSurface = Color(0xFF261010)
@@ -319,7 +319,7 @@ class MenuLongPressAndUiCleanupTest {
         assertEquals(TOOL_MENU_PILL_SELECTED_ALPHA, selectedLight.background.alpha, 0.005f)
         assertEquals(yellow, selectedLight.border)
         assertEquals(yellow.copy(alpha = 0.42f), unselectedLight.border)
-        assertEquals(0.20f, unselectedLight.background.alpha, 0.005f)
+        assertEquals(0.10f, unselectedLight.background.alpha, 0.005f)
         assertEquals(0.40f, selectedLight.background.alpha, 0.005f)
 
         val cases = listOf(

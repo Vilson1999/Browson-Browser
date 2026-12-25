@@ -3437,7 +3437,10 @@ fun BrowserScreen(
                     }.orEmpty()
                     pageMediaSheetItems = merged.map { current ->
                         when {
-                            current.url == enriched.url -> enriched.copy(isMetadataLoading = false)
+                            current.url == enriched.url -> enriched.copy(
+                                isPlaying = current.isPlaying || enriched.isPlaying,
+                                isMetadataLoading = false
+                            )
                             current.url in remainingLoading -> current.copy(isMetadataLoading = true)
                             else -> current
                         }

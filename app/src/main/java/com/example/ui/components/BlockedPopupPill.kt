@@ -9,9 +9,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -39,7 +39,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -62,6 +64,16 @@ data class BlockedPopupNotice(
     val openInNewTab: Boolean = true
 )
 
+internal fun formatBlockedPopupDisplayUrl(notice: BlockedPopupNotice): String {
+    val raw = notice.targetUrl?.trim().orEmpty().ifBlank { notice.domain.trim() }
+    val withoutScheme = when {
+        raw.startsWith("https://", ignoreCase = true) -> raw.substring(8)
+        raw.startsWith("http://", ignoreCase = true) -> raw.substring(7)
+        else -> raw
+    }
+    return withoutScheme.ifBlank { notice.domain.ifBlank { "popup" } }
+}
+
 @Composable
 fun BlockedPopupPill(
     notice: BlockedPopupNotice?,
@@ -73,6 +85,16 @@ fun BlockedPopupPill(
     val fadeMs = appTheme.scaledDuration(200)
     val density = LocalDensity.current
     val dismissThresholdPx = with(density) { 64.dp.toPx() }
+    val closeBgColor = if (appTheme.isDark) {
+        Color(0xFFEF4444).copy(alpha = 0.22f)
+    } else {
+        Color(0xFFFEE2E2)
+    }
+    val closeTintColor = if (appTheme.isDark) {
+        Color(0xFFFCA5A5)
+    } else {
+        Color(0xFFDC2626)
+    }
 
     val isLiteAnim = appTheme.animationType == com.example.model.AnimationType.LITE
     AnimatedVisibility(
@@ -114,6 +136,9 @@ fun BlockedPopupPill(
             val activeOffset = if (isDragging) dragOffset else animatedOffset
             val dragDistance = hypot(activeOffset.x, activeOffset.y)
             val dragAlpha = (1f - (dragDistance / (dismissThresholdPx * 2f))).coerceIn(0.25f, 1f)
+            val displayUrl = remember(notice.targetUrl, notice.domain) {
+                formatBlockedPopupDisplayUrl(notice)
+            }
 
             Surface(
                 modifier = Modifier
@@ -152,87 +177,72 @@ fun BlockedPopupPill(
                         )
                     }
                     .testTag("blocked_popup_pill"),
-                shape = RoundedCornerShape(26.dp),
+                shape = RoundedCornerShape(24.dp),
                 color = appTheme.cardBg,
                 tonalElevation = 6.dp,
                 shadowElevation = 10.dp,
                 border = BorderStroke(1.dp, appTheme.cardBorder)
             ) {
-                Column(
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                        .padding(start = 12.dp, end = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Row 1: Blocked popup domain name
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
+                    Icon(
+                        imageVector = Icons.Filled.Shield,
+                        contentDescription = stringResource(R.string.popup_blocked_label),
+                        tint = appTheme.primary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = displayUrl,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = appTheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("blocked_popup_pill_domain")
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    BouncyButton(
+                        onClick = { onOpen(notice) },
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = appTheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        ),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .defaultMinSize(minWidth = 56.dp, minHeight = 32.dp)
+                            .testTag("blocked_popup_pill_open_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.Shield,
-                            contentDescription = null,
-                            tint = appTheme.primary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = notice.domain,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = appTheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("blocked_popup_pill_domain")
+                            text = stringResource(R.string.popup_blocked_open),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
                         )
-                        BouncyIconButton(
-                            onClick = onDismiss,
+                    }
+                    BouncyIconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.testTag("blocked_popup_pill_dismiss")
+                    ) {
+                        Box(
                             modifier = Modifier
-                                .size(32.dp)
-                                .testTag("blocked_popup_pill_dismiss")
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .background(closeBgColor),
+                            contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Close,
                                 contentDescription = stringResource(R.string.popup_blocked_dismiss),
-                                tint = appTheme.onSurfaceVariant,
+                                tint = closeTintColor,
                                 modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
-
-                    // Row 2: "Popup blocked" label on left, "Open" button on right
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = stringResource(R.string.popup_blocked_label),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = appTheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.testTag("blocked_popup_pill_status")
-                        )
-                        Spacer(modifier = Modifier.weight(1f))
-                        BouncyButton(
-                            onClick = { onOpen(notice) },
-                            shape = CircleShape,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = appTheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary
-                            ),
-                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp),
-                            modifier = Modifier
-                                .defaultMinSize(minWidth = 72.dp, minHeight = 36.dp)
-                                .testTag("blocked_popup_pill_open_button")
-                        ) {
-                            Text(
-                                text = stringResource(R.string.popup_blocked_open),
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold
                             )
                         }
                     }

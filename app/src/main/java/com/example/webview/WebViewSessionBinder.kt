@@ -448,16 +448,10 @@ object WebViewSessionBinder {
             if (session.isDestroyed || tabKey.isBlank()) return
             if (session.pageError != null || !session.hasPageCommitted) return
             val progressPercent = (progressOverride ?: (session.progress * 100f).toInt()).coerceIn(0, 100)
-            val loadElapsedMs = if (session.pageLoadStartedAtMs > 0L) {
-                (SystemClock.elapsedRealtime() - session.pageLoadStartedAtMs).coerceAtLeast(0L)
-            } else {
-                0L
-            }
-            val targetProgress = SystemWebViewEngine.resolveAdaptivePreviewTargetProgress(loadElapsedMs)
             if (!SystemWebViewEngine.shouldCapturePreviewAtProgress(
                     progressPercent = progressPercent,
                     lastCapturedProgress = session.lastPreviewProgressCaptured,
-                    targetProgress = targetProgress
+                    targetProgress = SystemWebViewEngine.PREVIEW_CAPTURE_MIN_PROGRESS
                 )
             ) {
                 return
@@ -472,10 +466,18 @@ object WebViewSessionBinder {
             val actualWebViewKey = SystemWebViewEngine.normalizePreviewPageKey(wv.url)
             if (actualWebViewKey.isNotBlank() && actualWebViewKey != pageKey) return
 
-            val isFinalSnapshot = progressPercent >= 100
             if (session.previewLockedForCurrentPage &&
                 session.previewCapturedPageKey == pageKey &&
                 !session.pendingBackForwardPreviewUpdate
+            ) {
+                return
+            }
+
+            // Do not push back an already scheduled wait timer for the same page and progress level.
+            if (!session.pendingBackForwardPreviewUpdate &&
+                session.previewCapturedPageKey == pageKey &&
+                session.previewPendingProgress == progressPercent &&
+                session.previewPendingProgress > 0
             ) {
                 return
             }
@@ -486,32 +488,56 @@ object WebViewSessionBinder {
             }
             session.previewCapturedPageKey = pageKey
             session.pendingBackForwardPreviewUpdate = false
-            if (isFinalSnapshot) {
-                session.previewLockedForCurrentPage = true
-                session.lastPreviewProgressCaptured = 100
-            } else {
-                session.previewLockedForCurrentPage = false
-                session.lastPreviewProgressCaptured = progressPercent.coerceIn(
-                    targetProgress.coerceAtMost(99),
-                    99
-                )
-            }
-            val delayMs = if (isFinalSnapshot) {
-                SystemWebViewEngine.PREVIEW_CAPTURE_FINAL_DELAY_MS
-            } else {
-                SystemWebViewEngine.PREVIEW_CAPTURE_DELAY_MS
-            }
+            session.previewPendingProgress = progressPercent
+
             val gen = ++session.previewCaptureGeneration
+            // Wait 1 second after hitting 98%, 99%, or 100%.
+            // If still stuck loading at 98%–100%, take the snapshot promptly under 2 seconds total.
             wv.postDelayed({
-                if (!session.isDestroyed && session.previewCaptureGeneration == gen) {
-                    executeSinglePreviewCapture(
-                        view = wv,
-                        resolvedUrl = resolvedUrl,
-                        pageKey = pageKey,
-                        captureGen = gen
+                if (session.isDestroyed || session.previewCaptureGeneration != gen) return@postDelayed
+                val currentProgress = (session.progress * 100f).toInt().coerceIn(0, 100)
+                val progressAfterWait = if (progressOverride != null && progressOverride >= 100 && currentProgress < 100) {
+                    progressOverride
+                } else {
+                    currentProgress
+                }
+                val isStillStuck = SystemWebViewEngine.shouldCaptureAfterStuckWait(
+                    progressAtStart = progressPercent,
+                    progressAfterWait = progressAfterWait,
+                    isStillLoading = session.isLoading
+                )
+                if (!isStillStuck) {
+                    if (session.previewPendingProgress == progressPercent) {
+                        session.previewPendingProgress = 0
+                    }
+                    return@postDelayed
+                }
+
+                val isFinalSnapshot = progressAfterWait >= 100
+                if (isFinalSnapshot) {
+                    session.previewLockedForCurrentPage = true
+                    session.lastPreviewProgressCaptured = 100
+                } else {
+                    session.previewLockedForCurrentPage = false
+                    session.lastPreviewProgressCaptured = progressAfterWait.coerceIn(
+                        SystemWebViewEngine.PREVIEW_CAPTURE_MIN_PROGRESS,
+                        99
                     )
                 }
-            }, delayMs)
+
+                val captureDelayMs = SystemWebViewEngine.PREVIEW_CAPTURE_STUCK_CAPTURE_DELAY_MS
+                wv.postDelayed({
+                    if (!session.isDestroyed && session.previewCaptureGeneration == gen) {
+                        session.previewPendingProgress = 0
+                        executeSinglePreviewCapture(
+                            view = wv,
+                            resolvedUrl = resolvedUrl,
+                            pageKey = pageKey,
+                            captureGen = gen
+                        )
+                    }
+                }, captureDelayMs)
+            }, SystemWebViewEngine.PREVIEW_CAPTURE_STUCK_WAIT_MS)
         }
 
         fun injectLoginScriptsAndDetectAutofill(wv: WebView?, targetUrl: String) {
@@ -2132,6 +2158,7 @@ object WebViewSessionBinder {
                         session.previewLockedForCurrentPage = false
                         session.previewCaptureGeneration++
                         session.lastPreviewProgressCaptured = 0
+                        session.previewPendingProgress = 0
                         persistent()?.onInvalidateTabPreview(tabKey)
                     }
                     val pageChangedFromCommitted = url != null && url != session.lastCommittedUrlRef.get()
@@ -2498,6 +2525,7 @@ object WebViewSessionBinder {
                         session.previewCapturedPageKey = null
                         session.previewLockedForCurrentPage = false
                         session.lastPreviewProgressCaptured = 0
+                        session.previewPendingProgress = 0
                         persistent()?.onInvalidateTabPreview(tabKey)
                         scheduleSinglePreviewSnapshot(view = view, rawUrl = url)
                     }
@@ -3357,16 +3385,16 @@ object WebViewSessionBinder {
                     if (isCurrentTab()) {
                         ui()?.onProgressChangedUi(nextProg, newProgress)
                     }
-                    val loadElapsedMs = if (session.pageLoadStartedAtMs > 0L) {
-                        (SystemClock.elapsedRealtime() - session.pageLoadStartedAtMs).coerceAtLeast(0L)
-                    } else {
-                        0L
+                    if (newProgress < SystemWebViewEngine.PREVIEW_CAPTURE_MIN_PROGRESS &&
+                        session.previewPendingProgress >= SystemWebViewEngine.PREVIEW_CAPTURE_MIN_PROGRESS
+                    ) {
+                        session.previewPendingProgress = 0
+                        session.previewCaptureGeneration++
                     }
-                    val targetProgress = SystemWebViewEngine.resolveAdaptivePreviewTargetProgress(loadElapsedMs)
                     if (SystemWebViewEngine.shouldCapturePreviewAtProgress(
                             progressPercent = newProgress,
                             lastCapturedProgress = session.lastPreviewProgressCaptured,
-                            targetProgress = targetProgress
+                            targetProgress = SystemWebViewEngine.PREVIEW_CAPTURE_MIN_PROGRESS
                         )
                     ) {
                         val progressUrl = view?.url?.takeIf { it.isNotBlank() }

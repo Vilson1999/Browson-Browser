@@ -877,7 +877,7 @@ fun HomeScreen(
 }
 
 internal const val HOME_PILL_UNSELECTED_ALPHA = 0.20f
-internal const val HOME_PILL_SELECTED_ALPHA = 0.50f
+internal const val HOME_PILL_SELECTED_ALPHA = 0.30f
 
 @Composable
 private fun HomeThreePillMenuBar(

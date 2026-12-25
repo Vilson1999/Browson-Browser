@@ -976,6 +976,9 @@ object SystemWebViewEngine {
     const val PREVIEW_CAPTURE_MEDIUM_LOAD_MS: Long = 3000L
     const val PREVIEW_CAPTURE_DELAY_MS: Long = 80L
     const val PREVIEW_CAPTURE_FINAL_DELAY_MS: Long = 1000L
+    const val PREVIEW_CAPTURE_STUCK_WAIT_MS: Long = 1000L
+    const val PREVIEW_CAPTURE_STUCK_CAPTURE_DELAY_MS: Long = 250L
+    const val PREVIEW_CAPTURE_STUCK_MAX_TOTAL_MS: Long = 2000L
     const val PREVIEW_MAX_WIDTH_PX: Int = 360
     const val PREVIEW_JPEG_QUALITY: Int = 72
     const val DUPLICATE_POPUP_WINDOW_MS: Long = 1500L
@@ -1041,10 +1044,29 @@ object SystemWebViewEngine {
             return progressPercent >= 100 && lastCapturedProgress < 100
         }
         return when (progressPercent) {
-            in effectiveTarget..99 -> lastCapturedProgress < effectiveTarget
+            in effectiveTarget..99 -> lastCapturedProgress < progressPercent
             100 -> lastCapturedProgress < 100
             else -> false
         }
+    }
+
+    fun isPreviewProgressStuckCandidate(progressPercent: Int): Boolean {
+        return progressPercent in PREVIEW_CAPTURE_MIN_PROGRESS..100
+    }
+
+    fun shouldCaptureAfterStuckWait(
+        progressAtStart: Int,
+        progressAfterWait: Int,
+        isStillLoading: Boolean
+    ): Boolean {
+        if (!isPreviewProgressStuckCandidate(progressAtStart)) return false
+        if (!isPreviewProgressStuckCandidate(progressAfterWait)) return false
+        return isStillLoading || progressAfterWait == progressAtStart
+    }
+
+    fun previewCaptureTotalDelayForStuckLoadMs(): Long {
+        return (PREVIEW_CAPTURE_STUCK_WAIT_MS + PREVIEW_CAPTURE_STUCK_CAPTURE_DELAY_MS)
+            .coerceAtMost(PREVIEW_CAPTURE_STUCK_MAX_TOTAL_MS - 1L)
     }
 
     fun shouldKeepWebViewScreenOn(

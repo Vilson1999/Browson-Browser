@@ -513,7 +513,7 @@ class FeaturePackAndHomeActionsTest {
         composeRule.onNodeWithText("Quality: 1080p").assertIsDisplayed()
         composeRule.onNodeWithTag("page_media_audio_lang_0").assertIsDisplayed()
         composeRule.onNodeWithText("Audio: English, Hindi").assertIsDisplayed()
-        composeRule.onNodeWithTag("page_media_size_0").assertIsDisplayed()
+        composeRule.onNodeWithTag("page_media_size_0").performScrollTo().assertIsDisplayed()
 
         // Audio must be stacked below Quality
         val q0 = composeRule.onNodeWithTag("page_media_quality_0").getUnclippedBoundsInRoot()
@@ -1029,5 +1029,99 @@ class FeaturePackAndHomeActionsTest {
 
         composeRule.onNodeWithTag("page_media_clear_btn").performClick()
         assertTrue(cleared)
+    }
+
+    @Test
+    fun `page media sheet categorizes main videos above other media and omits live stream badge`() {
+        val otherVideo = SniffedMediaItem(
+            url = "https://cdn.example.org/idle.mp4",
+            title = "Idle Video",
+            kind = SniffedMediaKind.VIDEO,
+            qualityLabel = "1080p",
+            audioLanguage = "English",
+            sizeBytes = 50_000_000L,
+            isLiveStream = true,
+            detectedAtMs = 9000L
+        )
+        val otherAudio = SniffedMediaItem(
+            url = "https://cdn.example.org/track.mp3",
+            title = "Bg Audio",
+            kind = SniffedMediaKind.AUDIO,
+            detectedAtMs = 8000L
+        )
+        val otherPlayingNoQuality = SniffedMediaItem(
+            url = "https://cdn.example.org/playing_no_q.mp4",
+            title = "Playing Plain",
+            kind = SniffedMediaKind.VIDEO,
+            isPlaying = true,
+            sizeBytes = 10_000_000L,
+            detectedAtMs = 7000L
+        )
+        val playingQS = SniffedMediaItem(
+            url = "https://cdn.example.org/playing_qs.mp4",
+            title = "Playing Quality Size",
+            kind = SniffedMediaKind.VIDEO,
+            qualityLabel = "720p",
+            sizeBytes = 25_000_000L,
+            isPlaying = true,
+            detectedAtMs = 3000L
+        )
+        val playingQA = SniffedMediaItem(
+            url = "https://cdn.example.org/playing_qa.m3u8",
+            title = "Playing Quality Audio",
+            kind = SniffedMediaKind.STREAM,
+            qualityLabel = "1080p",
+            audioLanguage = "English",
+            isLiveStream = true,
+            isPlaying = true,
+            detectedAtMs = 2000L
+        )
+        val playingFull = SniffedMediaItem(
+            url = "https://cdn.example.org/playing_full.m3u8",
+            title = "Playing Full HD",
+            kind = SniffedMediaKind.STREAM,
+            qualityLabel = "2160p",
+            audioLanguage = "Hindi, English",
+            sizeBytes = 120_000_000L,
+            isPlaying = true,
+            detectedAtMs = 500L
+        )
+
+        val merged = PageMediaSniffer.mergeMediaLists(
+            existing = emptyList(),
+            incoming = listOf(otherVideo, otherAudio, otherPlayingNoQuality, playingQS, playingQA, playingFull)
+        )
+        assertEquals(
+            listOf(
+                playingFull.url,
+                playingQA.url,
+                playingQS.url,
+                otherVideo.url,
+                otherPlayingNoQuality.url,
+                otherAudio.url
+            ),
+            merged.map { it.url }
+        )
+
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.LIGHT) {
+                PageMediaSheet(
+                    host = "example.org",
+                    items = listOf(otherVideo, otherAudio, otherPlayingNoQuality, playingQS, playingQA, playingFull),
+                    onRescan = {},
+                    onDownloadItem = {},
+                    onOpenInNewTab = {},
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onAllNodesWithText("Live stream").assertCountEquals(0)
+        composeRule.onNodeWithTag("page_media_section_main").assertIsDisplayed()
+        val mainBounds = composeRule.onNodeWithTag("page_media_section_main").getUnclippedBoundsInRoot()
+        composeRule.onNodeWithTag("page_media_section_other").performScrollTo().assertIsDisplayed()
+        val otherBounds = composeRule.onNodeWithTag("page_media_section_other").getUnclippedBoundsInRoot()
+        assertTrue("Main videos section should appear above Other media", mainBounds.top.value < otherBounds.top.value)
     }
 }

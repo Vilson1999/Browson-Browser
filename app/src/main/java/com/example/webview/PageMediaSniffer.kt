@@ -40,7 +40,8 @@ data class SniffedMediaItem(
     val estimatedSizeBytes: Long? = null,
     val durationSeconds: Double = 0.0,
     val availableQualities: List<String> = emptyList(),
-    val detectedAtMs: Long = 0L
+    val detectedAtMs: Long = 0L,
+    val isPlaying: Boolean = false
 )
 
 data class ParsedStreamManifestMetadata(
@@ -624,7 +625,8 @@ object PageMediaSniffer {
         requestHeaders: Map<String, String>? = null,
         isMseBlob: Boolean = false,
         isVariantPlaylist: Boolean = false,
-        thumbnailUrl: String? = null
+        thumbnailUrl: String? = null,
+        isPlaying: Boolean = false
     ): SniffedMediaItem? {
         val cleanUrl = url.trim()
         if (cleanUrl.isBlank()) return null
@@ -760,7 +762,8 @@ object PageMediaSniffer {
             isMseBlob = isMseBlob,
             isVariantPlaylist = isVariantPlaylist,
             thumbnailUrl = resolvedThumbnail,
-            detectedAtMs = System.currentTimeMillis()
+            detectedAtMs = System.currentTimeMillis(),
+            isPlaying = isPlaying
         )
     }
 
@@ -835,7 +838,8 @@ object PageMediaSniffer {
                     availableQualities = (prev.availableQualities + item.availableQualities).distinct(),
                     isMetadataLoading = item.isMetadataLoading &&
                         (item.sizeBytes == null || item.qualityLabel == null || item.audioLanguage == null),
-                    detectedAtMs = maxOf(prev.detectedAtMs, item.detectedAtMs)
+                    detectedAtMs = maxOf(prev.detectedAtMs, item.detectedAtMs),
+                    isPlaying = prev.isPlaying || item.isPlaying
                 )
             }
         }
@@ -858,16 +862,30 @@ object PageMediaSniffer {
             true
         }
         val sorted = filtered.sortedWith(
-            compareBy<SniffedMediaItem> { item ->
-                when {
-                    item.url.startsWith("blob:", ignoreCase = true) -> 3
-                    item.isVariantPlaylist -> 2
-                    item.kind == SniffedMediaKind.AUDIO -> 1
-                    else -> 0
-                }
-            }.thenByDescending { it.detectedAtMs }
+            compareBy<SniffedMediaItem> { mediaPriorityRank(it) }
+                .thenByDescending { it.detectedAtMs }
         )
         return sorted.take(maxItems)
+    }
+
+    fun isMainVideoItem(item: SniffedMediaItem): Boolean = mediaPriorityRank(item) <= 2
+
+    fun mediaPriorityRank(item: SniffedMediaItem): Int {
+        val isBlob = item.url.startsWith("blob:", ignoreCase = true)
+        val isVideoOrStream = item.kind == SniffedMediaKind.VIDEO || item.kind == SniffedMediaKind.STREAM
+        val hasQuality = !item.qualityLabel.isNullOrBlank() || item.availableQualities.isNotEmpty()
+        val hasAudio = !item.audioLanguage.isNullOrBlank()
+        val hasSize = (item.sizeBytes != null && item.sizeBytes > 0L) ||
+            (item.estimatedSizeBytes != null && item.estimatedSizeBytes > 0L)
+        return when {
+            isBlob -> 6
+            isVideoOrStream && item.isPlaying && hasQuality && hasAudio && hasSize -> 0
+            item.isPlaying && hasQuality && hasAudio -> 1
+            item.isPlaying && hasQuality && hasSize -> 2
+            item.isVariantPlaylist -> 5
+            item.kind == SniffedMediaKind.AUDIO -> 4
+            else -> 3
+        }
     }
 
     fun buildMediaRescanTriggerJs(): String = """
@@ -945,13 +963,14 @@ object PageMediaSniffer {
                 return false;
             }
 
-            function reportItem(url, kind, mime, quality, sizeBytes, audioLang, isMseBlob, isVariantPlaylist) {
+            function reportItem(url, kind, mime, quality, sizeBytes, audioLang, isMseBlob, isVariantPlaylist, isPlaying) {
                 var u = (url || '').trim();
                 if (!u || u.indexOf('data:') === 0) return;
                 if (u.indexOf('blob:') === 0 && mseBlobMap[u]) {
                     isMseBlob = true;
                 }
-                var key = u + '|' + (mime || '') + '|' + (quality || '');
+                var playingFlag = !!isPlaying;
+                var key = u + '|' + (mime || '') + '|' + (quality || '') + '|' + (playingFlag ? '1' : '0');
                 if (reportedUrls[key]) return;
                 if (reportedCount >= 500) {
                     reportedUrls = Object.create(null);
@@ -973,7 +992,8 @@ object PageMediaSniffer {
                     audioLanguage: (audioLang || '').trim(),
                     refererUrl: ref,
                     isMseBlob: !!isMseBlob,
-                    isVariantPlaylist: !!isVariantPlaylist
+                    isVariantPlaylist: !!isVariantPlaylist,
+                    isPlaying: playingFlag
                 }]);
             }
 
@@ -1170,8 +1190,14 @@ object PageMediaSniffer {
                         var q = (vw > 0 && vh > 0) ? (vw + 'x' + vh) : (el.getAttribute('data-quality') || el.getAttribute('data-res') || '');
                         var sz = parseInt(el.getAttribute('data-size') || el.getAttribute('data-bytes') || '0', 10) || 0;
                         var lang = el.getAttribute('data-audio-lang') || el.getAttribute('data-lang') || '';
-                        if (el.currentSrc) reportItem(el.currentSrc, tagKind, '', q, sz, lang, !!mseBlobMap[el.currentSrc], false);
-                        if (el.src) reportItem(el.src, tagKind, '', q, sz, lang, !!mseBlobMap[el.src], false);
+                        var elPlaying = false;
+                        try {
+                            elPlaying = !!el.__browsonWasPlayed ||
+                                (!el.paused && !el.ended && el.readyState >= 2) ||
+                                (el.currentTime > 0 && !el.ended);
+                        } catch (_) {}
+                        if (el.currentSrc) reportItem(el.currentSrc, tagKind, '', q, sz, lang, !!mseBlobMap[el.currentSrc], false, elPlaying);
+                        if (el.src) reportItem(el.src, tagKind, '', q, sz, lang, !!mseBlobMap[el.src], false, elPlaying);
                         var srcs = el.querySelectorAll('source');
                         for (var j = 0; j < srcs.length; j++) {
                             var s = srcs[j];
@@ -1184,7 +1210,8 @@ object PageMediaSniffer {
                                     parseInt(s.getAttribute('data-size') || s.getAttribute('size') || '0', 10) || sz,
                                     s.getAttribute('srclang') || s.getAttribute('lang') || lang,
                                     !!mseBlobMap[s.src],
-                                    false
+                                    false,
+                                    elPlaying
                                 );
                             }
                         }
@@ -1399,8 +1426,18 @@ object PageMediaSniffer {
                     var vw = el.videoWidth || 0;
                     var vh = el.videoHeight || 0;
                     var q = (vw > 0 && vh > 0) ? (vw + 'x' + vh) : '';
-                    if (el.currentSrc) reportItem(el.currentSrc, tag, '', q, 0, '', !!mseBlobMap[el.currentSrc], false);
-                    if (el.src) reportItem(el.src, tag, '', q, 0, '', !!mseBlobMap[el.src], false);
+                    var isPlayEvt = (e.type === 'play' || e.type === 'playing');
+                    if (isPlayEvt) {
+                        try { el.__browsonWasPlayed = true; } catch (_) {}
+                    }
+                    var isPlayingNow = isPlayEvt;
+                    try {
+                        isPlayingNow = isPlayingNow || !!el.__browsonWasPlayed ||
+                            (!el.paused && !el.ended && el.readyState >= 2) ||
+                            (el.currentTime > 0 && !el.ended);
+                    } catch (_) {}
+                    if (el.currentSrc) reportItem(el.currentSrc, tag, '', q, 0, '', !!mseBlobMap[el.currentSrc], false, isPlayingNow);
+                    if (el.src) reportItem(el.src, tag, '', q, 0, '', !!mseBlobMap[el.src], false, isPlayingNow);
                 };
                 document.addEventListener('loadedmetadata', onMediaEvent, true);
                 document.addEventListener('play', onMediaEvent, true);
@@ -1497,15 +1534,21 @@ object PageMediaSniffer {
                     return '';
                 }
                 var topPoster = extractPagePoster(document, pageRef);
-                function pushItem(url, kind, title, mime, quality, sizeBytes, audioLang, referer, thumbnailUrl) {
+                function pushItem(url, kind, title, mime, quality, sizeBytes, audioLang, referer, thumbnailUrl, isPlaying) {
                     if (!url || typeof url !== 'string') return;
                     var u = url.trim()
                         .replace(/\\u0026/gi, '&')
                         .replace(/\\\//g, '/')
                         .replace(/&amp;/gi, '&');
-                    if (!u || u.indexOf('data:') === 0 || seen[u]) return;
-                    seen[u] = true;
-                    results.push({
+                    if (!u || u.indexOf('data:') === 0) return;
+                    var playingFlag = !!isPlaying;
+                    if (seen[u]) {
+                        if (playingFlag) seen[u].isPlaying = true;
+                        if (quality && !seen[u].quality) seen[u].quality = String(quality).trim();
+                        if (audioLang && !seen[u].audioLanguage) seen[u].audioLanguage = String(audioLang).trim();
+                        return;
+                    }
+                    var itemObj = {
                         url: u,
                         kind: kind || '',
                         title: (title || '').trim(),
@@ -1515,8 +1558,11 @@ object PageMediaSniffer {
                         audioLanguage: (audioLang || '').trim(),
                         refererUrl: (referer || pageRef || '').trim(),
                         thumbnailUrl: resolveAbsUrl(thumbnailUrl || '', referer || pageRef),
-                        isMseBlob: !!(u.indexOf('blob:') === 0 && mseMap[u])
-                    });
+                        isMseBlob: !!(u.indexOf('blob:') === 0 && mseMap[u]),
+                        isPlaying: playingFlag
+                    };
+                    seen[u] = itemObj;
+                    results.push(itemObj);
                 }
                 function scanRoot(root, docRef, docTitle, fallbackPoster) {
                     if (!root) return;
@@ -1540,12 +1586,18 @@ object PageMediaSniffer {
                         var elLang = el.getAttribute('data-audio-lang') || el.getAttribute('data-lang') ||
                             (tagKind === 'audio' ? (el.getAttribute('lang') || '') : '');
                         var audioLang = extractAudioLangs(el, elLang);
-                        if (el.currentSrc) pushItem(el.currentSrc, tagKind, title, '', domQuality, domSize, audioLang, docRef, elPoster);
-                        if (el.src) pushItem(el.src, tagKind, title, '', domQuality, domSize, audioLang, docRef, elPoster);
+                        var elPlaying = false;
+                        try {
+                            elPlaying = !!el.__browsonWasPlayed ||
+                                (!el.paused && !el.ended && el.readyState >= 2) ||
+                                (el.currentTime > 0 && !el.ended);
+                        } catch (_) {}
+                        if (el.currentSrc) pushItem(el.currentSrc, tagKind, title, '', domQuality, domSize, audioLang, docRef, elPoster, elPlaying);
+                        if (el.src) pushItem(el.src, tagKind, title, '', domQuality, domSize, audioLang, docRef, elPoster, elPlaying);
                         var attrCandidates = ['data-src', 'data-video', 'data-stream', 'data-file', 'data-hls', 'data-dash', 'data-m3u8', 'data-mpd', 'data-source', 'data-playlist', 'data-url'];
                         for (var a = 0; a < attrCandidates.length; a++) {
                             var dv = el.getAttribute(attrCandidates[a]);
-                            if (dv) pushItem(dv, tagKind, title, '', domQuality, domSize, audioLang, docRef, elPoster);
+                            if (dv) pushItem(dv, tagKind, title, '', domQuality, domSize, audioLang, docRef, elPoster, elPlaying);
                         }
                         var sources = el.querySelectorAll('source');
                         for (var j = 0; j < sources.length; j++) {
@@ -1555,7 +1607,7 @@ object PageMediaSniffer {
                             var srcSize = parseInt(s.getAttribute('data-size') || s.getAttribute('data-bytes') || s.getAttribute('size') || '0', 10) || domSize;
                             var srcLang = s.getAttribute('data-audio-lang') || s.getAttribute('data-lang') ||
                                 s.getAttribute('srclang') || s.getAttribute('lang') || audioLang;
-                            pushItem(s.src, tagKind, title, s.type || '', srcQuality, srcSize, srcLang, docRef, elPoster);
+                            pushItem(s.src, tagKind, title, s.type || '', srcQuality, srcSize, srcLang, docRef, elPoster, elPlaying);
                         }
                     }
                     var links = root.querySelectorAll('a[href*=".mp4"], a[href*=".m3u8"], a[href*=".mpd"], a[href*=".webm"], a[href*=".mkv"], a[href*=".mp3"], a[href*=".m4a"]');
@@ -1709,6 +1761,7 @@ object PageMediaSniffer {
                 val refererUrl = obj.optString("refererUrl").trim().ifBlank { null }
                 val isMseBlob = obj.optBoolean("isMseBlob", false)
                 val isVariantPlaylist = obj.optBoolean("isVariantPlaylist", false)
+                val isPlaying = obj.optBoolean("isPlaying", false)
                 val thumbnailUrl = obj.optString("thumbnailUrl").trim().takeIf {
                     it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
                 }
@@ -1723,7 +1776,8 @@ object PageMediaSniffer {
                     refererUrl = refererUrl,
                     isMseBlob = isMseBlob,
                     isVariantPlaylist = isVariantPlaylist,
-                    thumbnailUrl = thumbnailUrl
+                    thumbnailUrl = thumbnailUrl,
+                    isPlaying = isPlaying
                 )?.let { add(it) }
             }
         }

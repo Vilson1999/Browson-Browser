@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
@@ -92,7 +93,14 @@ fun PageMediaSheet(
     }
     val activeFilter = selectedKindFilter?.takeIf { it in availableKinds }
     val visibleItems = remember(items, activeFilter) {
-        if (activeFilter == null) items else items.filter { it.kind == activeFilter }
+        val filtered = if (activeFilter == null) items else items.filter { it.kind == activeFilter }
+        filtered.sortedBy { PageMediaSniffer.mediaPriorityRank(it) }
+    }
+    val mainVideoItems = remember(visibleItems) {
+        visibleItems.filter { PageMediaSniffer.isMainVideoItem(it) }
+    }
+    val otherMediaItems = remember(visibleItems) {
+        visibleItems.filterNot { PageMediaSniffer.isMainVideoItem(it) }
     }
 
     val subtitleText = when {
@@ -300,285 +308,47 @@ fun PageMediaSheet(
                         }
                     }
                 } else {
-                    visibleItems.forEachIndexed { idx, item ->
-                        val (icon, tint) = when (item.kind) {
-                            SniffedMediaKind.VIDEO -> Icons.Filled.VideoFile to Color(0xFF2563EB)
-                            SniffedMediaKind.AUDIO -> Icons.Filled.AudioFile to Color(0xFF059669)
-                            SniffedMediaKind.STREAM -> Icons.Filled.LiveTv to Color(0xFFD97706)
-                        }
-                        val qualityText = item.qualityLabel?.takeIf { it.isNotBlank() }
-                            ?: when {
-                                item.isMetadataLoading -> "Checking..."
-                                item.isLiveStream -> "Auto"
-                                else -> null
-                            }
-                        val audioLangText = item.audioLanguage?.takeIf { it.isNotBlank() }
-                            ?: if (item.isMetadataLoading) "Checking..." else null
-                        val sizeBadgeText = when {
-                            item.sizeBytes != null && item.sizeBytes > 0L ->
-                                PageMediaSniffer.formatMediaSize(item.sizeBytes)?.let { "Size: $it" }
-                            item.estimatedSizeBytes != null && item.estimatedSizeBytes > 0L ->
-                                PageMediaSniffer.formatMediaSize(item.estimatedSizeBytes)?.let { "Est. size: ~$it" }
-                            else -> null
-                        }
-                        val hasStatusBadges = item.isDrmProtected ||
-                            (item.isLiveStream && !item.isMetadataLoading) ||
-                            item.isMseBlob
-                        val isBlobUrl = item.url.startsWith("blob:", ignoreCase = true)
-                        val isStreamingMedia = !isBlobUrl && (
-                            item.kind == SniffedMediaKind.STREAM ||
-                                item.isLiveStream ||
-                                DownloadMetadataUtils.isConvertibleStream(item.url, item.mimeHint)
+                    if (mainVideoItems.isNotEmpty()) {
+                        MediaSectionHeader(
+                            title = "Main videos",
+                            count = mainVideoItems.size,
+                            accent = Color(0xFF16A34A),
+                            testTag = "page_media_section_main"
+                        )
+                        mainVideoItems.forEachIndexed { idx, item ->
+                            PageMediaItemCard(
+                                idx = idx,
+                                item = item,
+                                onDownloadItem = onDownloadItem,
+                                onOpenInNewTab = onOpenInNewTab,
+                                onDismiss = onDismiss,
+                                onCopyUrl = onCopyUrl,
+                                clipboardManager = clipboardManager
                             )
-                        val isDownloadBlocked = item.isDrmProtected || item.isMseBlob
-
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = appTheme.surfaceVariant.copy(alpha = 0.4f),
-                            border = BorderStroke(1.dp, appTheme.cardBorder),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("page_media_item_$idx")
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    val context = LocalContext.current
-                                    val thumbUrl = item.thumbnailUrl?.takeIf {
-                                        it.startsWith("http://", true) || it.startsWith("https://", true)
-                                    }
-                                    Surface(
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = tint.copy(alpha = 0.14f),
-                                        modifier = Modifier
-                                            .width(if (thumbUrl != null) 56.dp else 36.dp)
-                                            .height(if (thumbUrl != null) 42.dp else 36.dp)
-                                            .testTag("page_media_thumb_$idx")
-                                    ) {
-                                        if (thumbUrl != null) {
-                                            SubcomposeAsyncImage(
-                                                model = ImageRequest.Builder(context)
-                                                    .data(thumbUrl)
-                                                    .crossfade(true)
-                                                    .build(),
-                                                contentDescription = item.title,
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier.fillMaxSize(),
-                                                loading = {
-                                                    Icon(
-                                                        imageVector = icon,
-                                                        contentDescription = item.kind.label,
-                                                        tint = tint,
-                                                        modifier = Modifier.padding(10.dp)
-                                                    )
-                                                },
-                                                error = {
-                                                    Icon(
-                                                        imageVector = icon,
-                                                        contentDescription = item.kind.label,
-                                                        tint = tint,
-                                                        modifier = Modifier.padding(10.dp)
-                                                    )
-                                                }
-                                            )
-                                        } else {
-                                            Icon(
-                                                imageVector = icon,
-                                                contentDescription = item.kind.label,
-                                                tint = tint,
-                                                modifier = Modifier.padding(8.dp)
-                                            )
-                                        }
-                                    }
-                                    Text(
-                                        text = item.title,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = appTheme.onSurface,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    if (!isBlobUrl) {
-                                        BouncyIconButton(
-                                            onClick = {
-                                                val copyLabel = if (isStreamingMedia) "Stream link" else "Media link"
-                                                if (onCopyUrl != null) {
-                                                    onCopyUrl(copyLabel, item.url)
-                                                } else {
-                                                    clipboardManager.setText(AnnotatedString(item.url))
-                                                }
-                                            },
-                                            modifier = Modifier
-                                                .size(48.dp)
-                                                .testTag("page_media_stream_copy_$idx")
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Filled.ContentCopy,
-                                                contentDescription = if (isStreamingMedia) "Copy stream link" else "Copy media link",
-                                                tint = appTheme.primary,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        }
-                                    }
-                                }
-
-                                if (hasStatusBadges) {
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        if (item.isDrmProtected) {
-                                            MediaMetadataBadge(
-                                                label = "DRM protected",
-                                                accent = Color(0xFFDC2626),
-                                                modifier = Modifier.testTag("page_media_drm_$idx")
-                                            )
-                                        }
-                                        if (item.isLiveStream && !item.isMetadataLoading) {
-                                            MediaMetadataBadge(
-                                                label = "Live stream",
-                                                accent = Color(0xFFEA580C),
-                                                modifier = Modifier.testTag("page_media_live_$idx")
-                                            )
-                                        }
-                                        if (item.isMseBlob) {
-                                            MediaMetadataBadge(
-                                                label = "Blob stream",
-                                                accent = Color(0xFF475569),
-                                                modifier = Modifier.testTag("page_media_blob_$idx")
-                                            )
-                                        }
-                                    }
-                                }
-
-                                if (qualityText != null || audioLangText != null || sizeBadgeText != null) {
-                                    Column(
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        if (qualityText != null) {
-                                            MediaMetadataBadge(
-                                                label = "Quality: $qualityText",
-                                                accent = Color(0xFF7C3AED),
-                                                modifier = Modifier.testTag("page_media_quality_$idx")
-                                            )
-                                        }
-                                        if (audioLangText != null) {
-                                            MediaMetadataBadge(
-                                                label = "Audio: $audioLangText",
-                                                accent = Color(0xFF059669),
-                                                modifier = Modifier.testTag("page_media_audio_lang_$idx")
-                                            )
-                                        }
-                                        if (sizeBadgeText != null) {
-                                            MediaMetadataBadge(
-                                                label = sizeBadgeText,
-                                                accent = Color(0xFF0284C7),
-                                                modifier = Modifier.testTag("page_media_size_$idx")
-                                            )
-                                        }
-                                    }
-                                }
-
-                                if (item.availableQualities.size > 1) {
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        item.availableQualities.take(5).forEach { qLabel ->
-                                            MediaMetadataBadge(
-                                                label = qLabel,
-                                                accent = appTheme.primary
-                                            )
-                                        }
-                                    }
-                                }
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    if (!isBlobUrl) {
-                                        BouncyOutlinedButton(
-                                            onClick = {
-                                                onDismiss()
-                                                onOpenInNewTab(item)
-                                            },
-                                            shape = RoundedCornerShape(999.dp),
-                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .heightIn(min = 48.dp)
-                                                .testTag("page_media_open_$idx")
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                                                contentDescription = if (isStreamingMedia) {
-                                                    "Open streaming video in new tab to play"
-                                                } else {
-                                                    "Open media in new tab"
-                                                },
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Spacer(Modifier.width(5.dp))
-                                            Text(
-                                                text = if (isStreamingMedia) "Play" else "Open",
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                maxLines = 1
-                                            )
-                                        }
-                                    }
-
-                                    BouncyButton(
-                                        onClick = { onDownloadItem(item) },
-                                        enabled = !isDownloadBlocked,
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = appTheme.primary,
-                                            contentColor = Color.White,
-                                            disabledContainerColor = appTheme.surfaceVariant,
-                                            disabledContentColor = appTheme.onSurfaceVariant
-                                        ),
-                                        shape = RoundedCornerShape(999.dp),
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .heightIn(min = 48.dp)
-                                            .testTag("page_media_download_$idx")
-                                    ) {
-                                        Icon(
-                                            imageVector = if (item.isDrmProtected) Icons.Filled.Lock else Icons.Filled.Download,
-                                            contentDescription = when {
-                                                item.isDrmProtected -> "DRM protected media"
-                                                item.isMseBlob -> "Stream-only blob media"
-                                                else -> "Download ${item.title}"
-                                            },
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Spacer(Modifier.width(5.dp))
-                                        Text(
-                                            text = when {
-                                                item.isDrmProtected -> "Protected"
-                                                item.isMseBlob -> "Stream Only"
-                                                else -> "Download"
-                                            },
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
+                        }
+                    }
+                    if (otherMediaItems.isNotEmpty()) {
+                        MediaSectionHeader(
+                            title = "Other media",
+                            count = otherMediaItems.size,
+                            accent = appTheme.onSurfaceVariant,
+                            testTag = "page_media_section_other",
+                            modifier = if (mainVideoItems.isNotEmpty()) {
+                                Modifier.padding(top = 4.dp)
+                            } else {
+                                Modifier
                             }
+                        )
+                        otherMediaItems.forEachIndexed { offset, item ->
+                            PageMediaItemCard(
+                                idx = mainVideoItems.size + offset,
+                                item = item,
+                                onDownloadItem = onDownloadItem,
+                                onOpenInNewTab = onOpenInNewTab,
+                                onDismiss = onDismiss,
+                                onCopyUrl = onCopyUrl,
+                                clipboardManager = clipboardManager
+                            )
                         }
                     }
                 }
@@ -595,6 +365,343 @@ fun PageMediaSheet(
             }
         }
     )
+}
+
+@Composable
+private fun MediaSectionHeader(
+    title: String,
+    count: Int,
+    accent: Color,
+    testTag: String,
+    modifier: Modifier = Modifier
+) {
+    val appTheme = LocalAppTheme.current
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 2.dp, vertical = 2.dp)
+            .testTag(testTag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        if (title == "Main videos") {
+            Icon(
+                imageVector = Icons.Filled.PlayArrow,
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+        Text(
+            text = title,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            color = if (title == "Main videos") appTheme.onSurface else appTheme.onSurfaceVariant
+        )
+        Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = accent.copy(alpha = 0.14f)
+        ) {
+            Text(
+                text = count.toString(),
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                color = accent,
+                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PageMediaItemCard(
+    idx: Int,
+    item: SniffedMediaItem,
+    onDownloadItem: (SniffedMediaItem) -> Unit,
+    onOpenInNewTab: (SniffedMediaItem) -> Unit,
+    onDismiss: () -> Unit,
+    onCopyUrl: ((label: String, url: String) -> Unit)?,
+    clipboardManager: androidx.compose.ui.platform.ClipboardManager
+) {
+    val appTheme = LocalAppTheme.current
+    val (icon, tint) = when (item.kind) {
+        SniffedMediaKind.VIDEO -> Icons.Filled.VideoFile to Color(0xFF2563EB)
+        SniffedMediaKind.AUDIO -> Icons.Filled.AudioFile to Color(0xFF059669)
+        SniffedMediaKind.STREAM -> Icons.Filled.LiveTv to Color(0xFFD97706)
+    }
+    val qualityText = item.qualityLabel?.takeIf { it.isNotBlank() }
+        ?: when {
+            item.isMetadataLoading -> "Checking..."
+            item.isLiveStream -> "Auto"
+            else -> null
+        }
+    val audioLangText = item.audioLanguage?.takeIf { it.isNotBlank() }
+        ?: if (item.isMetadataLoading) "Checking..." else null
+    val sizeBadgeText = when {
+        item.sizeBytes != null && item.sizeBytes > 0L ->
+            PageMediaSniffer.formatMediaSize(item.sizeBytes)?.let { "Size: $it" }
+        item.estimatedSizeBytes != null && item.estimatedSizeBytes > 0L ->
+            PageMediaSniffer.formatMediaSize(item.estimatedSizeBytes)?.let { "Est. size: ~$it" }
+        else -> null
+    }
+    val hasStatusBadges = item.isPlaying || item.isDrmProtected || item.isMseBlob
+    val isBlobUrl = item.url.startsWith("blob:", ignoreCase = true)
+    val isStreamingMedia = !isBlobUrl && (
+        item.kind == SniffedMediaKind.STREAM ||
+            item.isLiveStream ||
+            DownloadMetadataUtils.isConvertibleStream(item.url, item.mimeHint)
+        )
+    val isDownloadBlocked = item.isDrmProtected || item.isMseBlob
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = appTheme.surfaceVariant.copy(alpha = 0.4f),
+        border = BorderStroke(1.dp, appTheme.cardBorder),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("page_media_item_$idx")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                val context = LocalContext.current
+                val thumbUrl = item.thumbnailUrl?.takeIf {
+                    it.startsWith("http://", true) || it.startsWith("https://", true)
+                }
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = tint.copy(alpha = 0.14f),
+                    modifier = Modifier
+                        .width(if (thumbUrl != null) 56.dp else 36.dp)
+                        .height(if (thumbUrl != null) 42.dp else 36.dp)
+                        .testTag("page_media_thumb_$idx")
+                ) {
+                    if (thumbUrl != null) {
+                        SubcomposeAsyncImage(
+                            model = ImageRequest.Builder(context)
+                                .data(thumbUrl)
+                                .crossfade(true)
+                                .build(),
+                            contentDescription = item.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                            loading = {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = item.kind.label,
+                                    tint = tint,
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            },
+                            error = {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = item.kind.label,
+                                    tint = tint,
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
+                        )
+                    } else {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = item.kind.label,
+                            tint = tint,
+                            modifier = Modifier.padding(8.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = item.title,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = appTheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                if (!isBlobUrl) {
+                    BouncyIconButton(
+                        onClick = {
+                            val copyLabel = if (isStreamingMedia) "Stream link" else "Media link"
+                            if (onCopyUrl != null) {
+                                onCopyUrl(copyLabel, item.url)
+                            } else {
+                                clipboardManager.setText(AnnotatedString(item.url))
+                            }
+                        },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("page_media_stream_copy_$idx")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.ContentCopy,
+                            contentDescription = if (isStreamingMedia) "Copy stream link" else "Copy media link",
+                            tint = appTheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+
+            if (hasStatusBadges) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (item.isPlaying) {
+                        MediaMetadataBadge(
+                            label = "Playing",
+                            accent = Color(0xFF16A34A),
+                            modifier = Modifier.testTag("page_media_playing_$idx")
+                        )
+                    }
+                    if (item.isDrmProtected) {
+                        MediaMetadataBadge(
+                            label = "DRM protected",
+                            accent = Color(0xFFDC2626),
+                            modifier = Modifier.testTag("page_media_drm_$idx")
+                        )
+                    }
+                    if (item.isMseBlob) {
+                        MediaMetadataBadge(
+                            label = "Blob stream",
+                            accent = Color(0xFF475569),
+                            modifier = Modifier.testTag("page_media_blob_$idx")
+                        )
+                    }
+                }
+            }
+
+            if (qualityText != null || audioLangText != null || sizeBadgeText != null) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (qualityText != null) {
+                        MediaMetadataBadge(
+                            label = "Quality: $qualityText",
+                            accent = Color(0xFF7C3AED),
+                            modifier = Modifier.testTag("page_media_quality_$idx")
+                        )
+                    }
+                    if (audioLangText != null) {
+                        MediaMetadataBadge(
+                            label = "Audio: $audioLangText",
+                            accent = Color(0xFF059669),
+                            modifier = Modifier.testTag("page_media_audio_lang_$idx")
+                        )
+                    }
+                    if (sizeBadgeText != null) {
+                        MediaMetadataBadge(
+                            label = sizeBadgeText,
+                            accent = Color(0xFF0284C7),
+                            modifier = Modifier.testTag("page_media_size_$idx")
+                        )
+                    }
+                }
+            }
+
+            if (item.availableQualities.size > 1) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    item.availableQualities.take(5).forEach { qLabel ->
+                        MediaMetadataBadge(
+                            label = qLabel,
+                            accent = appTheme.primary
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (!isBlobUrl) {
+                    BouncyOutlinedButton(
+                        onClick = {
+                            onDismiss()
+                            onOpenInNewTab(item)
+                        },
+                        shape = RoundedCornerShape(999.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("page_media_open_$idx")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                            contentDescription = if (isStreamingMedia) {
+                                "Open streaming video in new tab to play"
+                            } else {
+                                "Open media in new tab"
+                            },
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = if (isStreamingMedia) "Play" else "Open",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                    }
+                }
+
+                BouncyButton(
+                    onClick = { onDownloadItem(item) },
+                    enabled = !isDownloadBlocked,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = appTheme.primary,
+                        contentColor = Color.White,
+                        disabledContainerColor = appTheme.surfaceVariant,
+                        disabledContentColor = appTheme.onSurfaceVariant
+                    ),
+                    shape = RoundedCornerShape(999.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("page_media_download_$idx")
+                ) {
+                    Icon(
+                        imageVector = if (item.isDrmProtected) Icons.Filled.Lock else Icons.Filled.Download,
+                        contentDescription = when {
+                            item.isDrmProtected -> "DRM protected media"
+                            item.isMseBlob -> "Stream-only blob media"
+                            else -> "Download ${item.title}"
+                        },
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = when {
+                            item.isDrmProtected -> "Protected"
+                            item.isMseBlob -> "Stream Only"
+                            else -> "Download"
+                        },
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable
