@@ -116,6 +116,7 @@ fun BrowserSecondaryDestinationHost(
             onUiDesignTierChange = { viewModel.setUiDesignTier(it) },
             onToggleFloatingToolbar = { viewModel.setFloatingToolbarEnabled(it) },
             onToggleFloatingAddressBar = { viewModel.setFloatingAddressBarEnabled(it) },
+            onToggleNarrowBars = { viewModel.setNarrowBarsEnabled(it) },
             onToggleReduceAnimations = { viewModel.setReduceAnimations(it) },
             onAnimationScaleChange = { viewModel.setAnimationScale(it) },
             onToggleAnimationsEnabled = { viewModel.setAnimationsEnabled(it) },

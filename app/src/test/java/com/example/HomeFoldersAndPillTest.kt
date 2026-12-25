@@ -342,7 +342,7 @@ class HomeFoldersAndPillTest {
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
-                            .padding(bottom = 38.4.dp + 4.dp)
+                            .padding(bottom = 48.dp + 4.dp)
                             .zIndex(100f)
                     ) {
                         ClosedTabUndoPill(visible = showClosed, onUndo = {})

@@ -47,6 +47,7 @@ import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.TextFields
+import androidx.compose.material.icons.filled.UnfoldLess
 import androidx.compose.material.icons.filled.ViewStream
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -368,7 +369,8 @@ internal fun LazyListScope.settingsAppearanceSubPage(
     onToggleShowTabPreviews: (Boolean) -> Unit = {},
     onToggleForceDarkWeb: (Boolean) -> Unit,
     onToggleFloatingToolbar: (Boolean) -> Unit = {},
-    onToggleFloatingAddressBar: (Boolean) -> Unit = {}
+    onToggleFloatingAddressBar: (Boolean) -> Unit = {},
+    onToggleNarrowBars: (Boolean) -> Unit = {}
 ) {
     item {
         val appTheme = LocalAppTheme.current
@@ -391,6 +393,16 @@ internal fun LazyListScope.settingsAppearanceSubPage(
                 icon = Icons.Filled.Search,
                 iconTint = Color(0xFF10B981),
                 modifier = Modifier.testTag("toggle_floating_address_bar")
+            )
+            HorizontalDivider(color = appTheme.cardBorder)
+            SettingsIconToggleRow(
+                title = "Narrow Top/Bottom Bar",
+                subtitle = if (uiState.narrowBarsEnabled) "Compact address bar & toolbar height" else "Default address bar & toolbar height",
+                checked = uiState.narrowBarsEnabled,
+                onCheckedChange = onToggleNarrowBars,
+                icon = Icons.Filled.UnfoldLess,
+                iconTint = Color(0xFFF59E0B),
+                modifier = Modifier.testTag("toggle_narrow_bars")
             )
         }
     }

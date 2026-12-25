@@ -167,4 +167,134 @@ class IncognitoModeTest {
             helperAttrs.imeOptions
         )
     }
+
+    @Test
+    fun `home screen shows purple incognito watermark only when incognito mode is on`() {
+        val incognitoState = androidx.compose.runtime.mutableStateOf(false)
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.DARK, isIncognito = incognitoState.value) {
+                HomeScreen(
+                    searchQuery = "",
+                    speedDials = emptyList(),
+                    bookmarks = emptyList(),
+                    onSearchQueryChange = {},
+                    onSearchSubmit = {},
+                    onSpeedDialClick = {},
+                    onEditSpeedDial = {},
+                    onRemoveSpeedDial = {},
+                    onBookmarkClick = {},
+                    onEditBookmark = {},
+                    onDeleteBookmark = {},
+                    onRemoveBookmark = {},
+                    isIncognito = incognitoState.value
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("incognito_home_wallpaper", useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithTag("incognito_home_watermark", useUnmergedTree = true).assertDoesNotExist()
+
+        incognitoState.value = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("incognito_home_wallpaper", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("incognito_home_watermark", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun `browser header bar shows incognito icon before 3 dot menu only in incognito mode`() {
+        val incognitoState = androidx.compose.runtime.mutableStateOf(false)
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.DARK, isIncognito = incognitoState.value) {
+                val appTheme = com.example.ui.theme.LocalAppTheme.current
+                val focusRequester = androidx.compose.runtime.remember { androidx.compose.ui.focus.FocusRequester() }
+                com.example.ui.BrowserHeaderBar(
+                    currentDisplayUrl = "https://example.com",
+                    isEditingUrl = false,
+                    editedUrlText = "",
+                    isLoading = false,
+                    showMenu = false,
+                    showFindInPage = false,
+                    findQuery = "",
+                    clipboardPasteUrl = null,
+                    adBlockEnabled = true,
+                    dnsBlocksAds = false,
+                    hasSiteBarColor = false,
+                    isLightSiteBar = false,
+                    barBg = appTheme.topBarBg,
+                    barPrimaryContentColor = appTheme.onSurface,
+                    barSecondaryContentColor = appTheme.onSurfaceVariant,
+                    barAccentColor = appTheme.primary,
+                    barBorder = appTheme.topBarBorder,
+                    addressFocusRequester = focusRequester,
+                    onShowProtectionDialog = {},
+                    onEditedUrlChange = {},
+                    onStartEditingUrl = {},
+                    onClearEditingUrl = {},
+                    onSubmitAddress = {},
+                    onReloadOrStop = {},
+                    onMenuExpandedChange = {},
+                    onSharePage = {},
+                    onAddToBookmarks = {},
+                    onAddToSpeedDial = {},
+                    onOpenFindInPage = {},
+                    onToggleZoomBar = {},
+                    onSaveOffline = {},
+                    onCopyLink = {},
+                    onPasteAndGo = {},
+                    onInsertClipPaste = {},
+                    onFindQueryChange = {},
+                    onFindNext = {},
+                    onCloseFind = {},
+                    isIncognito = incognitoState.value
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("browser_header_incognito_icon", useUnmergedTree = true).assertDoesNotExist()
+
+        incognitoState.value = true
+        composeRule.waitForIdle()
+        val iconBounds = composeRule.onNodeWithTag("browser_header_incognito_icon", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .fetchSemanticsNode().boundsInRoot
+        val menuBounds = composeRule.onNodeWithTag("browser_more_options_button", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .fetchSemanticsNode().boundsInRoot
+        assertTrue("Incognito icon should be placed before 3-dot menu", iconBounds.right <= menuBounds.left + 2f)
+    }
+
+    @Test
+    fun `tabs bottom sheet shows incognito icon before 3 dot menu only on incognito tabs`() {
+        val normalTab = com.example.model.BrowserTab("norm-1", "Normal", "https://normal.example.com", isHome = false, isIncognito = false)
+        val incogTab = com.example.model.BrowserTab("inc-1", "Secret", "https://secret.example.com", isHome = false, isIncognito = true)
+        val showIncogState = androidx.compose.runtime.mutableStateOf(true)
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.DARK, isIncognito = showIncogState.value) {
+                com.example.ui.components.TabsBottomSheet(
+                    tabs = listOf(normalTab),
+                    incognitoTabs = listOf(incogTab),
+                    isIncognitoMode = showIncogState.value,
+                    activeTabId = if (showIncogState.value) incogTab.id else normalTab.id,
+                    onSelectTab = {},
+                    onCloseTab = {},
+                    onNewTab = {},
+                    onToggleIncognito = {},
+                    onUndoCloseTab = {},
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        val iconBounds = composeRule.onNodeWithTag("tab_poster_incognito_icon_inc-1", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .fetchSemanticsNode().boundsInRoot
+        val menuBounds = composeRule.onNodeWithTag("tab_poster_menu_inc-1", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .fetchSemanticsNode().boundsInRoot
+        assertTrue("Incognito tab icon should sit before 3-dot menu", iconBounds.right <= menuBounds.left + 2f)
+
+        showIncogState.value = false
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("tab_poster_incognito_icon_norm-1", useUnmergedTree = true).assertDoesNotExist()
+    }
 }

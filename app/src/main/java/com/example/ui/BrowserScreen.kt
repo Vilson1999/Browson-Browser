@@ -2459,6 +2459,7 @@ fun BrowserScreen(
                         barSecondaryContentColor = barSecondaryContentColor,
                         barAccentColor = barAccentColor,
                         barBorder = barBorder,
+                        isIncognito = isIncognitoMode,
                         addressFocusRequester = addressFocusRequester,
                         onShowProtectionDialog = { showProtectionDialog = true },
                         onEditedUrlChange = {

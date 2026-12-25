@@ -80,8 +80,10 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.SubcomposeAsyncImage
+import coil.compose.AsyncImage
+import coil.request.CachePolicy
 import coil.request.ImageRequest
+import com.example.data.BrowserUiCacheManager
 import com.example.ui.theme.LocalAppTheme
 import com.example.webview.SystemWebViewEngine
 import kotlinx.coroutines.Job
@@ -124,24 +126,50 @@ fun FaviconImage(
     fallbackCornerRadius: Dp = 8.dp,
     fallback: (@Composable () -> Unit)? = null
 ) {
+    val context = LocalContext.current
     val iconSizePx = with(LocalDensity.current) { iconSize.roundToPx().coerceIn(24, 128) }
-    SubcomposeAsyncImage(
-        model = ImageRequest.Builder(LocalContext.current)
-            .data(url)
+    val pinnedFile = remember(context, url) {
+        BrowserUiCacheManager.resolvePinnedFaviconFile(context, url)
+    }
+    val requestData: Any = pinnedFile ?: url
+    val request = remember(context, requestData, url, iconSizePx) {
+        ImageRequest.Builder(context)
+            .data(requestData)
             .size(iconSizePx)
+            .memoryCacheKey("${url}_$iconSizePx")
+            .diskCacheKey(url)
+            .memoryCachePolicy(CachePolicy.ENABLED)
+            .diskCachePolicy(CachePolicy.ENABLED)
             .allowRgb565(true)
             .crossfade(false)
-            .build(),
-        contentDescription = contentDescription,
-        contentScale = ContentScale.Fit,
+            .build()
+    }
+    var isLoaded by remember(url, pinnedFile?.absolutePath) { mutableStateOf(false) }
+    Box(
         modifier = modifier.size(iconSize),
-        loading = {
-            if (fallback != null) fallback() else MonogramBox(fallbackText, fallbackColor, fallbackContentColor, iconSize, fallbackCornerRadius)
-        },
-        error = {
-            if (fallback != null) fallback() else MonogramBox(fallbackText, fallbackColor, fallbackContentColor, iconSize, fallbackCornerRadius)
+        contentAlignment = Alignment.Center
+    ) {
+        if (!isLoaded) {
+            if (fallback != null) {
+                fallback()
+            } else {
+                MonogramBox(fallbackText, fallbackColor, fallbackContentColor, iconSize, fallbackCornerRadius)
+            }
         }
-    )
+        AsyncImage(
+            model = request,
+            contentDescription = contentDescription,
+            contentScale = ContentScale.Fit,
+            onSuccess = { state ->
+                isLoaded = true
+                if (pinnedFile == null && (url.startsWith("http://", true) || url.startsWith("https://", true))) {
+                    BrowserUiCacheManager.pinFaviconDrawableAsync(context, url, state.result.drawable)
+                }
+            },
+            onError = { isLoaded = false },
+            modifier = Modifier.size(iconSize)
+        )
+    }
 }
 
 @Composable

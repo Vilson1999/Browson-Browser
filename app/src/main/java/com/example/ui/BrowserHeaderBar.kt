@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.HorizontalDivider
@@ -140,18 +141,22 @@ internal fun BrowserHeaderBar(
     onOpenPageMedia: (() -> Unit)? = null,
     outerPillBg: Color = Color.Transparent,
     loadingProgressProvider: () -> Float = { 0f },
-    chromeMorphProgress: Float = 1f
+    chromeMorphProgress: Float = 1f,
+    isIncognito: Boolean = LocalAppTheme.current.isIncognito
 ) {
     val appTheme = LocalAppTheme.current
+    val effectiveIsIncognito = isIncognito || appTheme.isIncognito
     val isFloating = appTheme.usesFloatingAddressBar
+    val isNarrow = appTheme.usesNarrowBars
     val morph = chromeMorphProgress.coerceIn(0f, 1f)
-    val settledCornerRadius = if (isFloating) 20.dp else 0.dp
+    val settledCornerRadius = if (isFloating) (if (isNarrow) 20.dp else 25.dp) else 0.dp
     val barCornerRadius = lerpDp(25.dp, settledCornerRadius, morph)
     val barShape = RoundedCornerShape(barCornerRadius)
-    val barHeight = lerpDp(50.dp, 40.dp, morph)
+    val settledHeight = if (isNarrow) 40.dp else 50.dp
+    val barHeight = lerpDp(50.dp, settledHeight, morph)
     val barHorizontalPadding = lerpDp(14.dp, if (isFloating) 16.dp else 0.dp, morph)
-    val barTopPadding = lerpDp(12.dp, if (isFloating) 3.dp else 0.dp, morph)
-    val barBottomPadding = lerpDp(0.dp, if (isFloating) 2.dp else 0.dp, morph)
+    val barTopPadding = lerpDp(12.dp, if (isFloating) (if (isNarrow) 3.dp else 6.dp) else 0.dp, morph)
+    val barBottomPadding = lerpDp(0.dp, if (isFloating) (if (isNarrow) 2.dp else 4.dp) else 0.dp, morph)
     val targetSurfaceColor = if (isFloating && appTheme.allowTransparency) barBg.copy(alpha = 0.90f) else barBg
     val morphedSurfaceColor = if (morph >= 0.999f) {
         targetSurfaceColor
@@ -362,6 +367,18 @@ internal fun BrowserHeaderBar(
                             modifier = Modifier.size(21.dp)
                         )
                     }
+                }
+
+                if (effectiveIsIncognito) {
+                    Icon(
+                        imageVector = Icons.Filled.VisibilityOff,
+                        contentDescription = stringResource(R.string.incognito_tab_desc),
+                        tint = if (hasSiteBarColor) barPrimaryContentColor else appTheme.primary,
+                        modifier = Modifier
+                            .padding(end = 2.dp)
+                            .size(18.dp)
+                            .testTag("browser_header_incognito_icon")
+                    )
                 }
 
                 Box {

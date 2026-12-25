@@ -9,7 +9,6 @@ import android.graphics.RadialGradient
 import android.graphics.Shader
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.random.Random
 
 object BuiltInWallpapers {
     const val ID_PREFIX = "builtin_"
@@ -89,39 +88,39 @@ object BuiltInWallpapers {
             isPinned = false,
             isBuiltIn = true
         ),
-        // 4 Gradient + Frost
+        // 4 More Gradients
         HomeWallpaperItem(
-            id = "builtin_grad_frost_glacier",
+            id = "builtin_gradient_crimson",
             fileName = "",
-            displayName = "Glacier Frost",
-            dominantColorHex = 0xFF0284C7L,
-            addedAtMillis = 0L,
-            isPinned = false,
-            isBuiltIn = true
-        ),
-        HomeWallpaperItem(
-            id = "builtin_grad_frost_rose",
-            fileName = "",
-            displayName = "Rose Frost",
+            displayName = "Crimson Flame",
             dominantColorHex = 0xFFE11D48L,
             addedAtMillis = 0L,
             isPinned = false,
             isBuiltIn = true
         ),
         HomeWallpaperItem(
-            id = "builtin_grad_frost_mint",
+            id = "builtin_gradient_amber",
             fileName = "",
-            displayName = "Mint Frost",
-            dominantColorHex = 0xFF0D9488L,
+            displayName = "Amber Gold",
+            dominantColorHex = 0xFFD97706L,
             addedAtMillis = 0L,
             isPinned = false,
             isBuiltIn = true
         ),
         HomeWallpaperItem(
-            id = "builtin_grad_frost_dusk",
+            id = "builtin_gradient_midnight",
             fileName = "",
-            displayName = "Dusk Frost",
-            dominantColorHex = 0xFF4338CAL,
+            displayName = "Midnight Violet",
+            dominantColorHex = 0xFF6D28D9L,
+            addedAtMillis = 0L,
+            isPinned = false,
+            isBuiltIn = true
+        ),
+        HomeWallpaperItem(
+            id = "builtin_gradient_teal",
+            fileName = "",
+            displayName = "Tropical Teal",
+            dominantColorHex = 0xFF0D9488L,
             addedAtMillis = 0L,
             isPinned = false,
             isBuiltIn = true
@@ -227,58 +226,34 @@ object BuiltInWallpapers {
                 applySoftBlur(bitmap, radius = 6, passes = 2)
             }
 
-            // 4 Gradient + Frost
-            "builtin_grad_frost_glacier" -> {
-                drawLinearGradient(
-                    canvas, paint, w, h,
-                    intArrayOf(0xFFBAE6FD.toInt(), 0xFF7DD3FC.toInt(), 0xFF818CF8.toInt(), 0xFFE0E7FF.toInt()),
-                    floatArrayOf(0f, 0.34f, 0.68f, 1f),
-                    0f, 0f, w.toFloat(), h.toFloat()
-                )
-                drawOrb(canvas, paint, w * 0.22f, h * 0.20f, max(w, h) * 0.52f, 0xBBFFFFFF.toInt())
-                drawOrb(canvas, paint, w * 0.82f, h * 0.58f, max(w, h) * 0.48f, 0x8838BDF8.toInt())
-                applySoftBlur(bitmap, radius = 5, passes = 2)
-                drawFrostedSheenAndGrain(bitmap, canvas, paint, w, h, isDark = false)
-            }
+            // 4 More Gradients
+            "builtin_gradient_crimson" -> drawLinearGradient(
+                canvas, paint, w, h,
+                intArrayOf(0xFF4C0519.toInt(), 0xFFBE123C.toInt(), 0xFFF43F5E.toInt(), 0xFFFDA4AF.toInt()),
+                floatArrayOf(0f, 0.36f, 0.72f, 1f),
+                0f, 0f, w.toFloat(), h.toFloat()
+            )
 
-            "builtin_grad_frost_rose" -> {
-                drawLinearGradient(
-                    canvas, paint, w, h,
-                    intArrayOf(0xFFFFE4E6.toInt(), 0xFFFDA4AF.toInt(), 0xFFC4B5FD.toInt(), 0xFFFED7AA.toInt()),
-                    floatArrayOf(0f, 0.34f, 0.68f, 1f),
-                    w.toFloat(), 0f, 0f, h.toFloat()
-                )
-                drawOrb(canvas, paint, w * 0.24f, h * 0.24f, max(w, h) * 0.52f, 0xAAFFFFFF.toInt())
-                drawOrb(canvas, paint, w * 0.78f, h * 0.72f, max(w, h) * 0.50f, 0x88FB7185.toInt())
-                applySoftBlur(bitmap, radius = 5, passes = 2)
-                drawFrostedSheenAndGrain(bitmap, canvas, paint, w, h, isDark = false)
-            }
+            "builtin_gradient_amber" -> drawLinearGradient(
+                canvas, paint, w, h,
+                intArrayOf(0xFF78350F.toInt(), 0xFFD97706.toInt(), 0xFFF59E0B.toInt(), 0xFFFEF08A.toInt()),
+                floatArrayOf(0f, 0.38f, 0.72f, 1f),
+                w.toFloat(), 0f, 0f, h.toFloat()
+            )
 
-            "builtin_grad_frost_mint" -> {
-                drawLinearGradient(
-                    canvas, paint, w, h,
-                    intArrayOf(0xFF064E3B.toInt(), 0xFF0F766E.toInt(), 0xFF0284C7.toInt(), 0xFF0F172A.toInt()),
-                    floatArrayOf(0f, 0.36f, 0.70f, 1f),
-                    0f, 0f, w.toFloat(), h.toFloat()
-                )
-                drawOrb(canvas, paint, w * 0.24f, h * 0.26f, max(w, h) * 0.50f, 0x7734D399.toInt())
-                drawOrb(canvas, paint, w * 0.80f, h * 0.62f, max(w, h) * 0.48f, 0x6667E8F9.toInt())
-                applySoftBlur(bitmap, radius = 5, passes = 2)
-                drawFrostedSheenAndGrain(bitmap, canvas, paint, w, h, isDark = true)
-            }
+            "builtin_gradient_midnight" -> drawLinearGradient(
+                canvas, paint, w, h,
+                intArrayOf(0xFF1E1B4B.toInt(), 0xFF4C1D95.toInt(), 0xFF7C3AED.toInt(), 0xFFC026D3.toInt()),
+                floatArrayOf(0f, 0.36f, 0.70f, 1f),
+                0f, h.toFloat(), w.toFloat(), 0f
+            )
 
-            "builtin_grad_frost_dusk" -> {
-                drawLinearGradient(
-                    canvas, paint, w, h,
-                    intArrayOf(0xFF0F172A.toInt(), 0xFF312E81.toInt(), 0xFF6D28D9.toInt(), 0xFF1E293B.toInt()),
-                    floatArrayOf(0f, 0.38f, 0.72f, 1f),
-                    w.toFloat(), 0f, 0f, h.toFloat()
-                )
-                drawOrb(canvas, paint, w * 0.22f, h * 0.22f, max(w, h) * 0.50f, 0x66818CF8.toInt())
-                drawOrb(canvas, paint, w * 0.82f, h * 0.64f, max(w, h) * 0.50f, 0x55C084FC.toInt())
-                applySoftBlur(bitmap, radius = 5, passes = 2)
-                drawFrostedSheenAndGrain(bitmap, canvas, paint, w, h, isDark = true)
-            }
+            "builtin_gradient_teal" -> drawLinearGradient(
+                canvas, paint, w, h,
+                intArrayOf(0xFF042F2E.toInt(), 0xFF0F766E.toInt(), 0xFF14B8A6.toInt(), 0xFF99F6E4.toInt()),
+                floatArrayOf(0f, 0.36f, 0.70f, 1f),
+                0f, 0f, w.toFloat(), h.toFloat()
+            )
             else -> canvas.drawColor(0xFF1F2937.toInt())
         }
 
@@ -345,45 +320,5 @@ object BuiltInWallpapers {
             drawPaint
         )
         blurred.recycle()
-    }
-
-    private fun drawFrostedSheenAndGrain(
-        bitmap: Bitmap,
-        canvas: Canvas,
-        paint: Paint,
-        w: Int,
-        h: Int,
-        isDark: Boolean
-    ) {
-        // Diagonal glass reflection bands
-        val sheenColor = if (isDark) 0x20FFFFFF else 0x55FFFFFF
-        paint.shader = LinearGradient(
-            0f,
-            0f,
-            w.toFloat(),
-            h.toFloat(),
-            intArrayOf(0x00FFFFFF, sheenColor, 0x00FFFFFF, sheenColor, 0x00FFFFFF),
-            floatArrayOf(0f, 0.24f, 0.48f, 0.72f, 1f),
-            Shader.TileMode.CLAMP
-        )
-        canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
-        paint.shader = null
-
-        // Subtle deterministic frosted glass grain
-        val grainW = min(w, 180)
-        val grainH = (grainW * (h.toFloat() / w.toFloat())).toInt().coerceIn(64, 320)
-        val pixels = IntArray(grainW * grainH)
-        val rng = Random(if (isDark) 1999 else 2026)
-        val maxAlpha = if (isDark) 18 else 22
-        for (i in pixels.indices) {
-            val bright = rng.nextBoolean()
-            val alpha = rng.nextInt(maxAlpha)
-            val c = if (bright) 255 else 0
-            pixels[i] = (alpha shl 24) or (c shl 16) or (c shl 8) or c
-        }
-        val grain = Bitmap.createBitmap(pixels, grainW, grainH, Bitmap.Config.ARGB_8888)
-        val grainPaint = Paint(Paint.FILTER_BITMAP_FLAG)
-        canvas.drawBitmap(grain, null, android.graphics.Rect(0, 0, w, h), grainPaint)
-        grain.recycle()
     }
 }

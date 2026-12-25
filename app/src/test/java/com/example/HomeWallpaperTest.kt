@@ -125,4 +125,27 @@ class HomeWallpaperTest {
         HomeWallpaperStore.clearActiveWallpaperCache()
         assertNull(HomeWallpaperStore.getCachedWallpaperBitmap(builtIn, maxDimension = 256))
     }
+
+    @Test
+    fun builtInWallpapersReplaceFrostWithFourNewGradients() {
+        val all = HomeWallpaperStore.BUILT_IN_WALLPAPERS
+        assertEquals(12, all.size)
+        assertTrue(all.none { it.id.contains("frost", ignoreCase = true) })
+        assertTrue(all.none { it.displayName.contains("frost", ignoreCase = true) })
+
+        val newIds = listOf(
+            "builtin_gradient_crimson",
+            "builtin_gradient_amber",
+            "builtin_gradient_midnight",
+            "builtin_gradient_teal"
+        )
+        newIds.forEach { id ->
+            val item = com.example.data.BuiltInWallpapers.findById(id)
+            assertNotNull("Missing new gradient wallpaper $id", item)
+            val bmp = com.example.data.BuiltInWallpapers.renderBitmap(id, width = 128, height = 256)
+            assertEquals(128, bmp.width)
+            assertEquals(256, bmp.height)
+            bmp.recycle()
+        }
+    }
 }

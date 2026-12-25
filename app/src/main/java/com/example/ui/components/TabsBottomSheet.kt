@@ -2080,6 +2080,18 @@ private fun TabPosterView(
                                 )
                             }
 
+                            if (tab.isIncognito) {
+                                Icon(
+                                    imageVector = Icons.Filled.VisibilityOff,
+                                    contentDescription = stringResource(R.string.incognito_tab_desc),
+                                    tint = headerIconTint,
+                                    modifier = Modifier
+                                        .padding(end = 4.dp)
+                                        .size(14.dp)
+                                        .testTag("tab_poster_incognito_icon_${tab.id}")
+                                )
+                            }
+
                             Box {
                                 Box(
                                     modifier = Modifier

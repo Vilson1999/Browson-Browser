@@ -155,13 +155,15 @@ fun BottomToolbar(
     }
 
     val isFloating = isFloatingOverride ?: appTheme.usesFloatingToolbar
+    val isNarrow = appTheme.usesNarrowBars
     val geometrySpec = appTheme.motionSpec<androidx.compose.ui.unit.Dp>(
         baseMs = 260,
         dampingRatio = 0.86f,
         baseStiffness = 400f
     )
+    val floatingPillCorner = if (isNarrow) 22.dp else 28.dp
     val targetTopCorner = when {
-        isFloating -> 22.dp
+        isFloating -> floatingPillCorner
         useUiDesignTierStyle -> when (appTheme.uiDesignTier) {
             UiDesignTier.LITE -> 14.dp
             UiDesignTier.LITE_BALANCE -> 16.dp
@@ -171,12 +173,17 @@ fun BottomToolbar(
         }
         else -> 0.dp
     }
-    val targetBottomCorner = if (isFloating) 22.dp else 0.dp
+    val targetBottomCorner = if (isFloating) floatingPillCorner else 0.dp
     val animatedTopCorner by animateDpAsState(targetTopCorner, animationSpec = geometrySpec, label = "toolbar_top_corner")
     val animatedBottomCorner by animateDpAsState(targetBottomCorner, animationSpec = geometrySpec, label = "toolbar_bottom_corner")
     val animatedOuterHPad by animateDpAsState(if (isFloating) 16.dp else 0.dp, animationSpec = geometrySpec, label = "toolbar_outer_hpad")
     val animatedOuterVPad by animateDpAsState(if (isFloating) 4.dp else 0.dp, animationSpec = geometrySpec, label = "toolbar_outer_vpad")
-    val animatedBarHeight by animateDpAsState(if (isFloating) 44.dp else 38.4.dp, animationSpec = geometrySpec, label = "toolbar_height")
+    val targetBarHeight = if (isFloating) {
+        if (isNarrow) 44.dp else 56.dp
+    } else {
+        if (isNarrow) 38.4.dp else 48.dp
+    }
+    val animatedBarHeight by animateDpAsState(targetBarHeight, animationSpec = geometrySpec, label = "toolbar_height")
     val animatedRowHPad by animateDpAsState(if (isFloating) 10.dp else 6.dp, animationSpec = geometrySpec, label = "toolbar_row_hpad")
     val animatedBorderWidth by animateDpAsState(
         if (isFloating) appTheme.cardBorderWidthDp else 0.5.dp,

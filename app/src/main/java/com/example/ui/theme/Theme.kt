@@ -67,6 +67,7 @@ data class AppThemeColors(
     val uiDesignTier: UiDesignTier = UiDesignTier.NORMAL,
     val floatingToolbarEnabled: Boolean = false,
     val floatingAddressBarEnabled: Boolean = false,
+    val narrowBarsEnabled: Boolean = false,
     val background: Color,
     val surface: Color,
     val surfaceVariant: Color,
@@ -101,6 +102,9 @@ data class AppThemeColors(
 
     val usesFloatingAddressBar: Boolean
         get() = floatingAddressBarEnabled
+
+    val usesNarrowBars: Boolean
+        get() = narrowBarsEnabled
 
     val allowBlur: Boolean
         get() = presetForUiDesignTier(uiDesignTier).allowBlur
@@ -402,6 +406,7 @@ fun BrowsonTheme(
     uiDesignTier: UiDesignTier = UiDesignTier.NORMAL,
     floatingToolbarEnabled: Boolean = false,
     floatingAddressBarEnabled: Boolean = false,
+    narrowBarsEnabled: Boolean = false,
     reduceAnimations: Boolean = false,
     animationScale: Float = 1f,
     animationType: AnimationType = AnimationType.NORMAL,
@@ -512,6 +517,7 @@ fun BrowsonTheme(
             uiDesignTier = uiDesignTier,
             floatingToolbarEnabled = floatingToolbarEnabled,
             floatingAddressBarEnabled = floatingAddressBarEnabled,
+            narrowBarsEnabled = narrowBarsEnabled,
             background = explicitGradient?.first() ?: expressiveScheme.background,
             surface = expressiveScheme.surface,
             surfaceVariant = expressiveScheme.surfaceContainerHighest,
@@ -536,7 +542,7 @@ fun BrowsonTheme(
             animationType = animationType,
             uiGradientId = uiGradientId,
             uiGradientColors = resolvedGradient,
-            customPrimaryColor = customPrimary
+            customPrimaryColor = accentOverride
         )
     } else {
         // Pure Jetpack Compose UI, theme & colors only (no M3 dynamic/tonal expressive palette)
@@ -572,6 +578,7 @@ fun BrowsonTheme(
             uiDesignTier = uiDesignTier,
             floatingToolbarEnabled = floatingToolbarEnabled,
             floatingAddressBarEnabled = floatingAddressBarEnabled,
+            narrowBarsEnabled = narrowBarsEnabled,
             background = explicitGradient?.first() ?: baseBg,
             surface = baseSurface,
             surfaceVariant = baseSurfaceVariant,

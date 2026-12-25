@@ -102,6 +102,8 @@ import com.example.ui.components.HomeFolderTile
 import com.example.ui.components.HomeGridDragState
 import com.example.ui.components.HomeGridSlotDropWrapper
 import com.example.ui.components.HomeUrlIconSuggestionsRow
+import com.example.ui.components.IncognitoHomeWallpaper
+import com.example.ui.components.incognitoHomeDominantColorArgb
 import com.example.ui.components.RecentSearchesDropdown
 import com.example.ui.components.SearchSuggestionsDropdown
 import com.example.ui.components.SpeedDialSection
@@ -189,12 +191,14 @@ fun HomeScreen(
     wallpaperBitmap: Bitmap? = null,
     wallpaperDominantColorArgb: Int? = null,
     hasFullscreenWallpaper: Boolean = false,
+    isIncognito: Boolean = false,
     addressBarMorphOutProgress: Float = 0f,
     modifier: Modifier = Modifier
 ) {
     val appTheme = LocalAppTheme.current
     val isMaterialUi = appTheme.isMaterialDesignUi
-    val hasAnyWallpaper = hasFullscreenWallpaper || wallpaperBitmap != null
+    val effectiveIsIncognito = isIncognito || appTheme.isIncognito
+    val hasAnyWallpaper = hasFullscreenWallpaper || wallpaperBitmap != null || effectiveIsIncognito
     val wallpaperOverlayAlpha = if (hasAnyWallpaper) 0.5f else 1f
     val homeBgModifier = if (hasAnyWallpaper) {
         Modifier.background(Color.Transparent)
@@ -315,6 +319,7 @@ fun HomeScreen(
                     .background(
                         when {
                             wallpaperDominantColorArgb != null -> Color(wallpaperDominantColorArgb).copy(alpha = 0.10f)
+                            effectiveIsIncognito -> Color(incognitoHomeDominantColorArgb(appTheme.isDark || appTheme.isAmoled)).copy(alpha = 0.10f)
                             hasFullscreenWallpaper -> appTheme.topBarBg.copy(alpha = 0.10f)
                             appTheme.uiGradientBrush != null -> Color.Transparent
                             else -> appTheme.background
@@ -327,7 +332,12 @@ fun HomeScreen(
             modifier = Modifier.fillMaxSize().weight(1f),
             contentAlignment = Alignment.TopCenter
         ) {
-            if (!hasFullscreenWallpaper && wallpaperBitmap != null) {
+            if (!hasFullscreenWallpaper && effectiveIsIncognito) {
+                IncognitoHomeWallpaper(
+                    isDark = appTheme.isDark || appTheme.isAmoled,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else if (!hasFullscreenWallpaper && wallpaperBitmap != null) {
                 Image(
                     bitmap = wallpaperBitmap.asImageBitmap(),
                     contentDescription = null,
@@ -877,7 +887,8 @@ fun HomeScreen(
 }
 
 internal const val HOME_PILL_UNSELECTED_ALPHA = 0.20f
-internal const val HOME_PILL_SELECTED_ALPHA = 0.30f
+internal const val HOME_PILL_SELECTED_ALPHA = 0.50f
+internal const val HOME_PILL_ICON_ALPHA = 0.30f
 
 @Composable
 private fun HomeThreePillMenuBar(
@@ -888,9 +899,11 @@ private fun HomeThreePillMenuBar(
     modifier: Modifier = Modifier
 ) {
     val appTheme = LocalAppTheme.current
-    val unselectedBg = appTheme.surfaceVariant.copy(alpha = HOME_PILL_UNSELECTED_ALPHA)
     val unselectedText = appTheme.onSurfaceVariant
     val unselectedBorder = appTheme.cardBorder
+    val speedDialBaseBg = if (isDark) Color(0xFF3B1518) else Color(0xFFFFE4E6)
+    val bookmarkBaseBg = if (isDark) Color(0xFF0E301C) else Color(0xFFDCFCE7)
+    val recentBaseBg = if (isDark) Color(0xFF112640) else Color(0xFFDBEAFE)
 
     Row(
         modifier = modifier.fillMaxWidth().testTag("home_three_pill_menu_bar"),
@@ -904,9 +917,9 @@ private fun HomeThreePillMenuBar(
                     icon = Icons.Filled.Speed,
                     isSelected = selectedIndex == idx,
                     selectedTextColor = if (isDark) Color(0xFFFCA5A5) else Color(0xFFDC2626),
-                    selectedPillColor = (if (isDark) Color(0xFF3B1518) else Color(0xFFFFE4E6)).copy(alpha = HOME_PILL_SELECTED_ALPHA),
+                    selectedPillColor = speedDialBaseBg.copy(alpha = HOME_PILL_SELECTED_ALPHA),
                     selectedBorderColor = if (isDark) Color(0xFFEF4444).copy(alpha = 0.45f) else Color(0xFFFDA4AF),
-                    unselectedBg = unselectedBg,
+                    unselectedBg = speedDialBaseBg.copy(alpha = HOME_PILL_UNSELECTED_ALPHA),
                     unselectedTextColor = unselectedText,
                     unselectedBorder = unselectedBorder,
                     onClick = { onSelectIndex(idx) },
@@ -918,9 +931,9 @@ private fun HomeThreePillMenuBar(
                     icon = Icons.Filled.Bookmark,
                     isSelected = selectedIndex == idx,
                     selectedTextColor = if (isDark) Color(0xFF86EFAC) else Color(0xFF15803D),
-                    selectedPillColor = (if (isDark) Color(0xFF0E301C) else Color(0xFFDCFCE7)).copy(alpha = HOME_PILL_SELECTED_ALPHA),
+                    selectedPillColor = bookmarkBaseBg.copy(alpha = HOME_PILL_SELECTED_ALPHA),
                     selectedBorderColor = if (isDark) Color(0xFF22C55E).copy(alpha = 0.45f) else Color(0xFF86EFAC),
-                    unselectedBg = unselectedBg,
+                    unselectedBg = bookmarkBaseBg.copy(alpha = HOME_PILL_UNSELECTED_ALPHA),
                     unselectedTextColor = unselectedText,
                     unselectedBorder = unselectedBorder,
                     onClick = { onSelectIndex(idx) },
@@ -932,9 +945,9 @@ private fun HomeThreePillMenuBar(
                     icon = Icons.Filled.History,
                     isSelected = selectedIndex == idx,
                     selectedTextColor = if (isDark) Color(0xFF93C5FD) else Color(0xFF1D4ED8),
-                    selectedPillColor = (if (isDark) Color(0xFF112640) else Color(0xFFDBEAFE)).copy(alpha = HOME_PILL_SELECTED_ALPHA),
+                    selectedPillColor = recentBaseBg.copy(alpha = HOME_PILL_SELECTED_ALPHA),
                     selectedBorderColor = if (isDark) Color(0xFF3B82F6).copy(alpha = 0.45f) else Color(0xFF93C5FD),
-                    unselectedBg = unselectedBg,
+                    unselectedBg = recentBaseBg.copy(alpha = HOME_PILL_UNSELECTED_ALPHA),
                     unselectedTextColor = unselectedText,
                     unselectedBorder = unselectedBorder,
                     onClick = { onSelectIndex(idx) },
@@ -994,7 +1007,12 @@ private fun NarrowPillItem(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center
     ) {
-        Icon(icon, contentDescription = title, tint = textColor, modifier = Modifier.size(16.dp))
+        Icon(
+            icon,
+            contentDescription = title,
+            tint = textColor.copy(alpha = HOME_PILL_ICON_ALPHA),
+            modifier = Modifier.size(16.dp)
+        )
         Spacer(modifier = Modifier.width(6.dp))
         Text(
             text = title,

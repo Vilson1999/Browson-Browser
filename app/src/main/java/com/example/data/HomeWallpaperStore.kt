@@ -206,6 +206,7 @@ object HomeWallpaperStore {
     fun deleteWallpaperFile(context: Context, item: HomeWallpaperItem) {
         if (isBuiltIn(item)) return
         evictWallpaperFromCaches(item.id)
+        BrowserUiCacheManager.deleteWarmWallpaper(context, item.id)
         runCatching {
             val dir = getWallpaperDir(context).canonicalFile
             val target = File(dir, item.fileName).canonicalFile
@@ -309,6 +310,16 @@ object HomeWallpaperStore {
 
     fun loadWallpaperBitmap(context: Context, item: HomeWallpaperItem, maxDimension: Int = 1600): Bitmap? {
         getCachedWallpaperBitmap(item, maxDimension)?.let { return it }
+        BrowserUiCacheManager.loadWarmWallpaperBitmap(context, item.id, maxDimension)?.let { warm ->
+            if (!warm.isRecycled) {
+                val key = wallpaperCacheKey(item, maxDimension)
+                synchronized(cacheLock) {
+                    activeWallpaperCacheKey = key
+                    activeWallpaperBitmap = warm
+                }
+                return warm
+            }
+        }
         val loaded = if (isBuiltIn(item)) {
             val h = maxDimension.coerceIn(256, 1600)
             val w = (h * 9f / 16f).roundToInt().coerceAtLeast(144)
@@ -323,6 +334,7 @@ object HomeWallpaperStore {
                 activeWallpaperCacheKey = key
                 activeWallpaperBitmap = loaded
             }
+            BrowserUiCacheManager.saveWarmWallpaperAsync(context, item.id, maxDimension, loaded)
         }
         return loaded
     }

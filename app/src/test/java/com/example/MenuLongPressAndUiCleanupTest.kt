@@ -320,7 +320,7 @@ class MenuLongPressAndUiCleanupTest {
         assertEquals(yellow, selectedLight.border)
         assertEquals(yellow.copy(alpha = 0.42f), unselectedLight.border)
         assertEquals(0.10f, unselectedLight.background.alpha, 0.005f)
-        assertEquals(0.40f, selectedLight.background.alpha, 0.005f)
+        assertEquals(0.30f, selectedLight.background.alpha, 0.005f)
 
         val cases = listOf(
             Triple(Color(0xFFFACC15), Color(0xFFFFFCFC), Color(0xFF261010)),
@@ -356,8 +356,8 @@ class MenuLongPressAndUiCleanupTest {
     }
 
     @Test
-    fun `tool menu top stat pills use 40 percent opacity across red orange blue and green`() {
-        assertEquals(0.40f, com.example.ui.components.MENU_STAT_PILL_ALPHA, 0.001f)
+    fun `tool menu top stat pills use 30 percent opacity across red orange blue and green`() {
+        assertEquals(0.30f, com.example.ui.components.MENU_STAT_PILL_ALPHA, 0.001f)
         val surfaces = listOf(Color(0xFFFFFCFC), Color(0xFF141B29))
         val bases = listOf(
             Color(0xFFDC2626), // Red (Ad Blocker)
@@ -371,7 +371,7 @@ class MenuLongPressAndUiCleanupTest {
                     baseColor = base,
                     sheetSurface = surface
                 )
-                assertEquals(0.40f, resolved.background.alpha, 0.005f)
+                assertEquals(0.30f, resolved.background.alpha, 0.005f)
                 assertEquals(base, resolved.border)
                 val bg = resolved.background.compositeOver(surface).toArgb()
                 val contrast = ColorUtils.calculateContrast(resolved.foreground.toArgb(), bg)

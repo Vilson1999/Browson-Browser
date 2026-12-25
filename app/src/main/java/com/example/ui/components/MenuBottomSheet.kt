@@ -256,10 +256,18 @@ fun MenuBottomSheet(
     val trackerBaseColor = if (appTheme.isDark) Color(0xFFF97316) else Color(0xFFEA580C)
     val popupBaseColor = if (appTheme.isDark) Color(0xFF3B82F6) else Color(0xFF2563EB)
     val privacyBaseColor = if (appTheme.isDark) Color(0xFF22C55E) else Color(0xFF16A34A)
-    val adsStatColors = resolveMenuStatPillColors(adsBaseColor, containerColor, statPillAlpha)
-    val trackerStatColors = resolveMenuStatPillColors(trackerBaseColor, containerColor, statPillAlpha)
-    val popupStatColors = resolveMenuStatPillColors(popupBaseColor, containerColor, statPillAlpha)
-    val privacyStatColors = resolveMenuStatPillColors(privacyBaseColor, containerColor, statPillAlpha)
+    val adsStatColors = remember(adsBaseColor, containerColor, statPillAlpha) {
+        resolveMenuStatPillColors(adsBaseColor, containerColor, statPillAlpha)
+    }
+    val trackerStatColors = remember(trackerBaseColor, containerColor, statPillAlpha) {
+        resolveMenuStatPillColors(trackerBaseColor, containerColor, statPillAlpha)
+    }
+    val popupStatColors = remember(popupBaseColor, containerColor, statPillAlpha) {
+        resolveMenuStatPillColors(popupBaseColor, containerColor, statPillAlpha)
+    }
+    val privacyStatColors = remember(privacyBaseColor, containerColor, statPillAlpha) {
+        resolveMenuStatPillColors(privacyBaseColor, containerColor, statPillAlpha)
+    }
     val closeAppColor = if (appTheme.isDark) ClearDataRedDark else ClearDataRedLight
     val closeAppBg = when {
         appTheme.isAmoled -> ClearDataBgAmoled
@@ -286,7 +294,7 @@ fun MenuBottomSheet(
             shape = sheetShape,
             color = containerColor,
             tonalElevation = 0.dp,
-            shadowElevation = 12.dp,
+            shadowElevation = 4.dp,
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 390.dp)
@@ -417,9 +425,13 @@ fun MenuBottomSheet(
                     )
                 }
             }
-            val visibleToolIds = activeToolIds.filter { it in BrowserToolCatalog.ALLOWED_TOOL_MENU_IDS }
+            val chunkedToolRows = remember(activeToolIds) {
+                activeToolIds
+                    .filter { it in BrowserToolCatalog.ALLOWED_TOOL_MENU_IDS }
+                    .chunked(3)
+            }
             Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                visibleToolIds.chunked(3).forEach { rowTools ->
+                chunkedToolRows.forEach { rowTools ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -693,9 +705,9 @@ private fun formatCompactStat(count: Int): String {
     }
 }
 
-internal const val MENU_STAT_PILL_ALPHA = 0.40f
+internal const val MENU_STAT_PILL_ALPHA = 0.30f
 internal const val TOOL_MENU_PILL_UNSELECTED_ALPHA = 0.10f
-internal const val TOOL_MENU_PILL_SELECTED_ALPHA = 0.40f
+internal const val TOOL_MENU_PILL_SELECTED_ALPHA = 0.30f
 
 internal data class MenuStatPillColors(
     val background: Color,
@@ -776,13 +788,21 @@ private fun ToolMenuPill(
 
     val isSelected = isToggleFeature && isActive
     val clickOnlyHighlight = !isToggleFeature && bounce.isPressedOrPulsing
-    val pillColors = resolveToolMenuPillColors(
-        accentColor = activeAccentColor,
-        sheetSurface = sheetSurfaceColor,
-        isSelected = isSelected,
-        onSurface = onSurfaceColor,
-        allowTransparency = appTheme.allowTransparency
-    )
+    val pillColors = remember(
+        activeAccentColor,
+        sheetSurfaceColor,
+        isSelected,
+        onSurfaceColor,
+        appTheme.allowTransparency
+    ) {
+        resolveToolMenuPillColors(
+            accentColor = activeAccentColor,
+            sheetSurface = sheetSurfaceColor,
+            isSelected = isSelected,
+            onSurface = onSurfaceColor,
+            allowTransparency = appTheme.allowTransparency
+        )
+    }
     val targetBg = pillColors.background
     val targetBorder = if (clickOnlyHighlight) activeAccentColor else pillColors.border
     val targetIconTint = pillColors.iconTint

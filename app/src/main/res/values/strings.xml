@@ -122,6 +122,7 @@
     <string name="tabs_close_all">Close All Tabs</string>
     <string name="tabs_new_normal">New Normal Tab</string>
     <string name="tabs_new_incognito">New Incognito Tab</string>
+    <string name="incognito_tab_desc">Incognito tab</string>
     <string name="tab_pin">Pin Tab</string>
     <string name="tab_unpin">Unpin Tab</string>
     <string name="tab_duplicate">Duplicate Tab</string>

@@ -136,6 +136,162 @@ class FloatingBarsSettingsTest {
     }
 
     @Test
+    fun appearanceSettingsShowsNarrowBarsToggleAndPersists() {
+        var narrowBarsState by mutableStateOf(false)
+        composeRule.setContent {
+            BrowsonTheme {
+                SettingsScreen(
+                    uiState = BrowserUiState(narrowBarsEnabled = narrowBarsState),
+                    initialSubPage = SettingsMenuPage.APPEARANCE,
+                    onBack = {},
+                    onThemeModeChange = {},
+                    onToggleMaterialDesignUi = {},
+                    onToggleNarrowBars = { narrowBarsState = it },
+                    onAnimationScaleChange = {},
+                    onDefaultSearchEngineChange = {},
+                    onToggleSpeedDialsOnHome = {},
+                    onToggleBookmarksOnHome = {},
+                    onToggleRecentOnHome = {},
+                    onRemoveTool = {},
+                    onAddTool = {},
+                    onMoveTool = { _, _ -> },
+                    onResetTools = {},
+                    onRemoveToolbarTool = { true },
+                    onAddToolbarTool = { true },
+                    onMoveToolbarTool = { _, _ -> },
+                    onResetToolbar = {},
+                    onOpenBookmarks = {},
+                    onOpenDownloads = {},
+                    onClearCompletedDownloads = {},
+                    onClearAllDownloads = {},
+                    onSelectNormalColor = {},
+                    onResetColor = {},
+                    onToggleDesktopMode = {},
+                    onToggleJavaScript = {},
+                    onToggleBlockThirdPartyCookies = {},
+                    onToggleAdBlock = {},
+                    onDnsProviderChange = {},
+                    onToggleSafeBrowsing = {},
+                    onToggleHttpsOnly = {},
+                    onToggleForceDarkWeb = {},
+                    onTextZoomChange = {},
+                    onToggleFullscreen = {},
+                    onClearBrowsingData = {},
+                    onResetAllSettings = {}
+                )
+            }
+        }
+
+        val narrowSwitch = hasAnyAncestor(hasTestTag("toggle_narrow_bars")) and isToggleable()
+        composeRule.onNodeWithTag("settings_subpage_list")
+            .performScrollToNode(hasTestTag("toggle_narrow_bars"))
+        composeRule.onNodeWithTag("toggle_narrow_bars").assertIsDisplayed()
+        composeRule.onNode(narrowSwitch).assertIsOff()
+
+        composeRule.onNodeWithTag("toggle_narrow_bars").performClick()
+        assertTrue(narrowBarsState)
+        composeRule.onNode(narrowSwitch).assertIsOn()
+
+        val vm1 = BrowserViewModel()
+        vm1.attachPersistence(context)
+        Thread.sleep(150L)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(vm1.uiState.value.narrowBarsEnabled)
+
+        vm1.setNarrowBarsEnabled(true)
+        BrowserPreferencesStore.flushPendingWrites()
+
+        val vm2 = BrowserViewModel()
+        vm2.attachPersistence(context)
+        Thread.sleep(150L)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(vm2.uiState.value.narrowBarsEnabled)
+
+        vm2.resetAllSettings()
+        assertFalse(vm2.uiState.value.narrowBarsEnabled)
+    }
+
+    @Test
+    fun narrowBarsToggleSwitchesHeaderAndToolbarHeights() {
+        val focusRequester = FocusRequester()
+        var narrowBars by mutableStateOf(false)
+        composeRule.setContent {
+            BrowsonTheme(
+                uiDesignTier = UiDesignTier.NORMAL,
+                floatingToolbarEnabled = false,
+                floatingAddressBarEnabled = false,
+                narrowBarsEnabled = narrowBars
+            ) {
+                val theme = com.example.ui.theme.LocalAppTheme.current
+                androidx.compose.foundation.layout.Column {
+                    BrowserHeaderBar(
+                        currentDisplayUrl = "https://example.com",
+                        isEditingUrl = false,
+                        editedUrlText = "",
+                        isLoading = false,
+                        showMenu = false,
+                        showFindInPage = false,
+                        findQuery = "",
+                        clipboardPasteUrl = null,
+                        adBlockEnabled = true,
+                        dnsBlocksAds = false,
+                        hasSiteBarColor = false,
+                        isLightSiteBar = true,
+                        barBg = theme.surface,
+                        barPrimaryContentColor = theme.onSurface,
+                        barSecondaryContentColor = theme.onSurfaceVariant,
+                        barAccentColor = theme.primary,
+                        barBorder = theme.topBarBorder,
+                        addressFocusRequester = focusRequester,
+                        onShowProtectionDialog = {},
+                        onEditedUrlChange = {},
+                        onStartEditingUrl = {},
+                        onClearEditingUrl = {},
+                        onSubmitAddress = {},
+                        onReloadOrStop = {},
+                        onMenuExpandedChange = {},
+                        onSharePage = {},
+                        onAddToBookmarks = {},
+                        onAddToSpeedDial = {},
+                        onOpenFindInPage = {},
+                        onToggleZoomBar = {},
+                        onSaveOffline = {},
+                        onCopyLink = {},
+                        onPasteAndGo = {},
+                        onInsertClipPaste = {},
+                        onFindQueryChange = {},
+                        onFindNext = {},
+                        onCloseFind = {},
+                        chromeMorphProgress = 1f
+                    )
+                    BottomToolbar(
+                        canGoBack = true,
+                        canGoForward = false,
+                        tabsCount = 2,
+                        onBackClick = {},
+                        onForwardClick = {},
+                        onHomeClick = {},
+                        onTabsClick = {},
+                        onMenuClick = {}
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        val defaultHeaderH = composeRule.onNodeWithTag("classic_top_address_bar").fetchSemanticsNode().boundsInRoot.height
+        val defaultToolbarH = composeRule.onNodeWithTag("bottom_toolbar").fetchSemanticsNode().boundsInRoot.height
+
+        composeRule.runOnIdle { narrowBars = true }
+        composeRule.mainClock.advanceTimeBy(1000L)
+        composeRule.waitForIdle()
+        val narrowHeaderH = composeRule.onNodeWithTag("classic_top_address_bar").fetchSemanticsNode().boundsInRoot.height
+        val narrowToolbarH = composeRule.onNodeWithTag("bottom_toolbar").fetchSemanticsNode().boundsInRoot.height
+
+        assertTrue("Narrow header ($narrowHeaderH) should be shorter than default ($defaultHeaderH)", narrowHeaderH < defaultHeaderH)
+        assertTrue("Narrow toolbar ($narrowToolbarH) should be shorter than default ($defaultToolbarH)", narrowToolbarH < defaultToolbarH)
+    }
+
+    @Test
     fun floatingToolbarAndAddressBarPersistIndependentlyAndReset() {
         val vm1 = BrowserViewModel()
         vm1.attachPersistence(context)
@@ -254,7 +410,8 @@ class FloatingBarsSettingsTest {
             BrowsonTheme(
                 uiDesignTier = UiDesignTier.NORMAL,
                 floatingToolbarEnabled = false,
-                floatingAddressBarEnabled = false
+                floatingAddressBarEnabled = false,
+                narrowBarsEnabled = true
             ) {
                 val theme = com.example.ui.theme.LocalAppTheme.current
                 BrowserHeaderBar(

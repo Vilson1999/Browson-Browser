@@ -807,8 +807,8 @@ object SmartCacheManager {
         var freedBytes = 0L
         val cacheDir = context.cacheDir ?: return 0 to 0L
         val targetDirs = listOf(
-            File(cacheDir, "image_cache") to IMAGE_CACHE_INDEX_FILES,
-            File(cacheDir, "blob_downloads") to emptySet()
+            // Browser UI icon cache lives in filesDir/ui_icon_cache and is managed only by the browser itself.
+            File(cacheDir, "blob_downloads") to emptySet<String>()
         )
         synchronized(lock) {
             targetDirs.forEach { (dir, protectedNames) ->

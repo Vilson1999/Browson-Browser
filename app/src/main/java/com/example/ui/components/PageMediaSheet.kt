@@ -3,6 +3,7 @@ package com.example.ui.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -51,6 +53,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -58,6 +61,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -68,6 +72,18 @@ import com.example.ui.theme.LocalAppTheme
 import com.example.webview.PageMediaSniffer
 import com.example.webview.SniffedMediaItem
 import com.example.webview.SniffedMediaKind
+
+private enum class PageMediaCategory(val label: String) {
+    VIDEO("Video"),
+    STREAM("Stream/Live"),
+    MUSIC("Music")
+}
+
+private fun SniffedMediaItem.toMediaCategory(): PageMediaCategory = when {
+    kind == SniffedMediaKind.AUDIO -> PageMediaCategory.MUSIC
+    kind == SniffedMediaKind.STREAM || isLiveStream -> PageMediaCategory.STREAM
+    else -> PageMediaCategory.VIDEO
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -87,14 +103,29 @@ fun PageMediaSheet(
 ) {
     val appTheme = LocalAppTheme.current
     val clipboardManager = LocalClipboardManager.current
-    var selectedKindFilter by remember { mutableStateOf<SniffedMediaKind?>(null) }
-    val availableKinds = remember(items) {
-        items.map { it.kind }.distinct()
+    val videoCount = remember(items) {
+        items.count { it.toMediaCategory() == PageMediaCategory.VIDEO }
     }
-    val activeFilter = selectedKindFilter?.takeIf { it in availableKinds }
-    val visibleItems = remember(items, activeFilter) {
-        val filtered = if (activeFilter == null) items else items.filter { it.kind == activeFilter }
-        filtered.sortedBy { PageMediaSniffer.mediaPriorityRank(it) }
+    val streamCount = remember(items) {
+        items.count { it.toMediaCategory() == PageMediaCategory.STREAM }
+    }
+    val musicCount = remember(items) {
+        items.count { it.toMediaCategory() == PageMediaCategory.MUSIC }
+    }
+    var selectedCategory by remember { mutableStateOf<PageMediaCategory?>(null) }
+    val activeCategory = when {
+        selectedCategory == PageMediaCategory.VIDEO && videoCount > 0 -> PageMediaCategory.VIDEO
+        selectedCategory == PageMediaCategory.STREAM && streamCount > 0 -> PageMediaCategory.STREAM
+        selectedCategory == PageMediaCategory.MUSIC && musicCount > 0 -> PageMediaCategory.MUSIC
+        videoCount > 0 -> PageMediaCategory.VIDEO
+        streamCount > 0 -> PageMediaCategory.STREAM
+        musicCount > 0 -> PageMediaCategory.MUSIC
+        else -> PageMediaCategory.VIDEO
+    }
+    val visibleItems = remember(items, activeCategory) {
+        items
+            .filter { it.toMediaCategory() == activeCategory }
+            .sortedBy { PageMediaSniffer.mediaPriorityRank(it) }
     }
     val mainVideoItems = remember(visibleItems) {
         visibleItems.filter { PageMediaSniffer.isMainVideoItem(it) }
@@ -137,7 +168,7 @@ fun PageMediaSheet(
                     if (items.isNotEmpty() && onClearItems != null) {
                         BouncyIconButton(
                             onClick = {
-                                selectedKindFilter = null
+                                selectedCategory = null
                                 onClearItems()
                             },
                             modifier = Modifier
@@ -210,28 +241,38 @@ fun PageMediaSheet(
                         }
                     }
                 }
-                if (!isBlacklisted && availableKinds.size > 1) {
-                    FlowRow(
+                if (!isBlacklisted && items.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("page_media_category_row"),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        FilterChip(
-                            selected = activeFilter == null,
-                            onClick = { selectedKindFilter = null },
-                            label = { Text("All (${items.size})", fontSize = 11.sp) },
-                            modifier = Modifier.testTag("page_media_filter_all")
+                        MediaCategoryPill(
+                            label = "Video ($videoCount)",
+                            selected = activeCategory == PageMediaCategory.VIDEO,
+                            enabled = videoCount > 0,
+                            onClick = { selectedCategory = PageMediaCategory.VIDEO },
+                            testTag = "page_media_filter_video",
+                            modifier = Modifier.weight(1f)
                         )
-                        availableKinds.forEach { kind ->
-                            val count = items.count { it.kind == kind }
-                            FilterChip(
-                                selected = activeFilter == kind,
-                                onClick = {
-                                    selectedKindFilter = if (activeFilter == kind) null else kind
-                                },
-                                label = { Text("${kind.label} ($count)", fontSize = 11.sp) },
-                                modifier = Modifier.testTag("page_media_filter_${kind.name.lowercase()}")
-                            )
-                        }
+                        MediaCategoryPill(
+                            label = "Stream/Live ($streamCount)",
+                            selected = activeCategory == PageMediaCategory.STREAM,
+                            enabled = streamCount > 0,
+                            onClick = { selectedCategory = PageMediaCategory.STREAM },
+                            testTag = "page_media_filter_stream",
+                            modifier = Modifier.weight(1.38f)
+                        )
+                        MediaCategoryPill(
+                            label = "Music ($musicCount)",
+                            selected = activeCategory == PageMediaCategory.MUSIC,
+                            enabled = musicCount > 0,
+                            onClick = { selectedCategory = PageMediaCategory.MUSIC },
+                            testTag = "page_media_filter_audio",
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                 }
                 if (isBlacklisted) {
@@ -365,6 +406,59 @@ fun PageMediaSheet(
             }
         }
     )
+}
+
+@Composable
+private fun MediaCategoryPill(
+    label: String,
+    selected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    testTag: String,
+    modifier: Modifier = Modifier
+) {
+    val appTheme = LocalAppTheme.current
+    val bgColor = if (selected) {
+        appTheme.primary.copy(alpha = 0.16f)
+    } else {
+        appTheme.surfaceVariant.copy(alpha = 0.45f)
+    }
+    val borderColor = if (selected) appTheme.primary else appTheme.cardBorder
+    val textColor = when {
+        !enabled -> appTheme.onSurfaceVariant.copy(alpha = 0.45f)
+        selected -> appTheme.primary
+        else -> appTheme.onSurface
+    }
+    Box(
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .clip(CircleShape)
+            .clickable(enabled = enabled, onClick = onClick)
+            .testTag(testTag),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = bgColor,
+            border = BorderStroke(1.dp, borderColor),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = label,
+                fontSize = 11.sp,
+                lineHeight = 14.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = textColor,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 7.dp)
+            )
+        }
+    }
 }
 
 @Composable
@@ -593,19 +687,31 @@ private fun PageMediaItemCard(
                             modifier = Modifier.testTag("page_media_quality_$idx")
                         )
                     }
-                    if (audioLangText != null) {
-                        MediaMetadataBadge(
-                            label = "Audio: $audioLangText",
-                            accent = Color(0xFF059669),
-                            modifier = Modifier.testTag("page_media_audio_lang_$idx")
-                        )
-                    }
-                    if (sizeBadgeText != null) {
-                        MediaMetadataBadge(
-                            label = sizeBadgeText,
-                            accent = Color(0xFF0284C7),
-                            modifier = Modifier.testTag("page_media_size_$idx")
-                        )
+                    if (audioLangText != null || sizeBadgeText != null) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("page_media_audio_size_row_$idx"),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (audioLangText != null) {
+                                MediaMetadataBadge(
+                                    label = "Audio: $audioLangText",
+                                    accent = Color(0xFF059669),
+                                    modifier = Modifier
+                                        .weight(1f, fill = false)
+                                        .testTag("page_media_audio_lang_$idx")
+                                )
+                            }
+                            if (sizeBadgeText != null) {
+                                MediaMetadataBadge(
+                                    label = sizeBadgeText,
+                                    accent = Color(0xFF0284C7),
+                                    modifier = Modifier.testTag("page_media_size_$idx")
+                                )
+                            }
+                        }
                     }
                 }
             }

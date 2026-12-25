@@ -520,10 +520,10 @@ class SmartCacheManagerTest {
             maxAgeMs = SmartCacheManager.WEEKLY_STALE_CACHE_AGE_MS,
             nowMs = baseTime
         )
-        assertEquals(2, deletedCount)
+        assertEquals(1, deletedCount)
         assertTrue("Coil journal must be kept", journalFile.exists())
         assertTrue("2-day-old image cache must be kept", freshImg.exists())
-        assertFalse("4-day-old image cache must be deleted", staleImg.exists())
+        assertTrue("4-day-old image cache must be preserved for UI fast startup", staleImg.exists())
         assertTrue("1-day-old blob temp must be kept", freshBlob.exists())
         assertFalse("4-day-old blob temp must be deleted", staleBlob.exists())
     }

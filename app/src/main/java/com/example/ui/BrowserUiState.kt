@@ -183,6 +183,7 @@ data class BrowserUiState(
     val uiDesignTier: UiDesignTier = UiDesignTier.NORMAL,
     val floatingToolbarEnabled: Boolean = false,
     val floatingAddressBarEnabled: Boolean = false,
+    val narrowBarsEnabled: Boolean = false,
     val activeDestination: BrowserDestination = BrowserDestination.NONE,
     val showSettingsScreen: Boolean = false,
     val initialSettingsSubPage: SettingsMenuPage? = null,

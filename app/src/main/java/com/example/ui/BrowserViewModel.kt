@@ -203,10 +203,11 @@ class BrowserViewModel(
         var shouldPersistNormalTabsOnStart = false
 
         _uiState.update { state ->
-            val appliedBase = BrowserPreferencesStore.applyFirstRunRamDefaults(
+            val prefBase = BrowserPreferencesStore.applyFirstRunRamDefaults(
                 appContext,
                 BrowserPreferencesStore.applyToState(state)
             )
+            val appliedBase = com.example.data.BrowserUiCacheManager.loadSnapshot(appContext, prefBase) ?: prefBase
             val validWallpapers = HomeWallpaperStore.pruneMissingWallpapers(appContext, appliedBase.homeWallpapers)
             val validSelectedWallpaperId = appliedBase.selectedHomeWallpaperId
                 ?.takeIf { id ->
@@ -330,6 +331,83 @@ class BrowserViewModel(
         val defaultBookmarks = _uiState.value.bookmarks
 
         viewModelScope.launch {
+            val dbPayload = try {
+                withContext(Dispatchers.IO) {
+                    val db = BrowsonDatabase.getInstance(appContext)
+                    val bm = BookmarkRepository(db.bookmarkDao())
+                    val hist = HistoryRepository(db.historyDao())
+                    val dl = DownloadRepository(db.downloadDao())
+                    bm.seedInitialDataIfNeeded(appContext, DEFAULT_BOOKMARK_FOLDERS, defaultBookmarks)
+                    Triple(bm, hist, dl)
+                }
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                return@launch
+            }
+            val bmRepo = dbPayload.first
+            val histRepo = dbPayload.second
+            val dlRepo = dbPayload.third
+            bookmarkRepository = bmRepo
+            historyRepository = histRepo
+            downloadRepository = dlRepo
+            launch {
+                bmRepo.allFolders
+                    .catch { }
+                    .collect { folders ->
+                        if (folders.isNotEmpty() && _uiState.value.bookmarkFolders != folders) {
+                            BrowserPreferencesStore.saveBookmarkFoldersCache(folders, sync = false)
+                            _uiState.update { cur ->
+                                if (cur.bookmarkFolders == folders) cur else cur.copy(bookmarkFolders = folders)
+                            }
+                            com.example.data.BrowserUiCacheManager.saveSnapshotIfChanged(appContext, _uiState.value)
+                        }
+                    }
+            }
+            launch {
+                bmRepo.allBookmarks
+                    .catch { }
+                    .collect { items ->
+                        if (_uiState.value.bookmarks != items) {
+                            BrowserPreferencesStore.saveBookmarksCache(items, sync = false)
+                            _uiState.update { cur ->
+                                if (cur.bookmarks == items) cur else cur.copy(bookmarks = items)
+                            }
+                            com.example.data.BrowserUiCacheManager.saveSnapshotIfChanged(appContext, _uiState.value)
+                        }
+                    }
+            }
+            launch(Dispatchers.IO) {
+                val normalWebTabs = _uiState.value.tabs.filter { !it.isIncognito && !it.isHome && it.url.isNotBlank() }
+                val keepIds = normalWebTabs.map { it.id }.toSet()
+                com.example.data.BrowserUiCacheManager.retainTabPreviews(appContext, keepIds)
+                val restored = mutableMapOf<String, Bitmap>()
+                normalWebTabs.forEach { tab ->
+                    val cachedBmp = com.example.data.BrowserUiCacheManager.loadTabPreview(appContext, tab.id)
+                    if (cachedBmp != null && !cachedBmp.isRecycled) {
+                        val key = com.example.webview.SystemWebViewEngine.normalizePreviewPageKey(tab.url)
+                        if (key.isNotBlank()) {
+                            previewBitmapCache.put(tab.id, key, cachedBmp)
+                            tabPreviewPageKeys[tab.id] = key
+                        }
+                        restored[tab.id] = cachedBmp
+                    }
+                }
+                if (restored.isNotEmpty()) {
+                    _tabPreviews.update { current -> restored + current }
+                }
+                com.example.data.BrowserUiCacheManager.saveSnapshotIfChanged(appContext, _uiState.value, async = false)
+            }
+            launch {
+                histRepo.allHistory
+                    .catch { }
+                    .collect { items ->
+                        _uiState.update { cur ->
+                            if (cur.historyItems == items) cur else cur.copy(historyItems = items)
+                        }
+                    }
+            }
+
             val startupData = try {
                 withContext(Dispatchers.IO) {
                     if (shouldClearTabStatesOnStart) {
@@ -340,19 +418,14 @@ class BrowserViewModel(
                     com.example.data.AutoBackupManager.init(appContext)
                     val loadedAutoBackup = com.example.data.AutoBackupManager.loadConfig()
                     runCatching { com.example.data.AutoBackupWorker.scheduleOrCancel(appContext, loadedAutoBackup) }
-                    val db = BrowsonDatabase.getInstance(appContext)
-                    val bm = BookmarkRepository(db.bookmarkDao())
-                    val hist = HistoryRepository(db.historyDao())
-                    val dl = DownloadRepository(db.downloadDao())
-                    bm.seedInitialDataIfNeeded(appContext, DEFAULT_BOOKMARK_FOLDERS, defaultBookmarks)
                     val offline = SystemWebViewEngine.loadOfflinePages(appContext)
                     StartupIoPayload(
                         savedLogins = loadedLogins,
                         neverSaveDomains = loadedNeverSave,
                         autoBackupConfig = loadedAutoBackup,
-                        bmRepo = bm,
-                        histRepo = hist,
-                        dlRepo = dl,
+                        bmRepo = bmRepo,
+                        histRepo = histRepo,
+                        dlRepo = dlRepo,
                         offlinePages = offline
                     )
                 }
@@ -361,9 +434,6 @@ class BrowserViewModel(
             } catch (_: Throwable) {
                 return@launch
             }
-            bookmarkRepository = startupData.bmRepo
-            historyRepository = startupData.histRepo
-            downloadRepository = startupData.dlRepo
             _uiState.update { cur ->
                 cur.copy(
                     savedLogins = startupData.savedLogins,
@@ -371,32 +441,6 @@ class BrowserViewModel(
                     autoBackupConfig = startupData.autoBackupConfig,
                     offlinePages = if (startupData.offlinePages.isNotEmpty()) startupData.offlinePages else cur.offlinePages
                 )
-            }
-            val bmRepo = startupData.bmRepo
-            val histRepo = startupData.histRepo
-            val dlRepo = startupData.dlRepo
-            launch {
-                bmRepo.allFolders
-                    .catch { }
-                    .collect { folders ->
-                        if (folders.isNotEmpty()) {
-                            _uiState.update { it.copy(bookmarkFolders = folders) }
-                        }
-                    }
-            }
-            launch {
-                bmRepo.allBookmarks
-                    .catch { }
-                    .collect { items ->
-                        _uiState.update { it.copy(bookmarks = items) }
-                    }
-            }
-            launch {
-                histRepo.allHistory
-                    .catch { }
-                    .collect { items ->
-                        _uiState.update { it.copy(historyItems = items) }
-                    }
             }
 
             val dlMgr = BrowserDownloadManager(
@@ -462,7 +506,11 @@ class BrowserViewModel(
     }
 
     private fun persistSettings() {
-        BrowserPreferencesStore.saveSettings(_uiState.value, sync = false)
+        val snapshot = _uiState.value
+        BrowserPreferencesStore.saveSettings(snapshot, sync = false)
+        appContextRef?.let { ctx ->
+            com.example.data.BrowserUiCacheManager.saveSnapshotIfChanged(ctx, snapshot)
+        }
         com.example.sync.DeviceSyncStore.markLocalSettingsChanged()
     }
 
@@ -472,6 +520,9 @@ class BrowserViewModel(
             tabs = state.tabs,
             activeTabId = if (!state.isIncognitoMode) state.activeTabId else null
         )
+        appContextRef?.let { ctx ->
+            com.example.data.BrowserUiCacheManager.saveSnapshotIfChanged(ctx, state)
+        }
     }
 
     private fun flushPendingScrollPersist() {
@@ -3531,6 +3582,9 @@ class BrowserViewModel(
             tabPreviewPageKeys.remove(tabId)
             tabPreviewPageKeys.keys.retainAll(keepIds)
             _tabPreviews.update { previews -> previews.filterKeys { it in keepIds && it != tabId } }
+            appContextRef?.let { ctx ->
+                com.example.data.BrowserUiCacheManager.deleteTabPreviewAsync(ctx, tabId)
+            }
 
             val updated = if (state.isIncognitoMode) {
                 val remaining = dissolveSingleTabGroups(state.incognitoTabs.filterNot { it.id == tabId })
@@ -3720,15 +3774,18 @@ class BrowserViewModel(
         _uiState.update { state ->
             if (tabId in state.tabPreviews) state.copy(tabPreviews = state.tabPreviews - tabId) else state
         }
+        appContextRef?.let { ctx ->
+            com.example.data.BrowserUiCacheManager.deleteTabPreviewAsync(ctx, tabId)
+        }
     }
 
     fun updateTabPreview(tabId: String, preview: Bitmap, pageUrl: String? = null) {
         if (tabId.isBlank() || preview.isRecycled) return
         val key = com.example.webview.SystemWebViewEngine.normalizePreviewPageKey(pageUrl)
+        val currentTab = (_uiState.value.tabs + _uiState.value.incognitoTabs)
+            .firstOrNull { it.id == tabId }
         if (key.isNotBlank()) {
             previewBitmapCache.put(tabId, key, preview)
-            val currentTab = (_uiState.value.tabs + _uiState.value.incognitoTabs)
-                .firstOrNull { it.id == tabId }
             val currentTabKey = com.example.webview.SystemWebViewEngine.normalizePreviewPageKey(currentTab?.url)
             if (currentTabKey.isNotBlank() && currentTabKey != key) {
                 return
@@ -3738,6 +3795,11 @@ class BrowserViewModel(
             tabPreviewPageKeys.remove(tabId)
         }
         _tabPreviews.update { previews -> previews + (tabId to preview) }
+        if (currentTab != null && !currentTab.isIncognito && !currentTab.isHome && currentTab.url.isNotBlank()) {
+            appContextRef?.let { ctx ->
+                com.example.data.BrowserUiCacheManager.saveTabPreviewAsync(ctx, tabId, preview)
+            }
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -3821,6 +3883,11 @@ class BrowserViewModel(
 
     fun setFloatingAddressBarEnabled(enabled: Boolean) {
         _uiState.update { it.copy(floatingAddressBarEnabled = enabled) }
+        persistSettings()
+    }
+
+    fun setNarrowBarsEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(narrowBarsEnabled = enabled) }
         persistSettings()
     }
 
@@ -4997,6 +5064,7 @@ class BrowserViewModel(
                 uiDesignTier = UiDesignTier.NORMAL,
                 floatingToolbarEnabled = false,
                 floatingAddressBarEnabled = false,
+                narrowBarsEnabled = false,
                 reduceAnimations = false,
                 animationScale = 1f,
                 lastActiveAnimationScale = 1f,

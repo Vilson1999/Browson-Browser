@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.os.Environment
 import com.example.model.AnimationType
+import com.example.model.BookmarkFolder
+import com.example.model.BookmarkItem
 import com.example.model.BrowserTab
 import com.example.model.BrowserToolCatalog
 import com.example.model.ExternalAppLinkMode
@@ -27,6 +29,7 @@ object BrowserPreferencesStore {
     private const val KEY_UI_DESIGN_TIER = "ui_design_tier"
     private const val KEY_FLOATING_TOOLBAR_ENABLED = "floating_toolbar_enabled"
     private const val KEY_FLOATING_ADDRESS_BAR_ENABLED = "floating_address_bar_enabled"
+    private const val KEY_NARROW_BARS_ENABLED = "narrow_bars_enabled"
     private const val KEY_REDUCE_ANIMATIONS = "reduce_animations"
     private const val KEY_ANIMATION_SCALE = "animation_scale"
     private const val KEY_LAST_ACTIVE_ANIMATION_SCALE = "last_active_animation_scale"
@@ -68,6 +71,8 @@ object BrowserPreferencesStore {
     private const val KEY_HOME_RECENT_FOLDERS_JSON = "home_recent_folders_json"
     private const val KEY_HOME_BOOKMARK_ORDER = "home_bookmark_order"
     private const val KEY_HOME_RECENT_ORDER = "home_recent_order"
+    private const val KEY_BOOKMARKS_CACHE_JSON = "bookmarks_cache_json"
+    private const val KEY_BOOKMARK_FOLDERS_CACHE_JSON = "bookmark_folders_cache_json"
     private const val KEY_NORMAL_TABS_JSON = "normal_tabs_json"
     private const val KEY_ACTIVE_NORMAL_TAB_ID = "active_normal_tab_id"
     private const val KEY_WIFI_ONLY_DOWNLOADS = "wifi_only_downloads"
@@ -255,6 +260,8 @@ object BrowserPreferencesStore {
             ?: current.homeBookmarkOrder
         val resolvedHomeRecentOrder = loadPlainStringList(p, KEY_HOME_RECENT_ORDER)
             ?: current.homeRecentOrder
+        val resolvedBookmarks = loadBookmarksCache(p) ?: current.bookmarks
+        val resolvedBookmarkFolders = loadBookmarkFoldersCache(p) ?: current.bookmarkFolders
 
         val savedTabs = loadTabs(p)
         val resolvedTabs = if (!savedTabs.isNullOrEmpty()) savedTabs else current.tabs
@@ -284,6 +291,7 @@ object BrowserPreferencesStore {
                 ?: current.uiDesignTier,
             floatingToolbarEnabled = safeBoolean(p, KEY_FLOATING_TOOLBAR_ENABLED, current.floatingToolbarEnabled),
             floatingAddressBarEnabled = safeBoolean(p, KEY_FLOATING_ADDRESS_BAR_ENABLED, current.floatingAddressBarEnabled),
+            narrowBarsEnabled = safeBoolean(p, KEY_NARROW_BARS_ENABLED, current.narrowBarsEnabled),
             reduceAnimations = safeBoolean(p, KEY_REDUCE_ANIMATIONS, current.reduceAnimations),
             animationScale = safeFloat(p, KEY_ANIMATION_SCALE, current.animationScale).coerceIn(0f, 1f),
             lastActiveAnimationScale = safeFloat(
@@ -298,6 +306,8 @@ object BrowserPreferencesStore {
                 ?.takeIf { it.isNotBlank() } ?: current.defaultSearchEngine,
             searchSuggestionsEnabled = safeBoolean(p, KEY_SEARCH_SUGGESTIONS_ENABLED, current.searchSuggestionsEnabled),
             recentSearches = recentSearches,
+            bookmarks = resolvedBookmarks,
+            bookmarkFolders = resolvedBookmarkFolders,
             uiGradientId = safeString(p, KEY_UI_GRADIENT_ID, current.uiGradientId),
             customPrimaryHex = customPrimary,
             showSpeedDialsOnHome = safeBoolean(p, KEY_SHOW_SPEED_DIALS, current.showSpeedDialsOnHome),
@@ -526,6 +536,7 @@ object BrowserPreferencesStore {
             putString(KEY_UI_DESIGN_TIER, state.uiDesignTier.name)
             putBoolean(KEY_FLOATING_TOOLBAR_ENABLED, state.floatingToolbarEnabled)
             putBoolean(KEY_FLOATING_ADDRESS_BAR_ENABLED, state.floatingAddressBarEnabled)
+            putBoolean(KEY_NARROW_BARS_ENABLED, state.narrowBarsEnabled)
             putBoolean(KEY_REDUCE_ANIMATIONS, state.reduceAnimations)
             putFloat(KEY_ANIMATION_SCALE, state.animationScale)
             putFloat(KEY_LAST_ACTIVE_ANIMATION_SCALE, state.lastActiveAnimationScale)
@@ -988,5 +999,111 @@ object BrowserPreferencesStore {
 
     fun saveSelectedHomePill(pageType: Int) {
         prefs?.edit()?.putInt(KEY_SELECTED_HOME_PILL, pageType.coerceIn(0, 2))?.apply()
+    }
+
+    fun saveBookmarksCache(bookmarks: List<BookmarkItem>, sync: Boolean = false) {
+        val p = prefs ?: return
+        val snapshot = bookmarks.toList()
+        persistBatch(p, sync) {
+            val arr = JSONArray()
+            snapshot.forEach { item ->
+                arr.put(
+                    JSONObject()
+                        .put("id", item.id)
+                        .put("title", item.title)
+                        .put("url", item.url)
+                        .put("initial", item.initial)
+                        .put("colorHex", item.colorHex)
+                        .put("showOnHomeScreen", item.showOnHomeScreen)
+                        .put("folderId", item.folderId)
+                        .put("folderName", item.folderName)
+                        .put("timestamp", item.timestamp)
+                        .apply {
+                            if (item.customIconUrl != null) put("customIconUrl", item.customIconUrl)
+                            if (item.posterUrl != null) put("posterUrl", item.posterUrl)
+                        }
+                )
+            }
+            putString(KEY_BOOKMARKS_CACHE_JSON, arr.toString())
+        }
+    }
+
+    private fun loadBookmarksCache(p: SharedPreferences): List<BookmarkItem>? {
+        val raw = p.getString(KEY_BOOKMARKS_CACHE_JSON, null) ?: return null
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id")
+                    val url = obj.optString("url")
+                    if (id.isBlank() || url.isBlank()) continue
+                    add(
+                        BookmarkItem(
+                            id = id,
+                            title = obj.optString("title").ifBlank { url },
+                            url = url,
+                            initial = obj.optString("initial"),
+                            colorHex = obj.optLong("colorHex", 0xFF10B981),
+                            customIconUrl = if (obj.has("customIconUrl") && !obj.isNull("customIconUrl")) {
+                                obj.optString("customIconUrl")
+                            } else {
+                                null
+                            },
+                            posterUrl = if (obj.has("posterUrl") && !obj.isNull("posterUrl")) {
+                                obj.optString("posterUrl")
+                            } else {
+                                null
+                            },
+                            showOnHomeScreen = obj.optBoolean("showOnHomeScreen", true),
+                            folderId = obj.optString("folderId", "folder-mobile"),
+                            folderName = obj.optString("folderName", "Mobile Bookmarks"),
+                            timestamp = obj.optLong("timestamp", 0L)
+                        )
+                    )
+                }
+            }
+        }.getOrNull()
+    }
+
+    fun saveBookmarkFoldersCache(folders: List<BookmarkFolder>, sync: Boolean = false) {
+        val p = prefs ?: return
+        val snapshot = folders.toList()
+        persistBatch(p, sync) {
+            val arr = JSONArray()
+            snapshot.forEach { folder ->
+                arr.put(
+                    JSONObject()
+                        .put("id", folder.id)
+                        .put("name", folder.name)
+                        .put("colorHex", folder.colorHex)
+                        .put("isDefault", folder.isDefault)
+                )
+            }
+            putString(KEY_BOOKMARK_FOLDERS_CACHE_JSON, arr.toString())
+        }
+    }
+
+    private fun loadBookmarkFoldersCache(p: SharedPreferences): List<BookmarkFolder>? {
+        val raw = p.getString(KEY_BOOKMARK_FOLDERS_CACHE_JSON, null) ?: return null
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id")
+                    val name = obj.optString("name")
+                    if (id.isBlank() || name.isBlank()) continue
+                    add(
+                        BookmarkFolder(
+                            id = id,
+                            name = name,
+                            colorHex = obj.optLong("colorHex", 0xFF10B981),
+                            isDefault = obj.optBoolean("isDefault", false)
+                        )
+                    )
+                }
+            }
+        }.getOrNull()
     }
 }

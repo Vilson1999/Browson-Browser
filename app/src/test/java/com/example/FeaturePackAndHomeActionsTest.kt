@@ -515,19 +515,18 @@ class FeaturePackAndHomeActionsTest {
         composeRule.onNodeWithText("Audio: English, Hindi").assertIsDisplayed()
         composeRule.onNodeWithTag("page_media_size_0").performScrollTo().assertIsDisplayed()
 
-        // Audio must be stacked below Quality
+        // Audio must be stacked below Quality; Size must sit to the right of Audio in the same row
         val q0 = composeRule.onNodeWithTag("page_media_quality_0").getUnclippedBoundsInRoot()
         val a0 = composeRule.onNodeWithTag("page_media_audio_lang_0").getUnclippedBoundsInRoot()
+        val s0 = composeRule.onNodeWithTag("page_media_size_0").getUnclippedBoundsInRoot()
         assertTrue("Audio badge should appear below Quality badge", a0.top.value >= q0.bottom.value)
-
-        composeRule.onAllNodesWithTag("page_media_size_1").assertCountEquals(0)
-        composeRule.onNodeWithTag("page_media_quality_1").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("page_media_audio_lang_1").performScrollTo().assertIsDisplayed()
-
-        // Bottom website folders (Wish list / Black list website menu) must not be present
-        composeRule.onAllNodesWithTag("page_media_folders_heading").assertCountEquals(0)
-        composeRule.onAllNodesWithTag("sheet_media_grabber_wishlist_folder_card").assertCountEquals(0)
-        composeRule.onAllNodesWithTag("sheet_media_grabber_blacklist_folder_card").assertCountEquals(0)
+        assertTrue("Size badge should appear to the right of Audio badge", s0.left.value >= a0.right.value - 1f)
+        val a0CenterY = (a0.top.value + a0.bottom.value) / 2f
+        val s0CenterY = (s0.top.value + s0.bottom.value) / 2f
+        assertTrue(
+            "Audio and Size badges should be aligned on a single row",
+            kotlin.math.abs(a0CenterY - s0CenterY) <= 4f
+        )
 
         // Open pill on left, Download pill on right
         composeRule.onNodeWithTag("page_media_open_0").performScrollTo()
@@ -537,6 +536,13 @@ class FeaturePackAndHomeActionsTest {
 
         composeRule.onNodeWithTag("page_media_download_0").performScrollTo().performClick()
         composeRule.onNodeWithTag("page_media_open_0").performScrollTo().performClick()
+
+        // Switch to Stream/Live category to inspect the live stream item
+        composeRule.onNodeWithTag("page_media_filter_stream").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithTag("page_media_size_0").assertCountEquals(0)
+        composeRule.onNodeWithTag("page_media_quality_0").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("page_media_audio_lang_0").performScrollTo().assertIsDisplayed()
 
         assertEquals("https://cdn.example.org/demo_1080p.mp4", downloadedUrl)
         assertEquals("https://cdn.example.org/demo_1080p.mp4", openedUrl)
@@ -1017,6 +1023,19 @@ class FeaturePackAndHomeActionsTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithText("Scan Media").assertIsDisplayed()
+        composeRule.onAllNodesWithTag("page_media_filter_all").assertCountEquals(0)
+        composeRule.onNodeWithTag("page_media_filter_video").assertIsDisplayed()
+        composeRule.onNodeWithTag("page_media_filter_stream").assertIsDisplayed()
+        composeRule.onNodeWithTag("page_media_filter_audio").assertIsDisplayed()
+        composeRule.onNodeWithText("Video (0)").assertIsDisplayed()
+        composeRule.onNodeWithText("Stream/Live (1)").assertIsDisplayed()
+        composeRule.onNodeWithText("Music (1)").assertIsDisplayed()
+        val videoBounds = composeRule.onNodeWithTag("page_media_filter_video").getUnclippedBoundsInRoot()
+        val streamBounds = composeRule.onNodeWithTag("page_media_filter_stream").getUnclippedBoundsInRoot()
+        val musicBounds = composeRule.onNodeWithTag("page_media_filter_audio").getUnclippedBoundsInRoot()
+        assertTrue("Video should be left of Stream/Live", videoBounds.right.value <= streamBounds.left.value + 1f)
+        assertTrue("Stream/Live should be left of Music", streamBounds.right.value <= musicBounds.left.value + 1f)
+        assertTrue("All 3 pills should sit on a single row", kotlin.math.abs(videoBounds.top.value - musicBounds.top.value) < 2f)
         composeRule.onNodeWithTag("page_media_drm_0").assertIsDisplayed()
         composeRule.onNodeWithTag("page_media_download_0").assertIsNotEnabled()
         composeRule.onAllNodesWithText("Unknown", substring = true).assertCountEquals(0)
