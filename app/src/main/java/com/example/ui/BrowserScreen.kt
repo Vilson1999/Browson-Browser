@@ -1734,6 +1734,8 @@ fun BrowserScreen(
                 previewLockedForCurrentPage = false
                 pendingBackForwardPreviewUpdate = false
                 lastPreviewProgressCaptured = 0
+                previewPendingProgress = 0
+                previewRetryCount = 0
                 previewCaptureGeneration++
                 lastCommittedUrlRef.set(null)
                 pageUrlRef.set(targetUrl)

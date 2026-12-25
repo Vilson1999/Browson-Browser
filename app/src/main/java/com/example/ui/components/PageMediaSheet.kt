@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -58,9 +57,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -161,8 +159,8 @@ fun PageMediaSheet(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 2.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
+                    .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -191,35 +189,41 @@ fun PageMediaSheet(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    if (!isBlacklisted) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = appTheme.primary.copy(alpha = 0.12f),
-                                border = BorderStroke(1.dp, appTheme.primary.copy(alpha = 0.25f)),
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(0.dp)
+                    ) {
+                        if (host.isNotBlank() && onToggleWishlist != null) {
+                            BouncyIconButton(
+                                onClick = onToggleWishlist,
                                 modifier = Modifier
-                                    .defaultMinSize(minWidth = 28.dp, minHeight = 28.dp)
-                                    .semantics { contentDescription = "${items.size} detected" }
-                                    .testTag("page_media_count_badge")
+                                    .size(48.dp)
+                                    .testTag("page_media_wishlist_chip")
                             ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier.padding(horizontal = 6.dp)
-                                ) {
-                                    Text(
-                                        text = items.size.toString(),
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = appTheme.primary,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        textAlign = TextAlign.Center
-                                    )
-                                }
+                                Icon(
+                                    imageVector = if (isWishlisted) Icons.Filled.Star else Icons.Filled.StarBorder,
+                                    contentDescription = if (isWishlisted) "Remove from wish list" else "Add to wish list",
+                                    tint = if (isWishlisted) appTheme.primary else appTheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
                             }
+                        }
+                        if (host.isNotBlank() && onToggleBlacklist != null) {
+                            BouncyIconButton(
+                                onClick = onToggleBlacklist,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("page_media_blacklist_chip")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Block,
+                                    contentDescription = if (isBlacklisted) "Remove from block list" else "Add to block list",
+                                    tint = if (isBlacklisted) Color(0xFFDC2626) else appTheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                        if (!isBlacklisted) {
                             BouncyIconButton(
                                 onClick = onRescan,
                                 modifier = Modifier
@@ -236,6 +240,41 @@ fun PageMediaSheet(
                         }
                     }
                 }
+                if (!isBlacklisted && items.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 2.dp, bottom = 4.dp)
+                            .testTag("page_media_category_row"),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        MediaCategoryPill(
+                            label = "Video ($videoCount)",
+                            selected = activeCategory == PageMediaCategory.VIDEO,
+                            enabled = videoCount > 0,
+                            onClick = { selectedCategory = PageMediaCategory.VIDEO },
+                            testTag = "page_media_filter_video",
+                            modifier = Modifier.weight(1f)
+                        )
+                        MediaCategoryPill(
+                            label = "Stream ($streamCount)",
+                            selected = activeCategory == PageMediaCategory.STREAM,
+                            enabled = streamCount > 0,
+                            onClick = { selectedCategory = PageMediaCategory.STREAM },
+                            testTag = "page_media_filter_stream",
+                            modifier = Modifier.weight(1f)
+                        )
+                        MediaCategoryPill(
+                            label = "Music ($musicCount)",
+                            selected = activeCategory == PageMediaCategory.MUSIC,
+                            enabled = musicCount > 0,
+                            onClick = { selectedCategory = PageMediaCategory.MUSIC },
+                            testTag = "page_media_filter_audio",
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -243,65 +282,6 @@ fun PageMediaSheet(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    if (host.isNotBlank() && (onToggleWishlist != null || onToggleBlacklist != null)) {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            if (onToggleWishlist != null) {
-                                MediaListToggleChip(
-                                    label = if (isWishlisted) "In Wish list" else "Add to Wish list",
-                                    icon = if (isWishlisted) Icons.Filled.Star else Icons.Filled.StarBorder,
-                                    selected = isWishlisted,
-                                    onClick = onToggleWishlist,
-                                    testTag = "page_media_wishlist_chip"
-                                )
-                            }
-                            if (onToggleBlacklist != null) {
-                                MediaListToggleChip(
-                                    label = if (isBlacklisted) "Black listed" else "Add to Black list",
-                                    icon = Icons.Filled.Block,
-                                    selected = isBlacklisted,
-                                    onClick = onToggleBlacklist,
-                                    testTag = "page_media_blacklist_chip"
-                                )
-                            }
-                        }
-                    }
-                    if (!isBlacklisted && items.isNotEmpty()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("page_media_category_row"),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            MediaCategoryPill(
-                                label = "Video ($videoCount)",
-                                selected = activeCategory == PageMediaCategory.VIDEO,
-                                enabled = videoCount > 0,
-                                onClick = { selectedCategory = PageMediaCategory.VIDEO },
-                                testTag = "page_media_filter_video",
-                                modifier = Modifier.weight(1f)
-                            )
-                            MediaCategoryPill(
-                                label = "Stream ($streamCount)",
-                                selected = activeCategory == PageMediaCategory.STREAM,
-                                enabled = streamCount > 0,
-                                onClick = { selectedCategory = PageMediaCategory.STREAM },
-                                testTag = "page_media_filter_stream",
-                                modifier = Modifier.weight(1f)
-                            )
-                            MediaCategoryPill(
-                                label = "Music ($musicCount)",
-                                selected = activeCategory == PageMediaCategory.MUSIC,
-                                enabled = musicCount > 0,
-                                onClick = { selectedCategory = PageMediaCategory.MUSIC },
-                                testTag = "page_media_filter_audio",
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
                 if (isBlacklisted) {
                     Surface(
                         shape = RoundedCornerShape(14.dp),
@@ -411,73 +391,37 @@ fun PageMediaSheet(
                 }
                 }
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp),
                     horizontalArrangement = Arrangement.End
                 ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
+                    Surface(
+                        shape = CircleShape,
+                        color = appTheme.primary.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, appTheme.primary.copy(alpha = 0.35f)),
                         modifier = Modifier
-                            .height(28.dp)
+                            .minimumInteractiveComponentSize()
+                            .height(34.dp)
                             .clip(CircleShape)
                             .clickable(onClick = onDismiss)
-                            .padding(horizontal = 14.dp)
                             .testTag("page_media_close_btn")
                     ) {
-                        Text(
-                            text = "Close",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = appTheme.primary,
-                            maxLines = 1
-                        )
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 20.dp)
+                        ) {
+                            Text(
+                                text = "Close",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = appTheme.primary,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun MediaListToggleChip(
-    label: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    selected: Boolean,
-    onClick: () -> Unit,
-    testTag: String
-) {
-    val appTheme = LocalAppTheme.current
-    val bgColor = if (selected) appTheme.primary.copy(alpha = 0.14f) else Color.Transparent
-    val borderColor = if (selected) appTheme.primary else appTheme.cardBorder
-    val contentColor = if (selected) appTheme.primary else appTheme.onSurfaceVariant
-    Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = bgColor,
-        border = BorderStroke(1.dp, borderColor),
-        modifier = Modifier
-            .height(32.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick)
-            .testTag(testTag)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = contentColor,
-                modifier = Modifier.size(15.dp)
-            )
-            Text(
-                text = label,
-                fontSize = 11.sp,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                color = contentColor,
-                maxLines = 1,
-                softWrap = false
-            )
         }
     }
 }
@@ -630,7 +574,7 @@ private fun PageMediaItemCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp),
+                .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 4.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
@@ -793,74 +737,109 @@ private fun PageMediaItemCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (!isBlobUrl) {
-                    BouncyOutlinedButton(
-                        onClick = {
-                            onDismiss()
-                            onOpenInNewTab(item)
-                        },
-                        shape = RoundedCornerShape(999.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    val openBounce = rememberBouncyClickAnimation(pressedScale = 0.96f)
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.Transparent,
+                        border = BorderStroke(1.dp, appTheme.primary.copy(alpha = 0.65f)),
                         modifier = Modifier
                             .weight(1f)
-                            .heightIn(min = 48.dp)
+                            .bouncyScale(openBounce)
+                            .minimumInteractiveComponentSize()
+                            .height(29.dp)
+                            .clip(CircleShape)
+                            .clickable(
+                                interactionSource = openBounce.interactionSource,
+                                indication = androidx.compose.foundation.LocalIndication.current,
+                                onClick = openBounce.wrap {
+                                    onDismiss()
+                                    onOpenInNewTab(item)
+                                }
+                            )
                             .testTag("page_media_open_$idx")
                     ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                            contentDescription = if (isStreamingMedia) {
-                                "Open streaming video in new tab to play"
-                            } else {
-                                "Open media in new tab"
-                            },
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(5.dp))
-                        Text(
-                            text = if (isStreamingMedia) "Play" else "Open",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1
-                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 10.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                contentDescription = if (isStreamingMedia) {
+                                    "Open streaming video in new tab to play"
+                                } else {
+                                    "Open media in new tab"
+                                },
+                                tint = appTheme.primary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = if (isStreamingMedia) "Play" else "Open",
+                                fontSize = 12.sp,
+                                lineHeight = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = appTheme.primary,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
 
-                BouncyButton(
-                    onClick = { onDownloadItem(item) },
-                    enabled = !isDownloadBlocked,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = appTheme.primary,
-                        contentColor = Color.White,
-                        disabledContainerColor = appTheme.surfaceVariant,
-                        disabledContentColor = appTheme.onSurfaceVariant
-                    ),
-                    shape = RoundedCornerShape(999.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                val downloadBounce = rememberBouncyClickAnimation(pressedScale = 0.96f)
+                val downloadContainerColor = if (isDownloadBlocked) appTheme.surfaceVariant else appTheme.primary
+                val downloadContentColor = if (isDownloadBlocked) appTheme.onSurfaceVariant else Color.White
+                Surface(
+                    shape = CircleShape,
+                    color = downloadContainerColor,
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = 48.dp)
+                        .bouncyScale(downloadBounce)
+                        .minimumInteractiveComponentSize()
+                        .height(29.dp)
+                        .clip(CircleShape)
+                        .clickable(
+                            enabled = !isDownloadBlocked,
+                            interactionSource = downloadBounce.interactionSource,
+                            indication = androidx.compose.foundation.LocalIndication.current,
+                            onClick = downloadBounce.wrap { onDownloadItem(item) }
+                        )
                         .testTag("page_media_download_$idx")
                 ) {
-                    Icon(
-                        imageVector = if (item.isDrmProtected) Icons.Filled.Lock else Icons.Filled.Download,
-                        contentDescription = when {
-                            item.isDrmProtected -> "DRM protected media"
-                            item.isMseBlob -> "Stream-only blob media"
-                            else -> "Download ${item.title}"
-                        },
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(Modifier.width(5.dp))
-                    Text(
-                        text = when {
-                            item.isDrmProtected -> "Protected"
-                            item.isMseBlob -> "Stream Only"
-                            else -> "Download"
-                        },
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 10.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = if (item.isDrmProtected) Icons.Filled.Lock else Icons.Filled.Download,
+                            contentDescription = when {
+                                item.isDrmProtected -> "DRM protected media"
+                                item.isMseBlob -> "Stream-only blob media"
+                                else -> "Download ${item.title}"
+                            },
+                            tint = downloadContentColor,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = when {
+                                item.isDrmProtected -> "Protected"
+                                item.isMseBlob -> "Stream Only"
+                                else -> "Download"
+                            },
+                            fontSize = 12.sp,
+                            lineHeight = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = downloadContentColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }

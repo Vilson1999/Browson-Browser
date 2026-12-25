@@ -304,6 +304,63 @@ object PageMediaSniffer {
         return "$host|$parentDir"
     }
 
+    private val EPHEMERAL_QUERY_PARAMS = setOf(
+        "range", "bytestart", "byteend", "rn", "rbuf", "sq", "segment", "seg",
+        "cver", "cb", "ts", "timestamp", "nonce", "_", "utm_source", "utm_medium",
+        "utm_campaign", "utm_term", "utm_content", "ref", "cachebust", "nocache"
+    )
+
+    private val PARTIAL_CHUNK_PARAM_REGEX = Regex(
+        """(?i)(?:^|[?&])(?:range|bytestart|byteend|sq|segment|seg)=\d"""
+    )
+
+    private val PARTIAL_CHUNK_PATH_REGEX = Regex(
+        """(?i)(?:/(?:seg|segment|chunk|frag|part)[-_]?\d+\.(?:mp4|m4s|ts|webm|aac|m4a)(?:$|[?#]))"""
+    )
+
+    fun isPartialSegmentUrl(rawUrl: String): Boolean {
+        if (rawUrl.isBlank()) return false
+        return PARTIAL_CHUNK_PARAM_REGEX.containsMatchIn(rawUrl) ||
+            PARTIAL_CHUNK_PATH_REGEX.containsMatchIn(rawUrl)
+    }
+
+    fun canonicalMediaDedupKey(rawUrl: String): String {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isEmpty() || trimmed.startsWith("blob:", ignoreCase = true)) return trimmed
+        return runCatching {
+            val uri = Uri.parse(trimmed)
+            val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return@runCatching trimmed
+            val host = uri.host?.lowercase(Locale.ROOT) ?: return@runCatching trimmed
+            val portPart = when {
+                uri.port == -1 -> ""
+                scheme == "http" && uri.port == 80 -> ""
+                scheme == "https" && uri.port == 443 -> ""
+                else -> ":${uri.port}"
+            }
+            val path = uri.encodedPath.orEmpty()
+            val queryNames = uri.queryParameterNames
+            val keptQuery = if (queryNames.isEmpty()) {
+                ""
+            } else {
+                queryNames
+                    .filter { it.lowercase(Locale.ROOT) !in EPHEMERAL_QUERY_PARAMS }
+                    .sorted()
+                    .joinToString("&") { name ->
+                        val values = uri.getQueryParameters(name).sorted().joinToString(",")
+                        "$name=$values"
+                    }
+            }
+            if (keptQuery.isEmpty()) "$scheme://$host$portPart$path"
+            else "$scheme://$host$portPart$path?$keptQuery"
+        }.getOrDefault(trimmed)
+    }
+
+    private fun isValidNonChunkSize(url: String, sizeBytes: Long?): Boolean {
+        if (sizeBytes == null || sizeBytes <= 0L) return false
+        if (isPartialSegmentUrl(url)) return false
+        return true
+    }
+
     private fun parseIsoDurationSeconds(raw: String?): Double {
         if (raw.isNullOrBlank()) return 0.0
         val match = ISO_DURATION_REGEX.find(raw.trim()) ?: return 0.0
@@ -809,41 +866,80 @@ object PageMediaSniffer {
         maxItems: Int = 40
     ): List<SniffedMediaItem> {
         if (incoming.isEmpty()) return existing
-        val byUrl = LinkedHashMap<String, SniffedMediaItem>()
-        existing.forEach { byUrl[it.url] = it }
-        incoming.forEach { item ->
-            val prev = byUrl[item.url]
-            if (prev == null) {
-                byUrl[item.url] = item
-            } else {
-                byUrl[item.url] = prev.copy(
-                    title = item.title.takeIf { it.isNotBlank() && it != prev.url } ?: prev.title,
-                    kind = if (prev.kind == SniffedMediaKind.VIDEO && item.kind == SniffedMediaKind.STREAM) {
-                        SniffedMediaKind.STREAM
-                    } else {
-                        prev.kind
-                    },
-                    isLiveStream = prev.isLiveStream || item.isLiveStream,
-                    mimeHint = item.mimeHint ?: prev.mimeHint,
-                    sizeBytes = item.sizeBytes ?: prev.sizeBytes,
-                    qualityLabel = item.qualityLabel ?: prev.qualityLabel,
-                    audioLanguage = item.audioLanguage ?: prev.audioLanguage,
-                    refererUrl = item.refererUrl ?: prev.refererUrl,
-                    isMseBlob = prev.isMseBlob || item.isMseBlob,
-                    isVariantPlaylist = prev.isVariantPlaylist && item.isVariantPlaylist,
-                    thumbnailUrl = item.thumbnailUrl ?: prev.thumbnailUrl,
-                    isDrmProtected = prev.isDrmProtected || item.isDrmProtected,
-                    estimatedSizeBytes = item.estimatedSizeBytes ?: prev.estimatedSizeBytes,
-                    durationSeconds = if (item.durationSeconds > 0.0) item.durationSeconds else prev.durationSeconds,
-                    availableQualities = (prev.availableQualities + item.availableQualities).distinct(),
-                    isMetadataLoading = item.isMetadataLoading &&
-                        (item.sizeBytes == null || item.qualityLabel == null || item.audioLanguage == null),
-                    detectedAtMs = maxOf(prev.detectedAtMs, item.detectedAtMs),
-                    isPlaying = prev.isPlaying || item.isPlaying
-                )
+        val byKey = LinkedHashMap<String, SniffedMediaItem>()
+
+        fun mergePair(prev: SniffedMediaItem, item: SniffedMediaItem): SniffedMediaItem {
+            val prevValidSize = prev.sizeBytes?.takeIf { isValidNonChunkSize(prev.url, it) }
+            val itemValidSize = item.sizeBytes?.takeIf { isValidNonChunkSize(item.url, it) }
+            val mergedSize = when {
+                prevValidSize != null && itemValidSize != null -> maxOf(prevValidSize, itemValidSize)
+                else -> itemValidSize ?: prevValidSize
             }
+            val mergedEstimated = when {
+                prev.estimatedSizeBytes != null && item.estimatedSizeBytes != null ->
+                    maxOf(prev.estimatedSizeBytes, item.estimatedSizeBytes)
+                else -> item.estimatedSizeBytes ?: prev.estimatedSizeBytes
+            }
+            val mergedUrl = when {
+                isPartialSegmentUrl(prev.url) && !isPartialSegmentUrl(item.url) -> item.url
+                else -> prev.url
+            }
+            val mergedLangs = listOfNotNull(prev.audioLanguage, item.audioLanguage)
+                .flatMap { it.split(',') }
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+                .joinToString(", ")
+                .ifBlank { null }
+            val mergedQuality = when {
+                !prev.qualityLabel.isNullOrBlank() && item.qualityLabel.isNullOrBlank() -> prev.qualityLabel
+                prev.qualityLabel.isNullOrBlank() && !item.qualityLabel.isNullOrBlank() -> item.qualityLabel
+                (item.qualityLabel?.length ?: 0) > (prev.qualityLabel?.length ?: 0) -> item.qualityLabel
+                else -> prev.qualityLabel
+            }
+            return prev.copy(
+                url = mergedUrl,
+                title = item.title.takeIf { it.isNotBlank() && it != prev.url } ?: prev.title,
+                kind = if (prev.kind == SniffedMediaKind.VIDEO && item.kind == SniffedMediaKind.STREAM) {
+                    SniffedMediaKind.STREAM
+                } else {
+                    prev.kind
+                },
+                isLiveStream = prev.isLiveStream || item.isLiveStream,
+                mimeHint = item.mimeHint ?: prev.mimeHint,
+                sizeBytes = mergedSize,
+                qualityLabel = mergedQuality,
+                audioLanguage = mergedLangs,
+                refererUrl = item.refererUrl ?: prev.refererUrl,
+                isMseBlob = prev.isMseBlob || item.isMseBlob,
+                isVariantPlaylist = prev.isVariantPlaylist && item.isVariantPlaylist,
+                thumbnailUrl = item.thumbnailUrl ?: prev.thumbnailUrl,
+                isDrmProtected = prev.isDrmProtected || item.isDrmProtected,
+                estimatedSizeBytes = mergedEstimated,
+                durationSeconds = if (item.durationSeconds > 0.0) item.durationSeconds else prev.durationSeconds,
+                availableQualities = (prev.availableQualities + item.availableQualities).distinct(),
+                isMetadataLoading = item.isMetadataLoading &&
+                    (mergedSize == null || mergedQuality == null || mergedLangs == null),
+                detectedAtMs = maxOf(prev.detectedAtMs, item.detectedAtMs),
+                isPlaying = prev.isPlaying || item.isPlaying
+            )
         }
-        val mergedValues = byUrl.values.toList()
+
+        fun upsert(raw: SniffedMediaItem) {
+            val cleaned = if (!isValidNonChunkSize(raw.url, raw.sizeBytes)) {
+                raw.copy(sizeBytes = null)
+            } else {
+                raw
+            }
+            val key = canonicalMediaDedupKey(cleaned.url)
+            val prev = byKey[key]
+            byKey[key] = if (prev == null) cleaned else mergePair(prev, cleaned)
+        }
+
+        existing.forEach { upsert(it) }
+        incoming.forEach { upsert(it) }
+
+        val mergedValues = byKey.values.toList()
         val hasHttpVideoOrStream = mergedValues.any {
             !it.url.startsWith("blob:", ignoreCase = true) &&
                 (it.kind == SniffedMediaKind.VIDEO || it.kind == SniffedMediaKind.STREAM)
@@ -1592,22 +1688,26 @@ object PageMediaSniffer {
                                 (!el.paused && !el.ended && el.readyState >= 2) ||
                                 (el.currentTime > 0 && !el.ended);
                         } catch (_) {}
-                        if (el.currentSrc) pushItem(el.currentSrc, tagKind, title, '', domQuality, domSize, audioLang, docRef, elPoster, elPlaying);
-                        if (el.src) pushItem(el.src, tagKind, title, '', domQuality, domSize, audioLang, docRef, elPoster, elPlaying);
+                        var currentSrcUrl = el.currentSrc || '';
+                        var attrQuality = el.getAttribute('data-quality') || el.getAttribute('data-res') || '';
+                        var attrSize = parseInt(el.getAttribute('data-size') || el.getAttribute('data-bytes') || '0', 10) || 0;
+                        if (currentSrcUrl) pushItem(currentSrcUrl, tagKind, title, '', domQuality, attrSize, audioLang, docRef, elPoster, elPlaying);
+                        if (el.src && el.src !== currentSrcUrl) pushItem(el.src, tagKind, title, '', attrQuality, attrSize, audioLang, docRef, elPoster, elPlaying);
                         var attrCandidates = ['data-src', 'data-video', 'data-stream', 'data-file', 'data-hls', 'data-dash', 'data-m3u8', 'data-mpd', 'data-source', 'data-playlist', 'data-url'];
                         for (var a = 0; a < attrCandidates.length; a++) {
                             var dv = el.getAttribute(attrCandidates[a]);
-                            if (dv) pushItem(dv, tagKind, title, '', domQuality, domSize, audioLang, docRef, elPoster, elPlaying);
+                            if (dv && dv !== currentSrcUrl) pushItem(dv, tagKind, title, '', attrQuality, 0, audioLang, docRef, elPoster, elPlaying);
                         }
                         var sources = el.querySelectorAll('source');
                         for (var j = 0; j < sources.length; j++) {
                             var s = sources[j];
+                            var matchesCurrent = currentSrcUrl && s.src === currentSrcUrl;
                             var srcQuality = s.getAttribute('data-quality') || s.getAttribute('data-res') ||
-                                s.getAttribute('res') || s.getAttribute('label') || domQuality;
-                            var srcSize = parseInt(s.getAttribute('data-size') || s.getAttribute('data-bytes') || s.getAttribute('size') || '0', 10) || domSize;
+                                s.getAttribute('res') || s.getAttribute('label') || (matchesCurrent ? domQuality : '');
+                            var srcSize = parseInt(s.getAttribute('data-size') || s.getAttribute('data-bytes') || s.getAttribute('size') || '0', 10) || 0;
                             var srcLang = s.getAttribute('data-audio-lang') || s.getAttribute('data-lang') ||
                                 s.getAttribute('srclang') || s.getAttribute('lang') || audioLang;
-                            pushItem(s.src, tagKind, title, s.type || '', srcQuality, srcSize, srcLang, docRef, elPoster, elPlaying);
+                            pushItem(s.src, tagKind, title, s.type || '', srcQuality, srcSize, srcLang, docRef, elPoster, elPlaying && matchesCurrent);
                         }
                     }
                     var links = root.querySelectorAll('a[href*=".mp4"], a[href*=".m3u8"], a[href*=".mpd"], a[href*=".webm"], a[href*=".mkv"], a[href*=".mp3"], a[href*=".m4a"]');
@@ -1788,8 +1888,10 @@ object PageMediaSniffer {
         var bestHeight = 0
         var bestWidth = 0
         var bestBandwidth = 0L
+        var bestAverageBandwidth = 0L
         val allHeights = linkedSetOf<Int>()
-        val audioLanguages = linkedSetOf<String>()
+        val defaultAudioLanguages = linkedSetOf<String>()
+        val otherAudioLanguages = linkedSetOf<String>()
         var totalDurationSec = 0.0
         var hasExtInf = false
         var hasEndList = false
@@ -1818,7 +1920,11 @@ object PageMediaSniffer {
                     }
                 }
                 line.startsWith("#EXT-X-STREAM-INF:", ignoreCase = true) -> {
-                    val bandwidth = HLS_BANDWIDTH_REGEX.find(line)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
+                    val attrs = HLS_ATTR_REGEX.findAll(line).associate {
+                        it.groupValues[1].uppercase(Locale.ROOT) to (it.groupValues[2].ifEmpty { it.groupValues[3] }).trim()
+                    }
+                    val avgBw = attrs["AVERAGE-BANDWIDTH"]?.toLongOrNull() ?: 0L
+                    val bandwidth = HLS_BANDWIDTH_REGEX.find(line)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: avgBw
                     val resMatch = HLS_RESOLUTION_REGEX.find(line)
                     val w = resMatch?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
                     val h = resMatch?.groupValues?.getOrNull(2)?.toIntOrNull() ?: 0
@@ -1829,8 +1935,10 @@ object PageMediaSniffer {
                         bestHeight = h
                         bestWidth = w
                         bestBandwidth = bandwidth
+                        bestAverageBandwidth = if (avgBw > 0L) avgBw else bandwidth
                     } else if (bestHeight == 0 && bandwidth > bestBandwidth) {
                         bestBandwidth = bandwidth
+                        bestAverageBandwidth = if (avgBw > 0L) avgBw else bandwidth
                     }
                 }
                 line.startsWith("#EXT-X-MEDIA:", ignoreCase = true) && line.contains("TYPE=AUDIO", ignoreCase = true) -> {
@@ -1838,10 +1946,12 @@ object PageMediaSniffer {
                         it.groupValues[1].uppercase(Locale.ROOT) to (it.groupValues[2].ifEmpty { it.groupValues[3] }).trim()
                     }
                     val lang = normalizeAudioLanguage(attrs["LANGUAGE"])
+                        ?: normalizeAudioLanguage(attrs["ASSOC-LANGUAGE"])
                         ?: normalizeAudioLanguage(attrs["NAME"])
                         ?: attrs["NAME"]?.trim()?.takeIf { it.isNotBlank() }
                     if (!lang.isNullOrBlank()) {
-                        audioLanguages.add(lang)
+                        val isDefault = attrs["DEFAULT"].equals("YES", ignoreCase = true)
+                        if (isDefault) defaultAudioLanguages.add(lang) else otherAudioLanguages.add(lang)
                     }
                 }
                 line.startsWith("#EXTINF:", ignoreCase = true) -> {
@@ -1853,6 +1963,10 @@ object PageMediaSniffer {
             }
         }
 
+        val audioLanguages = linkedSetOf<String>().apply {
+            addAll(defaultAudioLanguages)
+            addAll(otherAudioLanguages)
+        }
         val isLive = hasExtInf && !hasEndList
         val availableQualities = allHeights.sortedDescending().map { h ->
             when {
@@ -1861,8 +1975,9 @@ object PageMediaSniffer {
                 else -> "${h}p"
             }
         }.distinct()
-        val estimatedSize = if (!isLive && bestBandwidth > 0L && totalDurationSec > 0.0) {
-            ((bestBandwidth / 8.0) * totalDurationSec).toLong().takeIf { it > 0L }
+        val bitrateForEstimate = bestAverageBandwidth.takeIf { it > 0L } ?: bestBandwidth
+        val estimatedSize = if (!isLive && bitrateForEstimate > 0L && totalDurationSec >= 1.0) {
+            ((bitrateForEstimate / 8.0) * totalDurationSec).toLong().takeIf { it > 0L }
         } else {
             null
         }
@@ -1925,15 +2040,20 @@ object PageMediaSniffer {
             }
         }
 
-        val adaptationRegex = Regex("""<AdaptationSet\b([^>]+)>""", RegexOption.IGNORE_CASE)
-        for (match in adaptationRegex.findAll(mpdText)) {
+        val adaptationBlockRegex = Regex("""<AdaptationSet\b([^>]*)(?:>(.*?)</AdaptationSet>|/>)""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+        val childLabelRegex = Regex("""<Label[^>]*>([^<]+)</Label>""", RegexOption.IGNORE_CASE)
+        for (match in adaptationBlockRegex.findAll(mpdText)) {
             val attrs = MPD_ATTR_REGEX.findAll(match.groupValues[1])
                 .associate { it.groupValues[1].lowercase(Locale.ROOT) to it.groupValues[2] }
+            val body = match.groupValues.getOrNull(2).orEmpty()
             val contentType = attrs["contenttype"]?.lowercase(Locale.ROOT).orEmpty()
             val mimeType = attrs["mimetype"]?.lowercase(Locale.ROOT).orEmpty()
             if (contentType == "audio" || mimeType.startsWith("audio/")) {
+                val childLabel = childLabelRegex.find(body)?.groupValues?.getOrNull(1)?.trim()
                 val lang = normalizeAudioLanguage(attrs["lang"])
                     ?: normalizeAudioLanguage(attrs["label"])
+                    ?: normalizeAudioLanguage(childLabel)
+                    ?: childLabel?.takeIf { it.isNotBlank() }
                 if (!lang.isNullOrBlank()) {
                     audioLanguages.add(lang)
                 }
@@ -1941,7 +2061,11 @@ object PageMediaSniffer {
         }
 
         val availableQualities = allHeights.sortedDescending().map { h ->
-            if (h >= 2160) "4K" else "${h}p"
+            when {
+                h >= 2160 -> "4K"
+                h >= 1440 -> "1440p"
+                else -> "${h}p"
+            }
         }.distinct()
         val estimatedSize = if (!isLive && bestBandwidth > 0L && durationSeconds > 0.0) {
             ((bestBandwidth / 8.0) * durationSeconds).toLong().takeIf { it > 0L }
@@ -2081,8 +2205,17 @@ object PageMediaSniffer {
                     probeClient.newCall(headReq).execute().use { resp ->
                         if (resp.isSuccessful) {
                             probeSucceeded = true
-                            foundSize = resp.header("Content-Length")?.toLongOrNull()?.takeIf { it > 0L }
                             val respMime = resp.header("Content-Type")?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT)
+                            val isNonMediaPayload = respMime != null && (
+                                respMime.startsWith("text/") ||
+                                    respMime == "application/json" ||
+                                    respMime == "application/vnd.apple.mpegurl" ||
+                                    respMime == "application/x-mpegurl" ||
+                                    respMime == "application/dash+xml"
+                                )
+                            if (!isNonMediaPayload && !isPartialSegmentUrl(cleanUrl)) {
+                                foundSize = resp.header("Content-Length")?.toLongOrNull()?.takeIf { it > 0L }
+                            }
                             if (foundMime == null && !respMime.isNullOrBlank()) {
                                 foundMime = respMime
                             }
@@ -2147,9 +2280,19 @@ object PageMediaSniffer {
                             } else {
                                 null
                             }
-                            foundSize = rangeTotal ?: fallbackLen
-                            if (foundMime == null) {
-                                foundMime = resp.header("Content-Type")?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT)
+                            val respMime = resp.header("Content-Type")?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT)
+                            val isNonMediaPayload = respMime != null && (
+                                respMime.startsWith("text/") ||
+                                    respMime == "application/json" ||
+                                    respMime == "application/vnd.apple.mpegurl" ||
+                                    respMime == "application/x-mpegurl" ||
+                                    respMime == "application/dash+xml"
+                                )
+                            if (!isNonMediaPayload && !isPartialSegmentUrl(cleanUrl)) {
+                                foundSize = rangeTotal ?: fallbackLen
+                            }
+                            if (foundMime == null && !respMime.isNullOrBlank()) {
+                                foundMime = respMime
                             }
                             if (foundLanguage == null) {
                                 foundLanguage = normalizeAudioLanguage(resp.header("Content-Language"))

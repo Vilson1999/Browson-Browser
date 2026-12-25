@@ -138,6 +138,7 @@ fun MenuBottomSheet(
     adultBlockEnabled: Boolean = true,
     dataSavingEnabled: Boolean = false,
     dnsEnabled: Boolean = true,
+    proxyEnabled: Boolean = false,
     httpsOnlyEnabled: Boolean = false,
     backgroundMediaPlaybackEnabled: Boolean = true,
     pillUiEnabled: Boolean = false,
@@ -459,6 +460,7 @@ fun MenuBottomSheet(
                                 "adult_block" -> adultBlockEnabled
                                 "data_saving" -> dataSavingEnabled
                                 "dns" -> dnsEnabled
+                                "proxy" -> proxyEnabled
                                 "https_only" -> httpsOnlyEnabled
                                 "media_play" -> backgroundMediaPlaybackEnabled
                                 "pill_ui" -> pillUiEnabled
@@ -646,7 +648,7 @@ fun MenuBottomSheet(
 }
 
 private val TOGGLEABLE_TOOL_MENU_IDS: Set<String> = setOf(
-    "incognito", "ad_block", "popup_block", "tracker_block", "adult_block", "data_saving", "dns",
+    "incognito", "ad_block", "popup_block", "tracker_block", "adult_block", "data_saving", "dns", "proxy",
     "https_only", "media_play", "pill_ui", "amoled_mode", "color_topbar",
     "full_screen", "cookie", "night_light", "dark_mode"
 )

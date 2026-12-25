@@ -230,6 +230,14 @@ data class BrowserUiState(
     val dnsProvider: DnsProvider = DnsProvider.CLOUDFLARE,
     val customDnsServers: List<CustomDnsServer> = emptyList(),
     val activeCustomDnsId: String? = null,
+    val proxyEnabled: Boolean = false,
+    val proxyServers: List<com.example.proxy.ProxyServer> = emptyList(),
+    val activeProxyId: String? = null,
+    val proxyBypassRules: String = com.example.proxy.ProxySettings.DEFAULT_BYPASS_RULES,
+    val proxyRouteDownloads: Boolean = true,
+    val proxyRouteSuggestions: Boolean = true,
+    val proxyDirectFallback: Boolean = false,
+    val proxyIncognitoOnly: Boolean = false,
     val safeBrowsingEnabled: Boolean = true,
     val httpsOnlyMode: Boolean = false,
     val antiTrackingStrictEnabled: Boolean = false,
@@ -244,6 +252,7 @@ data class BrowserUiState(
     val hideAddressBarOnScroll: Boolean = true,
     val hideToolbarOnScroll: Boolean = true,
     val areWebBarsVisible: Boolean = true,
+    val skipAddressBarTransition: Boolean = false,
     val tabPreviews: Map<String, Bitmap> = emptyMap(),
     val wifiOnlyDownloads: Boolean = false,
     val showDownloadPreview: Boolean = true,
@@ -328,6 +337,12 @@ data class BrowserUiState(
 
     val activeDnsLabel: String
         get() = activeCustomDns?.name ?: if (dnsProvider == DnsProvider.SYSTEM) DnsProvider.CLOUDFLARE.label else dnsProvider.label
+
+    val activeProxyServer: com.example.proxy.ProxyServer?
+        get() = proxyServers.firstOrNull { it.id == activeProxyId }
+
+    val activeProxyLabel: String
+        get() = activeProxyServer?.name ?: "None"
 
     val activeTabNavId: Long
         get() {

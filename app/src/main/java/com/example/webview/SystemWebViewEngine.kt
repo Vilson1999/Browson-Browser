@@ -973,9 +973,57 @@ object SystemWebViewEngine {
 
     const val PREVIEW_CAPTURE_MIN_PROGRESS: Int = 99
     const val PREVIEW_CAPTURE_DELAY_MS: Long = 3_000L
+    const val PREVIEW_CAPTURE_RETRY_DELAY_MS: Long = 1_200L
+    const val PREVIEW_CAPTURE_MAX_RETRIES: Int = 2
     const val PREVIEW_MAX_WIDTH_PX: Int = 360
     const val PREVIEW_JPEG_QUALITY: Int = 72
     const val DUPLICATE_POPUP_WINDOW_MS: Long = 1500L
+
+    private val PREVIEW_MULTI_PART_TLDS = setOf(
+        "co.uk", "org.uk", "ac.uk", "gov.uk",
+        "co.in", "net.in", "org.in",
+        "com.au", "net.au", "org.au",
+        "co.jp", "ne.jp", "or.jp",
+        "com.br", "com.mx", "com.sg", "co.nz", "co.za"
+    )
+
+    private fun extractPreviewBaseHost(rawHost: String): String {
+        val cleaned = rawHost.lowercase()
+            .removePrefix("www.")
+            .removePrefix("m.")
+            .removePrefix("mobile.")
+            .trim('.')
+        if (cleaned.isBlank() || cleaned == "localhost" || cleaned.all { it.isDigit() || it == '.' }) {
+            return cleaned
+        }
+        val parts = cleaned.split('.').filter { it.isNotBlank() }
+        if (parts.size <= 2) return cleaned
+        val lastTwo = "${parts[parts.size - 2]}.${parts[parts.size - 1]}"
+        return if (lastTwo in PREVIEW_MULTI_PART_TLDS && parts.size >= 3) {
+            "${parts[parts.size - 3]}.$lastTwo"
+        } else {
+            lastTwo
+        }
+    }
+
+    fun areSamePreviewHost(urlA: String?, urlB: String?): Boolean {
+        val rawA = urlA?.trim().orEmpty()
+        val rawB = urlB?.trim().orEmpty()
+        if (rawA.isBlank() || rawB.isBlank()) return false
+        val hostA = runCatching { Uri.parse(rawA).host?.lowercase() }.getOrNull().orEmpty()
+        val hostB = runCatching { Uri.parse(rawB).host?.lowercase() }.getOrNull().orEmpty()
+        if (hostA.isBlank() || hostB.isBlank()) return rawA.substringBefore('#') == rawB.substringBefore('#')
+        return extractPreviewBaseHost(hostA) == extractPreviewBaseHost(hostB)
+    }
+
+    fun areSamePreviewPageIgnoreQuery(urlA: String?, urlB: String?): Boolean {
+        if (!areSamePreviewHost(urlA, urlB)) return false
+        val rawA = urlA?.trim().orEmpty()
+        val rawB = urlB?.trim().orEmpty()
+        val pathA = runCatching { Uri.parse(rawA).encodedPath }.getOrNull().orEmpty().trimEnd('/').ifEmpty { "/" }
+        val pathB = runCatching { Uri.parse(rawB).encodedPath }.getOrNull().orEmpty().trimEnd('/').ifEmpty { "/" }
+        return pathA == pathB
+    }
 
     fun normalizeUrlForDuplicateCheck(rawUrl: String?): String {
         val raw = rawUrl?.trim().orEmpty()

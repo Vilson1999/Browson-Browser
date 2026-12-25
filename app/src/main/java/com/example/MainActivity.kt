@@ -271,6 +271,7 @@ class MainActivity : FragmentActivity() {
             lifecycleScope.launch(Dispatchers.IO) {
                 runCatching { AppUpgradeManager.runIfNeeded(appCtx) }
                 runCatching { CustomDnsStore.init(appCtx) }
+                runCatching { com.example.proxy.ProxyStore.init(appCtx) }
                 runCatching { SearchSettingsStore.init(appCtx) }
                 runCatching { ContentBlockerEngine.init(appCtx) }
                 runCatching { com.example.webview.SmartCacheCleanupWorker.schedule(appCtx) }
@@ -290,6 +291,7 @@ class MainActivity : FragmentActivity() {
                 }
                 withContext(Dispatchers.Main) {
                     viewModel.loadPersistedDnsSettings()
+                    viewModel.loadPersistedProxySettings()
                     viewModel.loadPersistedSearchSettings()
                     viewModel.syncAdBlockFromEngineOnStartup()
                 }
@@ -297,6 +299,9 @@ class MainActivity : FragmentActivity() {
         }
         setContent {
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            LaunchedEffect(uiState.isIncognitoMode) {
+                com.example.proxy.ProxyManager.updateIncognitoModeActive(uiState.isIncognitoMode)
+            }
             val isDarkTheme = when (uiState.themeMode) {
                 ThemeMode.SYSTEM -> isSystemInDarkTheme()
                 ThemeMode.DARK -> true
@@ -374,6 +379,7 @@ class MainActivity : FragmentActivity() {
                     "adult_block",
                     "data_saving",
                     "dns",
+                    "proxy",
                     "https_only",
                     "media_play",
                     "pill_ui",
@@ -435,6 +441,21 @@ class MainActivity : FragmentActivity() {
                         val next = !uiState.dnsEnabled
                         viewModel.setDnsEnabled(next)
                         showToolStatusPill(if (next) "DNS on (${uiState.activeDnsLabel})" else "DNS off")
+                    }
+                    "proxy" -> {
+                        val activeServer = uiState.activeProxyServer
+                        if (!uiState.proxyEnabled && activeServer == null) {
+                            viewModel.closeMenuSheet()
+                            viewModel.openSettingsScreen(SettingsMenuPage.PROXY_SERVER, returnToMenuSheet = true)
+                            showToolStatusPill("Add a proxy server first")
+                        } else {
+                            val next = !uiState.proxyEnabled
+                            viewModel.setProxyEnabled(next)
+                            val modeNote = if (next && uiState.proxyIncognitoOnly) " (incognito only)" else ""
+                            showToolStatusPill(
+                                if (next) "Proxy on (${uiState.activeProxyLabel})$modeNote" else "Proxy off"
+                            )
+                        }
                     }
                     "https_only" -> {
                         val next = !uiState.httpsOnlyMode
@@ -1117,14 +1138,15 @@ class MainActivity : FragmentActivity() {
 
                                 val homeVisible = !uiState.isViewingWeb
                                 val currentModeTabCount = if (uiState.isIncognitoMode) uiState.incognitoTabs.size else uiState.tabs.size
-                                val animateTabTransitions = uiState.tabAnimationEnabled && appTheme.isAnimationEnabled
+                                val useDirectOpen = uiState.isViewingWeb && uiState.skipAddressBarTransition
+                                val animateTabTransitions = uiState.tabAnimationEnabled && appTheme.isAnimationEnabled && !useDirectOpen
                                 val homeToWebMorphDurationMs = appTheme.scaledDuration(
                                     baseMs = if (appTheme.animationType == AnimationType.LITE) 180 else 280,
                                     minMs = 16
                                 )
                                 val homeToWebMorphAnim by animateFloatAsState(
                                     targetValue = if (uiState.isViewingWeb) 1f else 0f,
-                                    animationSpec = if (!animateTabTransitions) {
+                                    animationSpec = if (!animateTabTransitions || useDirectOpen) {
                                         snap()
                                     } else if (appTheme.animationType == AnimationType.LITE) {
                                         tween(durationMillis = homeToWebMorphDurationMs, easing = FastOutSlowInEasing)
@@ -1382,7 +1404,7 @@ class MainActivity : FragmentActivity() {
                                                 siteIconUrl = siteIconUrl
                                             )
                                         },
-                                        chromeMorphProgress = homeToWebMorphAnim
+                                        chromeMorphProgress = if (useDirectOpen) 1f else homeToWebMorphAnim
                                     )
                                 }
 
@@ -1416,20 +1438,20 @@ class MainActivity : FragmentActivity() {
                                                 selectedHomePillState.intValue = pillType
                                                 com.example.data.BrowserPreferencesStore.saveSelectedHomePill(pillType)
                                             },
-                                            searchQuery = uiState.searchInput,
+                                            searchQuery = if (useDirectOpen) "" else uiState.searchInput,
                                             speedDials = uiState.speedDials,
                                             bookmarks = uiState.bookmarks.filter { it.showOnHomeScreen },
                                             onSearchQueryChange = { viewModel.updateSearchInput(it) },
                                             onSearchSubmit = { viewModel.submitSearch(it) },
-                                            onSpeedDialClick = { viewModel.navigateToUrl(it.url, it.title) },
+                                            onSpeedDialClick = { viewModel.navigateToUrl(it.url, it.title, skipAddressBarTransition = true) },
                                             onEditSpeedDial = { viewModel.openEditSpeedDialDialog(it) },
                                             onRemoveSpeedDial = { viewModel.removeSpeedDial(it) },
-                                            onBookmarkClick = { viewModel.navigateToUrl(it.url, it.title) },
+                                            onBookmarkClick = { viewModel.navigateToUrl(it.url, it.title, skipAddressBarTransition = true) },
                                             onEditBookmark = { viewModel.openEditBookmarkDialog(it) },
                                             onDeleteBookmark = { viewModel.removeBookmark(it) },
                                             onRemoveBookmark = { viewModel.removeBookmarkFromHomeScreen(it) },
                                             recentHistory = uiState.historyItems,
-                                            onHistoryItemClick = { viewModel.navigateToUrl(it.url, it.title) },
+                                            onHistoryItemClick = { viewModel.navigateToUrl(it.url, it.title, skipAddressBarTransition = true) },
                                             onOpenHistory = { viewModel.openHistoryScreen() },
                                             showSpeedDials = uiState.showSpeedDialsOnHome,
                                             showBookmarks = uiState.showBookmarksOnHome,
@@ -1507,7 +1529,7 @@ class MainActivity : FragmentActivity() {
                                                 wallpaperDominantColorArgb = if (hasActiveHomeWallpaper) activeHomeWallpaperColorArgb else null,
                                                 hasFullscreenWallpaper = hasActiveHomeWallpaper,
                                                 isIncognito = uiState.isIncognitoMode,
-                                                addressBarMorphOutProgress = homeToWebMorphAnim
+                                                addressBarMorphOutProgress = if (useDirectOpen) 1f else homeToWebMorphAnim
                                             )
                                         }
                                     }
@@ -1837,6 +1859,7 @@ class MainActivity : FragmentActivity() {
                             adultBlockEnabled = menuBlockerState.adultBlockerEnabled,
                             dataSavingEnabled = uiState.dataSavingEnabled,
                             dnsEnabled = uiState.dnsEnabled,
+                            proxyEnabled = uiState.proxyEnabled,
                             httpsOnlyEnabled = uiState.httpsOnlyMode,
                             backgroundMediaPlaybackEnabled = uiState.backgroundMediaPlaybackEnabled,
                             pillUiEnabled = uiState.floatingAddressBarEnabled && uiState.floatingToolbarEnabled,

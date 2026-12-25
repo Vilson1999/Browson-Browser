@@ -114,6 +114,7 @@ enum class SettingsMenuPage(val titleResId: Int) {
     DOWNLOAD_MANAGER(R.string.settings_download_manager),
     ADS_BLOCKER(R.string.settings_ads_blocker),
     DNS(R.string.settings_dns),
+    PROXY_SERVER(R.string.settings_proxy_server),
     SAVED_LOGINS(R.string.settings_saved_logins),
     PRIVACY_SECURITY(R.string.settings_security),
     CLEAR_DATA(R.string.settings_clear_data),
@@ -193,6 +194,37 @@ fun SettingsScreen(
     },
     onSelectCustomDns: (String) -> Unit = {},
     onRemoveCustomDns: (String) -> Unit = {},
+    onToggleProxyEnabled: (Boolean) -> Unit = {},
+    onSelectProxy: (String) -> Unit = {},
+    onAddProxy: (
+        name: String,
+        type: com.example.proxy.ProxyType,
+        host: String,
+        portText: String,
+        username: String,
+        password: String,
+        bypassRules: String
+    ) -> Result<com.example.proxy.ProxyServer> = { name, type, host, portText, username, password, bypassRules ->
+        com.example.proxy.ProxyValidator.parseAndValidate(name, type, host, portText, username, password, bypassRules)
+    },
+    onUpdateProxy: (
+        id: String,
+        name: String,
+        type: com.example.proxy.ProxyType,
+        host: String,
+        portText: String,
+        username: String,
+        password: String,
+        bypassRules: String
+    ) -> Result<com.example.proxy.ProxyServer> = { _, name, type, host, portText, username, password, bypassRules ->
+        com.example.proxy.ProxyValidator.parseAndValidate(name, type, host, portText, username, password, bypassRules)
+    },
+    onRemoveProxy: (String) -> Unit = {},
+    onProxyBypassRulesChange: (String) -> Unit = {},
+    onToggleProxyRouteDownloads: (Boolean) -> Unit = {},
+    onToggleProxyRouteSuggestions: (Boolean) -> Unit = {},
+    onToggleProxyDirectFallback: (Boolean) -> Unit = {},
+    onToggleProxyIncognitoOnly: (Boolean) -> Unit = {},
     initialSubPage: SettingsMenuPage? = null,
     closeOnBackFromInitialSubPage: Boolean = false,
     onOpenPrivacyDashboard: () -> Unit = {},
@@ -595,6 +627,25 @@ fun SettingsScreen(
                 onAddCustomDns = onAddCustomDns,
                 onUpdateCustomDns = onUpdateCustomDns,
                 onRemoveCustomDns = onRemoveCustomDns
+            )
+            SettingsMenuPage.PROXY_SERVER -> settingsProxySubPage(
+                uiState = uiState,
+                badgeBgColor = badgeBgColor,
+                cardBgColor = appTheme.cardBg,
+                cardBorderColor = appTheme.cardBorder,
+                accentTint = appTheme.primary,
+                primaryTextColor = appTheme.onSurface,
+                secondaryTextColor = appTheme.onSurfaceVariant,
+                onToggleProxyEnabled = onToggleProxyEnabled,
+                onSelectProxy = onSelectProxy,
+                onAddProxy = onAddProxy,
+                onUpdateProxy = onUpdateProxy,
+                onRemoveProxy = onRemoveProxy,
+                onGlobalBypassRulesChange = onProxyBypassRulesChange,
+                onToggleRouteDownloads = onToggleProxyRouteDownloads,
+                onToggleRouteSuggestions = onToggleProxyRouteSuggestions,
+                onToggleDirectFallback = onToggleProxyDirectFallback,
+                onToggleIncognitoOnly = onToggleProxyIncognitoOnly
             )
             SettingsMenuPage.SMART_FEATURES -> settingsSmartFeaturesSubPage(
                 uiState = uiState,

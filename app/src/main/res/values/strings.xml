@@ -40,6 +40,7 @@
     <string name="settings_ads_blocker">Ads Blocker</string>
     <string name="settings_ads_blocker_desc">Ads &amp; tracker shield</string>
     <string name="settings_dns">DNS</string>
+    <string name="settings_proxy_server">Proxy Server</string>
     <string name="settings_page_elements">Page Elements</string>
     <string name="settings_media_videos">Video/Media Grabber</string>
     <string name="settings_media_wishlist">Wish list</string>

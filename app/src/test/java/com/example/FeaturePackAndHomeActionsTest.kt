@@ -614,7 +614,7 @@ class FeaturePackAndHomeActionsTest {
         composeRule.onNodeWithTag("page_media_open_0").performScrollTo().performClick()
 
         // Switch to Stream/Live category to inspect the live stream item
-        composeRule.onNodeWithTag("page_media_filter_stream").performScrollTo().performClick()
+        composeRule.onNodeWithTag("page_media_filter_stream").performClick()
         composeRule.waitForIdle()
         composeRule.onAllNodesWithTag("page_media_size_0").assertCountEquals(0)
         composeRule.onNodeWithTag("page_media_quality_0").performScrollTo().assertIsDisplayed()
@@ -1100,12 +1100,10 @@ class FeaturePackAndHomeActionsTest {
 
         composeRule.onNodeWithText("Scanned Media").assertIsDisplayed()
         composeRule.onAllNodesWithTag("page_media_clear_btn").assertCountEquals(0)
+        composeRule.onAllNodesWithTag("page_media_count_badge").assertCountEquals(0)
         val rescanBounds = composeRule.onNodeWithTag("page_media_rescan_btn").getUnclippedBoundsInRoot()
         val titleBounds = composeRule.onNodeWithTag("page_media_title").getUnclippedBoundsInRoot()
-        val countBounds = composeRule.onNodeWithTag("page_media_count_badge").getUnclippedBoundsInRoot()
-        assertTrue("Media count should be right of Scanned Media title", titleBounds.right.value <= countBounds.left.value + 1f)
-        assertTrue("Refresh icon should be right of media count", countBounds.right.value <= rescanBounds.left.value + 1f)
-        composeRule.onNodeWithText("2").assertIsDisplayed()
+        assertTrue("Refresh icon should be right of Scanned Media title", titleBounds.right.value <= rescanBounds.left.value + 1f)
         composeRule.onAllNodesWithTag("page_media_filter_all").assertCountEquals(0)
         composeRule.onNodeWithTag("page_media_filter_video").assertIsDisplayed()
         composeRule.onNodeWithTag("page_media_filter_stream").assertIsDisplayed()

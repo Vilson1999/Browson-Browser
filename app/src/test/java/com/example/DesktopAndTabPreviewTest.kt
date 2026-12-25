@@ -579,6 +579,43 @@ class DesktopAndTabPreviewTest {
     }
 
     @Test
+    fun `preview matching tolerates regional subdomain and query hydration but rejects different sites`() {
+        assertTrue(
+            SystemWebViewEngine.areSamePreviewHost(
+                "https://pinterest.com/",
+                "https://in.pinterest.com/homefeed/"
+            )
+        )
+        assertTrue(
+            SystemWebViewEngine.areSamePreviewPageIgnoreQuery(
+                "https://www.pinterest.com/?show_error=false",
+                "https://in.pinterest.com"
+            )
+        )
+        assertFalse(
+            SystemWebViewEngine.areSamePreviewPageIgnoreQuery(
+                "https://www.pinterest.com/pin/123/",
+                "https://www.pinterest.com/"
+            )
+        )
+        assertFalse(
+            SystemWebViewEngine.areSamePreviewHost(
+                "https://pinterest.com/",
+                "https://example.com/"
+            )
+        )
+
+        val viewModel = BrowserViewModel()
+        val tabId = viewModel.uiState.value.activeTabId
+        viewModel.navigateToUrl("https://pinterest.com", "Pinterest")
+        val bmp = Bitmap.createBitmap(120, 200, Bitmap.Config.RGB_565).apply {
+            eraseColor(android.graphics.Color.RED)
+        }
+        viewModel.updateTabPreview(tabId, bmp, "https://in.pinterest.com/?utm=1")
+        assertEquals(bmp, viewModel.tabPreviews.value[tabId])
+    }
+
+    @Test
     fun `blank bitmap detector rejects dark frame with only a thin top progress strip`() {
         val hairlineFrame = Bitmap.createBitmap(200, 320, Bitmap.Config.RGB_565).apply {
             eraseColor(android.graphics.Color.rgb(18, 22, 26))

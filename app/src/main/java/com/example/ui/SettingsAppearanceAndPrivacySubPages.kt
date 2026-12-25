@@ -105,6 +105,7 @@ import com.example.ui.components.SettingsOptionCard
 import com.example.ui.components.adBlockerSettingsItems
 import com.example.ui.components.bouncyClickable
 import com.example.ui.components.dnsSettingsItems
+import com.example.ui.components.proxySettingsItems
 import com.example.ui.components.savedLoginsSettingsItems
 import com.example.ui.theme.LocalAppTheme
 import com.example.ui.theme.NormalColorPresets
@@ -647,6 +648,70 @@ internal fun LazyListScope.settingsDnsSubPage(
         onAddCustomDns = onAddCustomDns,
         onUpdateCustomDns = onUpdateCustomDns,
         onRemoveCustomDns = onRemoveCustomDns,
+        cardBgColor = cardBgColor,
+        cardBorderColor = cardBorderColor,
+        badgeBgColor = badgeBgColor,
+        accentTint = accentTint,
+        primaryTextColor = primaryTextColor,
+        secondaryTextColor = secondaryTextColor
+    )
+}
+
+internal fun LazyListScope.settingsProxySubPage(
+    uiState: BrowserUiState,
+    badgeBgColor: Color,
+    cardBgColor: Color,
+    cardBorderColor: Color,
+    accentTint: Color,
+    primaryTextColor: Color,
+    secondaryTextColor: Color,
+    onToggleProxyEnabled: (Boolean) -> Unit,
+    onSelectProxy: (String) -> Unit,
+    onAddProxy: (
+        name: String,
+        type: com.example.proxy.ProxyType,
+        host: String,
+        portText: String,
+        username: String,
+        password: String,
+        bypassRules: String
+    ) -> Result<com.example.proxy.ProxyServer>,
+    onUpdateProxy: (
+        id: String,
+        name: String,
+        type: com.example.proxy.ProxyType,
+        host: String,
+        portText: String,
+        username: String,
+        password: String,
+        bypassRules: String
+    ) -> Result<com.example.proxy.ProxyServer>,
+    onRemoveProxy: (String) -> Unit,
+    onGlobalBypassRulesChange: (String) -> Unit,
+    onToggleRouteDownloads: (Boolean) -> Unit,
+    onToggleRouteSuggestions: (Boolean) -> Unit,
+    onToggleDirectFallback: (Boolean) -> Unit,
+    onToggleIncognitoOnly: (Boolean) -> Unit
+) {
+    proxySettingsItems(
+        proxyEnabled = uiState.proxyEnabled,
+        proxyServers = uiState.proxyServers,
+        activeProxyId = uiState.activeProxyId,
+        globalBypassRules = uiState.proxyBypassRules,
+        routeDownloads = uiState.proxyRouteDownloads,
+        routeSuggestions = uiState.proxyRouteSuggestions,
+        directFallback = uiState.proxyDirectFallback,
+        incognitoOnly = uiState.proxyIncognitoOnly,
+        onToggleProxyEnabled = onToggleProxyEnabled,
+        onSelectProxy = onSelectProxy,
+        onAddProxy = onAddProxy,
+        onUpdateProxy = onUpdateProxy,
+        onRemoveProxy = onRemoveProxy,
+        onGlobalBypassRulesChange = onGlobalBypassRulesChange,
+        onToggleRouteDownloads = onToggleRouteDownloads,
+        onToggleRouteSuggestions = onToggleRouteSuggestions,
+        onToggleDirectFallback = onToggleDirectFallback,
+        onToggleIncognitoOnly = onToggleIncognitoOnly,
         cardBgColor = cardBgColor,
         cardBorderColor = cardBorderColor,
         badgeBgColor = badgeBgColor,

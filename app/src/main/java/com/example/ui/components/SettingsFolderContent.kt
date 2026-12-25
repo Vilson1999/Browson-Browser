@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Tab
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.ViewStream
+import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -251,6 +252,22 @@ fun LazyListScope.settingsRootItems(
             trailingValue = if (uiState.dnsEnabled) activeDnsLabel else "Off",
             onClick = { onOpenSubPage(SettingsMenuPage.DNS) },
             testTag = "settings_menu_dns"
+        )
+    }
+
+    item {
+        SettingsMenuCard(
+            title = stringResource(R.string.settings_proxy_server),
+            subtitle = "HTTP, HTTPS, SOCKS4 & SOCKS5 proxies",
+            icon = Icons.Filled.VpnKey,
+            iconTint = Color(0xFF7C3AED),
+            trailingValue = when {
+                !uiState.proxyEnabled -> "Off"
+                uiState.proxyIncognitoOnly -> "${uiState.activeProxyLabel} (Incog)"
+                else -> uiState.activeProxyLabel
+            },
+            onClick = { onOpenSubPage(SettingsMenuPage.PROXY_SERVER) },
+            testTag = "settings_menu_proxy_server"
         )
     }
 

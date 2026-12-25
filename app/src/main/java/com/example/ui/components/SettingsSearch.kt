@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.Tab
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.ViewStream
+import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.HorizontalDivider
@@ -281,6 +282,16 @@ private val SETTINGS_SEARCH_INDEX: List<SettingsSearchEntry> = listOf(
         iconTint = Color(0xFF0284C7),
         targetPage = SettingsMenuPage.DNS,
         keywords = "dns doh cloudflare adguard quad9 nextdns custom server"
+    ),
+    SettingsSearchEntry(
+        id = "proxy_server",
+        title = "Proxy Server",
+        subtitle = "HTTP, HTTPS, SOCKS4, SOCKS5 & routing bypass",
+        categoryLabel = "Privacy",
+        icon = Icons.Filled.VpnKey,
+        iconTint = Color(0xFF7C3AED),
+        targetPage = SettingsMenuPage.PROXY_SERVER,
+        keywords = "proxy server http https socks socks4 socks4a socks5 socks5h bypass auth routing"
     ),
     SettingsSearchEntry(
         id = "privacy_security",

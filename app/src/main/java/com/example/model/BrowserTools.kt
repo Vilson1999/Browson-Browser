@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.TrackChanges
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material.icons.filled.WebAssetOff
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -70,6 +71,7 @@ object BrowserToolCatalog {
         BrowserTool("adult_block", Icons.Filled.NoAdultContent, "Block Adult"),
         BrowserTool("data_saving", Icons.Filled.DataSaverOn, "Data saving"),
         BrowserTool("dns", Icons.Filled.Dns, "DNS"),
+        BrowserTool("proxy", Icons.Filled.VpnKey, "Proxy"),
         BrowserTool("https_only", Icons.Filled.Https, "HTTPS only"),
         BrowserTool("privacy_dashboard", Icons.Filled.Security, "Privacy Stats"),
         BrowserTool("full_screen", Icons.Filled.Fullscreen, "Full screen"),
@@ -95,7 +97,7 @@ object BrowserToolCatalog {
         "history", "downloads", "bookmarks", "save_offline", "save_page_offline",
         "find", "translate", "print", "clear_data",
         "share", "copy_link",
-        "zoom", "ad_block", "popup_block", "tracker_block", "adult_block", "data_saving", "dns",
+        "zoom", "ad_block", "popup_block", "tracker_block", "adult_block", "data_saving", "dns", "proxy",
         "https_only", "full_screen", "cookie", "night_light",
         "amoled_mode", "pill_ui", "color_topbar", "media_play",
         "media_grab", "page_element"
@@ -131,6 +133,7 @@ object BrowserToolCatalog {
     fun settingsPageForTool(id: String): com.example.ui.SettingsMenuPage? = when (id) {
         "ad_block", "popup_block", "tracker_block", "adult_block" -> com.example.ui.SettingsMenuPage.ADS_BLOCKER
         "dns" -> com.example.ui.SettingsMenuPage.DNS
+        "proxy" -> com.example.ui.SettingsMenuPage.PROXY_SERVER
         "privacy_dashboard", "cookie", "incognito", "https_only" -> com.example.ui.SettingsMenuPage.PRIVACY_SECURITY
         "clear_data" -> com.example.ui.SettingsMenuPage.CLEAR_DATA
         "downloads" -> com.example.ui.SettingsMenuPage.DOWNLOAD_MANAGER

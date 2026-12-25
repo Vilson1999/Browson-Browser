@@ -346,6 +346,7 @@ class TabWebViewSession(
     @Volatile var previewCaptureGeneration: Long = 0L,
     @Volatile var lastPreviewProgressCaptured: Int = 0,
     @Volatile var previewPendingProgress: Int = 0,
+    @Volatile var previewRetryCount: Int = 0,
     @Volatile var pageLoadStartedAtMs: Long = 0L,
     @Volatile var isDestroyed: Boolean = false,
     @Volatile var isFrozen: Boolean = false,
@@ -431,6 +432,7 @@ class TabWebViewSession(
         pendingBackForwardPreviewUpdate = true
         lastPreviewProgressCaptured = 0
         previewPendingProgress = 0
+        previewRetryCount = 0
         pageLoadStartedAtMs = 0L
         previewCaptureGeneration++
     }
@@ -448,6 +450,7 @@ class TabWebViewSession(
         previewLockedForCurrentPage = false
         lastPreviewProgressCaptured = 0
         previewPendingProgress = 0
+        previewRetryCount = 0
         pageLoadStartedAtMs = 0L
         previewCaptureGeneration++
     }

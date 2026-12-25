@@ -106,7 +106,8 @@ class SearchSuggestionService(
 
     private suspend fun executeCancellable(request: Request): String? =
         suspendCancellableCoroutine { continuation ->
-            val call = client.newCall(request)
+            val activeClient = com.example.proxy.ProxyManager.getOkHttpClient(client, forDownloads = false)
+            val call = activeClient.newCall(request)
             continuation.invokeOnCancellation {
                 runCatching { call.cancel() }
             }

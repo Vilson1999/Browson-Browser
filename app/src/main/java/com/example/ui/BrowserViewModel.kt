@@ -120,6 +120,8 @@ class BrowserViewModel(
     private var searchSuggestionsModifiedInSession: Boolean = false
     @Volatile
     private var dnsSettingsModifiedInSession: Boolean = false
+    @Volatile
+    private var proxySettingsModifiedInSession: Boolean = false
     private val backgroundMediaHostListener = object : BackgroundYouTubeMediaHost.HostEventListener {
         override fun onHostMediaPlaybackChanged(
             tabId: String,
@@ -713,7 +715,11 @@ class BrowserViewModel(
         persistSettings()
     }
 
-    fun navigateToUrl(url: String, title: String? = null) {
+    fun navigateToUrl(
+        url: String,
+        title: String? = null,
+        skipAddressBarTransition: Boolean = false
+    ) {
         clearSearchSuggestions()
         val pageTitle = title ?: extractDomain(url)
         var shouldRecordHistory = false
@@ -747,6 +753,7 @@ class BrowserViewModel(
                 tabs = if (state.isIncognitoMode) state.tabs else state.tabs.map(updateTab),
                 incognitoTabs = if (state.isIncognitoMode) state.incognitoTabs.map(updateTab) else state.incognitoTabs,
                 areWebBarsVisible = true,
+                skipAddressBarTransition = skipAddressBarTransition,
                 navigationTriggerId = nextTrigger,
                 tabPreviews = state.tabPreviews - state.activeTabId,
                 webpageThemeOverrides = if (hostChanged) state.webpageThemeOverrides - state.activeTabId else state.webpageThemeOverrides,
@@ -892,7 +899,10 @@ class BrowserViewModel(
         val resolvedTargetTabId = sourceTabId ?: _uiState.value.activeTabId
         val navPageKey = com.example.webview.SystemWebViewEngine.normalizePreviewPageKey(cleanUrl)
         val activePreviewKey = tabPreviewPageKeys[resolvedTargetTabId]
-        if (navPageKey.isNotBlank() && activePreviewKey != navPageKey) {
+        if (navPageKey.isNotBlank() &&
+            activePreviewKey != null &&
+            !com.example.webview.SystemWebViewEngine.areSamePreviewPageIgnoreQuery(activePreviewKey, navPageKey)
+        ) {
             tabPreviewPageKeys.remove(resolvedTargetTabId)
             _tabPreviews.update { previews ->
                 if (resolvedTargetTabId in previews) previews - resolvedTargetTabId else previews
@@ -979,6 +989,7 @@ class BrowserViewModel(
                 canGoBack = false,
                 canGoForward = false,
                 areWebBarsVisible = true,
+                skipAddressBarTransition = false,
                 isPlayingWebVideo = false,
                 playingMediaByTab = state.playingMediaByTab - state.activeTabId,
                 tabs = if (state.isIncognitoMode) state.tabs else state.tabs.map(resetTab),
@@ -3685,6 +3696,7 @@ class BrowserViewModel(
             )
         }
         BackgroundYouTubeMediaHost.webViewPool.pauseSessionMedia(tabId)
+        BackgroundYouTubeMediaHost.webViewPool.peek(tabId)?.invalidatePreviewForFreshCapture()
         invalidateTabPreview(tabId)
         syncBackgroundMediaHost()
         appContextRef?.let { ctx ->
@@ -3787,7 +3799,10 @@ class BrowserViewModel(
         if (key.isNotBlank()) {
             previewBitmapCache.put(tabId, key, preview)
             val currentTabKey = com.example.webview.SystemWebViewEngine.normalizePreviewPageKey(currentTab?.url)
-            if (currentTabKey.isNotBlank() && currentTabKey != key) {
+            if (currentTabKey.isNotBlank() &&
+                currentTabKey != key &&
+                !com.example.webview.SystemWebViewEngine.areSamePreviewHost(currentTab?.url, pageUrl)
+            ) {
                 return
             }
             tabPreviewPageKeys[tabId] = key
@@ -4467,6 +4482,13 @@ class BrowserViewModel(
         CustomDnsStore.saveDnsEnabled(state.dnsEnabled, sync = sync)
         CustomDnsStore.saveProvider(state.dnsProvider, sync = sync)
         CustomDnsStore.saveActiveCustomId(state.activeCustomDnsId, sync = sync)
+        com.example.proxy.ProxyStore.saveEnabled(state.proxyEnabled, sync = sync)
+        com.example.proxy.ProxyStore.saveActiveId(state.activeProxyId, sync = sync)
+        com.example.proxy.ProxyStore.saveGlobalBypassRules(state.proxyBypassRules, sync = sync)
+        com.example.proxy.ProxyStore.saveRouteDownloads(state.proxyRouteDownloads, sync = sync)
+        com.example.proxy.ProxyStore.saveRouteSuggestions(state.proxyRouteSuggestions, sync = sync)
+        com.example.proxy.ProxyStore.saveDirectFallback(state.proxyDirectFallback, sync = sync)
+        com.example.proxy.ProxyStore.saveIncognitoOnly(state.proxyIncognitoOnly, sync = sync)
         com.example.blocker.ContentBlockerEngine.setAdBlockerEnabled(state.adBlockEnabled, sync = sync)
         if (SavedLoginStore.isInitialized()) {
             SavedLoginStore.flush(sync = sync)
@@ -4792,6 +4814,181 @@ class BrowserViewModel(
         syncActiveDnsResolverConfig()
     }
 
+    private fun syncActiveProxyConfig() {
+        val s = _uiState.value
+        com.example.proxy.ProxyManager.updateActiveSettings(
+            com.example.proxy.ProxySettings(
+                enabled = s.proxyEnabled,
+                servers = s.proxyServers,
+                activeProxyId = s.activeProxyId,
+                globalBypassRules = s.proxyBypassRules,
+                routeDownloads = s.proxyRouteDownloads,
+                routeSuggestions = s.proxyRouteSuggestions,
+                directFallback = s.proxyDirectFallback,
+                incognitoOnly = s.proxyIncognitoOnly
+            )
+        )
+    }
+
+    fun loadPersistedProxySettings() {
+        if (proxySettingsModifiedInSession || !com.example.proxy.ProxyStore.isInitialized()) return
+        val saved = com.example.proxy.ProxyStore.loadSettings()
+        _uiState.update {
+            it.copy(
+                proxyEnabled = saved.enabled,
+                proxyServers = saved.servers,
+                activeProxyId = saved.activeProxyId,
+                proxyBypassRules = saved.globalBypassRules,
+                proxyRouteDownloads = saved.routeDownloads,
+                proxyRouteSuggestions = saved.routeSuggestions,
+                proxyDirectFallback = saved.directFallback,
+                proxyIncognitoOnly = saved.incognitoOnly
+            )
+        }
+        syncActiveProxyConfig()
+    }
+
+    fun setProxyEnabled(enabled: Boolean) {
+        proxySettingsModifiedInSession = true
+        com.example.proxy.ProxyStore.saveEnabled(enabled)
+        _uiState.update { it.copy(proxyEnabled = enabled) }
+        syncActiveProxyConfig()
+    }
+
+    fun selectProxy(id: String) {
+        val exists = _uiState.value.proxyServers.any { it.id == id }
+        if (!exists) return
+        proxySettingsModifiedInSession = true
+        com.example.proxy.ProxyStore.saveActiveId(id)
+        _uiState.update { it.copy(activeProxyId = id) }
+        syncActiveProxyConfig()
+    }
+
+    fun addProxy(
+        name: String,
+        type: com.example.proxy.ProxyType,
+        host: String,
+        portText: String,
+        username: String = "",
+        password: String = "",
+        bypassRules: String = ""
+    ): Result<com.example.proxy.ProxyServer> {
+        val parsed = com.example.proxy.ProxyValidator.parseAndValidate(
+            name = name,
+            type = type,
+            host = host,
+            portText = portText,
+            username = username,
+            password = password,
+            bypassRules = bypassRules
+        )
+        val newServer = parsed.getOrElse { return Result.failure(it) }
+        proxySettingsModifiedInSession = true
+        _uiState.update { state ->
+            val updatedList = listOf(newServer) + state.proxyServers
+            com.example.proxy.ProxyStore.saveServers(updatedList)
+            com.example.proxy.ProxyStore.saveActiveId(newServer.id)
+            com.example.proxy.ProxyStore.saveEnabled(true)
+            state.copy(
+                proxyEnabled = true,
+                proxyServers = updatedList,
+                activeProxyId = newServer.id
+            )
+        }
+        syncActiveProxyConfig()
+        return Result.success(newServer)
+    }
+
+    fun updateProxy(
+        id: String,
+        name: String,
+        type: com.example.proxy.ProxyType,
+        host: String,
+        portText: String,
+        username: String = "",
+        password: String = "",
+        bypassRules: String = ""
+    ): Result<com.example.proxy.ProxyServer> {
+        val parsed = com.example.proxy.ProxyValidator.parseAndValidate(
+            name = name,
+            type = type,
+            host = host,
+            portText = portText,
+            username = username,
+            password = password,
+            bypassRules = bypassRules
+        )
+        val validated = parsed.getOrElse { return Result.failure(it) }
+        val existing = _uiState.value.proxyServers.firstOrNull { it.id == id }
+            ?: return Result.failure(IllegalArgumentException("Proxy entry not found"))
+        proxySettingsModifiedInSession = true
+        val updatedEntry = validated.copy(
+            id = existing.id,
+            createdAtMillis = existing.createdAtMillis
+        )
+        _uiState.update { state ->
+            val updatedList = state.proxyServers.map { if (it.id == id) updatedEntry else it }
+            com.example.proxy.ProxyStore.saveServers(updatedList)
+            state.copy(proxyServers = updatedList)
+        }
+        syncActiveProxyConfig()
+        return Result.success(updatedEntry)
+    }
+
+    fun removeProxy(id: String) {
+        proxySettingsModifiedInSession = true
+        _uiState.update { state ->
+            val updated = state.proxyServers.filterNot { it.id == id }
+            val nextActive = if (state.activeProxyId == id) null else state.activeProxyId
+            val nextEnabled = if (nextActive == null && updated.isEmpty()) false else state.proxyEnabled
+            com.example.proxy.ProxyStore.saveServers(updated)
+            com.example.proxy.ProxyStore.saveActiveId(nextActive)
+            com.example.proxy.ProxyStore.saveEnabled(nextEnabled)
+            state.copy(
+                proxyEnabled = nextEnabled,
+                proxyServers = updated,
+                activeProxyId = nextActive
+            )
+        }
+        syncActiveProxyConfig()
+    }
+
+    fun setProxyBypassRules(rules: String) {
+        proxySettingsModifiedInSession = true
+        val normalized = com.example.proxy.ProxyValidator.normalizeBypassRules(rules)
+        com.example.proxy.ProxyStore.saveGlobalBypassRules(normalized)
+        _uiState.update { it.copy(proxyBypassRules = normalized) }
+        syncActiveProxyConfig()
+    }
+
+    fun setProxyRouteDownloads(enabled: Boolean) {
+        proxySettingsModifiedInSession = true
+        com.example.proxy.ProxyStore.saveRouteDownloads(enabled)
+        _uiState.update { it.copy(proxyRouteDownloads = enabled) }
+        syncActiveProxyConfig()
+    }
+
+    fun setProxyRouteSuggestions(enabled: Boolean) {
+        proxySettingsModifiedInSession = true
+        com.example.proxy.ProxyStore.saveRouteSuggestions(enabled)
+        _uiState.update { it.copy(proxyRouteSuggestions = enabled) }
+        syncActiveProxyConfig()
+    }
+
+    fun setProxyDirectFallback(enabled: Boolean) {
+        proxySettingsModifiedInSession = true
+        com.example.proxy.ProxyStore.saveDirectFallback(enabled)
+        _uiState.update { it.copy(proxyDirectFallback = enabled) }
+        syncActiveProxyConfig()
+    }
+
+    fun setProxyIncognitoOnly(enabled: Boolean) {
+        proxySettingsModifiedInSession = true
+        com.example.proxy.ProxyStore.saveIncognitoOnly(enabled)
+        _uiState.update { it.copy(proxyIncognitoOnly = enabled) }
+        syncActiveProxyConfig()
+    }
+
     fun setSafeBrowsingEnabled(enabled: Boolean) {
         _uiState.update { it.copy(safeBrowsingEnabled = enabled) }
         persistSettings()
@@ -5089,6 +5286,13 @@ class BrowserViewModel(
                 dnsEnabled = true,
                 dnsProvider = DnsProvider.CLOUDFLARE,
                 activeCustomDnsId = null,
+                proxyEnabled = false,
+                activeProxyId = null,
+                proxyBypassRules = com.example.proxy.ProxySettings.DEFAULT_BYPASS_RULES,
+                proxyRouteDownloads = true,
+                proxyRouteSuggestions = true,
+                proxyDirectFallback = false,
+                proxyIncognitoOnly = false,
                 safeBrowsingEnabled = true,
                 httpsOnlyMode = false,
                 antiTrackingStrictEnabled = false,
@@ -5153,6 +5357,14 @@ class BrowserViewModel(
         SiteSettingsStore.setLockSavedLoginsEnabled(false)
         CustomDnsStore.saveDnsEnabled(true)
         syncActiveDnsResolverConfig()
+        com.example.proxy.ProxyStore.saveEnabled(false)
+        com.example.proxy.ProxyStore.saveActiveId(null)
+        com.example.proxy.ProxyStore.saveGlobalBypassRules(com.example.proxy.ProxySettings.DEFAULT_BYPASS_RULES)
+        com.example.proxy.ProxyStore.saveRouteDownloads(true)
+        com.example.proxy.ProxyStore.saveRouteSuggestions(true)
+        com.example.proxy.ProxyStore.saveDirectFallback(false)
+        com.example.proxy.ProxyStore.saveIncognitoOnly(false)
+        syncActiveProxyConfig()
         downloadManager?.setMaxConcurrentDownloads(BrowserDownloadManager.DEFAULT_MAX_CONCURRENT_DOWNLOADS)
         downloadManager?.multiThreadEnabled = BrowserDownloadManager.DEFAULT_MULTI_THREAD_ENABLED
         downloadManager?.setMultiThreadCount(BrowserDownloadManager.DEFAULT_MULTI_THREAD_COUNT)

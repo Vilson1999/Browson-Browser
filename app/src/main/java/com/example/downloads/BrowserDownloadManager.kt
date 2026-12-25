@@ -864,7 +864,8 @@ class BrowserDownloadManager(
             if (!referer.isNullOrBlank()) headBuilder.header("Referer", referer)
             if (!cookies.isNullOrBlank()) headBuilder.header("Cookie", cookies)
             val headResult = runCatching {
-                httpClient.newCall(headBuilder.build()).execute().use { resp ->
+                com.example.proxy.ProxyManager.getOkHttpClient(httpClient, forDownloads = true)
+                    .newCall(headBuilder.build()).execute().use { resp ->
                     if (!resp.isSuccessful) -1L to null
                     else {
                         val len = resp.header("Content-Length")?.trim()?.toLongOrNull() ?: -1L
@@ -884,7 +885,8 @@ class BrowserDownloadManager(
                 .header("Accept-Encoding", "identity")
             if (!referer.isNullOrBlank()) rangeBuilder.header("Referer", referer)
             if (!cookies.isNullOrBlank()) rangeBuilder.header("Cookie", cookies)
-            httpClient.newCall(rangeBuilder.build()).execute().use { resp ->
+            com.example.proxy.ProxyManager.getOkHttpClient(httpClient, forDownloads = true)
+                .newCall(rangeBuilder.build()).execute().use { resp ->
                 if (!resp.isSuccessful && resp.code != 206) return@use headResult
                 val totalFromRange = parseContentRangeTotal(resp.header("Content-Range"))
                 val len = if (totalFromRange > 0L) {
@@ -3185,7 +3187,8 @@ class BrowserDownloadManager(
                 builder.header("If-Range", ifRange)
             }
         }
-        val call = httpClient.newCall(builder.build())
+        val call = com.example.proxy.ProxyManager.getOkHttpClient(httpClient, forDownloads = true)
+            .newCall(builder.build())
         handle.registerCall(call)
         if (!isHandleStillValid(handle) || !currentCoroutineContext().isActive) {
             runCatching { call.cancel() }
