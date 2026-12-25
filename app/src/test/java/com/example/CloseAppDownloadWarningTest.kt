@@ -47,6 +47,10 @@ class CloseAppDownloadWarningTest {
         composeRule.onNodeWithText("Stay").assertIsDisplayed()
         composeRule.onNodeWithText("Exit").assertIsDisplayed()
 
+        val exitBounds = composeRule.onNodeWithTag("close_app_download_exit_btn").fetchSemanticsNode().boundsInRoot
+        val stayBounds = composeRule.onNodeWithTag("close_app_download_stay_btn").fetchSemanticsNode().boundsInRoot
+        assertTrue(exitBounds.left < stayBounds.left)
+
         composeRule.onNodeWithTag("close_app_download_stay_btn").performClick()
 
         assertTrue(stayClicked)

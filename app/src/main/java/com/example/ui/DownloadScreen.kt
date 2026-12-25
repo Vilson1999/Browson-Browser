@@ -238,21 +238,22 @@ fun DownloadScreen(
             }
         }
         val distinct = bySearch.distinctBy { it.id }
-        when (sortOrder) {
-            DownloadSortOrder.NEWEST -> distinct
+        val baseSorted = when (sortOrder) {
+            DownloadSortOrder.NEWEST -> distinct.sortedBy(::downloadActiveRank)
             DownloadSortOrder.NAME -> distinct.sortedBy { it.fileName.lowercase() }
             DownloadSortOrder.SIZE -> distinct.sortedByDescending { maxOf(it.totalBytes, it.downloadedBytes) }
             DownloadSortOrder.ACTIVE_FIRST -> distinct.sortedWith(
-                compareBy<DownloadItem> {
-                    when (it.status) {
-                        DownloadStatus.RUNNING -> 0
-                        DownloadStatus.QUEUED -> 1
-                        DownloadStatus.PAUSED -> 2
-                        DownloadStatus.FAILED -> 3
-                        DownloadStatus.COMPLETED -> 4
-                    }
-                }.thenByDescending { it.timestamp }
+                compareBy<DownloadItem>(::downloadActiveRank)
+                    .thenByDescending { it.timestamp }
             )
+        }
+        // Always show added queued files below currently downloading files
+        baseSorted.sortedBy {
+            when (it.status) {
+                DownloadStatus.RUNNING -> 0
+                DownloadStatus.QUEUED -> 1
+                else -> 2
+            }
         }
     }
     val activeDownloads = remember(visibleDownloadItems) {
@@ -414,14 +415,14 @@ fun DownloadScreen(
                         }
                         BouncyIconButton(
                             onClick = {
-                                val ids = visibleDownloadItems.map { it.id }.toSet()
+                                val ids = visibleDownloadItems.filter { it.isCompleted }.map { it.id }.toSet()
                                 if (ids.isNotEmpty()) {
-                                    scheduleUndo(PendingDownloadUndo.ClearAll(ids))
+                                    scheduleUndo(PendingDownloadUndo.ClearCompleted(ids))
                                 }
                             },
                             modifier = Modifier.size(48.dp).testTag("download_clear_all_top_button")
                         ) {
-                            Icon(Icons.Filled.DeleteSweep, contentDescription = "Clear all downloads", tint = appTheme.onSurface, modifier = Modifier.size(22.dp))
+                            Icon(Icons.Filled.DeleteSweep, contentDescription = "Clear downloaded files", tint = appTheme.onSurface, modifier = Modifier.size(22.dp))
                         }
                     }
                     Box {
@@ -647,7 +648,7 @@ fun DownloadScreen(
                     ) {
                         val sizeText = when {
                             activeDownloads.isNotEmpty() && totalRemainingBytes > 0L ->
-                                BrowserDownloadManager.formatBytes(totalRemainingBytes)
+                                BrowserDownloadManager.formatSummaryBytes(totalRemainingBytes)
                             activeDownloads.isNotEmpty() -> "--"
                             else -> "0 B"
                         }
@@ -726,10 +727,22 @@ fun DownloadScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    ExtensionPill("all", selectedCategory == null, { selectedCategory = null }, "pill_all")
+                    ExtensionPill(
+                        text = "all",
+                        isSelected = selectedCategory == null,
+                        onClick = { selectedCategory = null },
+                        testTag = "pill_all",
+                        category = DownloadCategory.ALL
+                    )
                     existingCategories.forEach { category ->
                         val isSelected = selectedCategory == category
-                        ExtensionPill(category.label, isSelected, { selectedCategory = if (isSelected) null else category }, "pill_${category.label}")
+                        ExtensionPill(
+                            text = category.label,
+                            isSelected = isSelected,
+                            onClick = { selectedCategory = if (isSelected) null else category },
+                            testTag = "pill_${category.label}",
+                            category = category
+                        )
                     }
                 }
             }
@@ -812,6 +825,7 @@ fun DownloadScreen(
                         },
                         onRefreshLink = { refreshLinkTarget = item },
                         onVerifyChecksum = { checksumTarget = item },
+                        onClear = { scheduleUndo(PendingDownloadUndo.RemoveSelected(setOf(item.id))) },
                         onDelete = { scheduleUndo(PendingDownloadUndo.DeleteOne(item.id)) }
                     )
                 }
@@ -991,16 +1005,93 @@ private sealed class PendingDownloadUndo {
     }
 }
 
+private fun downloadActiveRank(item: DownloadItem): Int = when (item.status) {
+    DownloadStatus.RUNNING -> 0
+    DownloadStatus.QUEUED -> 1
+    DownloadStatus.PAUSED -> 2
+    DownloadStatus.FAILED -> 3
+    DownloadStatus.COMPLETED -> 4
+}
+
+internal data class CategoryPillPalette(
+    val selectedBackground: Color,
+    val selectedContent: Color,
+    val unselectedBackground: Color,
+    val unselectedBorder: Color,
+    val unselectedContent: Color
+)
+
+internal fun resolveCategoryPillPalette(
+    category: DownloadCategory,
+    primaryColor: Color,
+    onPrimaryColor: Color,
+    isDark: Boolean
+): CategoryPillPalette {
+    if (category == DownloadCategory.ALL) {
+        return CategoryPillPalette(
+            selectedBackground = primaryColor,
+            selectedContent = onPrimaryColor,
+            unselectedBackground = primaryColor.copy(alpha = if (isDark) 0.22f else 0.14f),
+            unselectedBorder = primaryColor.copy(alpha = if (isDark) 0.50f else 0.40f),
+            unselectedContent = primaryColor
+        )
+    }
+
+    val (brightBg, brightFg, lightText, darkText) = when (category) {
+        DownloadCategory.VIDEO -> Quad(Color(0xFF2563EB), Color.White, Color(0xFF1D4ED8), Color(0xFF93C5FD))
+        DownloadCategory.IMAGES -> Quad(Color(0xFFFACC15), Color(0xFF1F2937), Color(0xFFA16207), Color(0xFFFDE047))
+        DownloadCategory.APK -> Quad(Color(0xFF16A34A), Color.White, Color(0xFF15803D), Color(0xFF86EFAC))
+        DownloadCategory.ZIP -> Quad(Color(0xFFFACC15), Color(0xFF1F2937), Color(0xFFA16207), Color(0xFFFDE047))
+        DownloadCategory.RAR -> Quad(Color(0xFFFBBF24), Color(0xFF1F2937), Color(0xFFB45309), Color(0xFFFCD34D))
+        DownloadCategory.TAR -> Quad(Color(0xFFEAB308), Color(0xFF1F2937), Color(0xFFA16207), Color(0xFFFDE047))
+        DownloadCategory.AUDIO -> Quad(Color(0xFF9333EA), Color.White, Color(0xFF7E22CE), Color(0xFFD8B4FE))
+        DownloadCategory.PDF -> Quad(Color(0xFFDC2626), Color.White, Color(0xFFB91C1C), Color(0xFFFCA5A5))
+        DownloadCategory.DOCS -> Quad(Color(0xFF4F46E5), Color.White, Color(0xFF4338CA), Color(0xFFA5B4FC))
+        DownloadCategory.TXT -> Quad(Color(0xFF0891B2), Color.White, Color(0xFF0E7490), Color(0xFF67E8F9))
+        DownloadCategory.XML -> Quad(Color(0xFFEA580C), Color.White, Color(0xFFC2410C), Color(0xFFFDBA74))
+        DownloadCategory.PROGRAMS -> Quad(Color(0xFF475569), Color.White, Color(0xFF334155), Color(0xFFCBD5E1))
+        DownloadCategory.FONTS -> Quad(Color(0xFFDB2777), Color.White, Color(0xFFBE185D), Color(0xFFF9A8D4))
+        else -> Quad(Color(0xFF64748B), Color.White, Color(0xFF475569), Color(0xFFCBD5E1))
+    }
+
+    return CategoryPillPalette(
+        selectedBackground = brightBg,
+        selectedContent = brightFg,
+        unselectedBackground = brightBg.copy(alpha = if (isDark) 0.22f else 0.16f),
+        unselectedBorder = brightBg.copy(alpha = if (isDark) 0.50f else 0.45f),
+        unselectedContent = if (isDark) darkText else lightText
+    )
+}
+
+private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
+
 @Composable
-private fun ExtensionPill(text: String, isSelected: Boolean, onClick: () -> Unit, testTag: String) {
+private fun ExtensionPill(
+    text: String,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    testTag: String,
+    category: DownloadCategory = DownloadCategory.ALL
+) {
+    val appTheme = LocalAppTheme.current
+    val palette = resolveCategoryPillPalette(
+        category = category,
+        primaryColor = appTheme.primary,
+        onPrimaryColor = MaterialTheme.colorScheme.onPrimary,
+        isDark = appTheme.isDark
+    )
     Surface(
         modifier = Modifier
             .height(36.dp)
             .clip(RoundedCornerShape(18.dp))
             .bouncyClickable(onClick = onClick)
-            .border(1.dp, if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f), RoundedCornerShape(18.dp))
+            .border(
+                width = 1.dp,
+                color = if (isSelected) palette.selectedBackground else palette.unselectedBorder,
+                shape = RoundedCornerShape(18.dp)
+            )
             .testTag(testTag),
-        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+        color = if (isSelected) palette.selectedBackground else palette.unselectedBackground,
         shape = RoundedCornerShape(18.dp)
     ) {
         Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
@@ -1008,7 +1099,7 @@ private fun ExtensionPill(text: String, isSelected: Boolean, onClick: () -> Unit
                 text = text,
                 fontSize = 12.sp,
                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                color = if (isSelected) palette.selectedContent else palette.unselectedContent
             )
         }
     }
@@ -1037,6 +1128,7 @@ private fun DownloadItemCard(
     onShareLink: () -> Unit,
     onRefreshLink: () -> Unit = {},
     onVerifyChecksum: () -> Unit = {},
+    onClear: () -> Unit = {},
     onDelete: () -> Unit
 ) {
     val appTheme = LocalAppTheme.current
@@ -1421,6 +1513,14 @@ private fun DownloadItemCard(
                                     text = { Text(stringResource(R.string.download_share_link)) },
                                     leadingIcon = { Icon(Icons.Filled.Share, null, Modifier.size(18.dp)) },
                                     onClick = { showItemMenu = false; onShareLink() }
+                                )
+                            }
+                            if (isComplete) {
+                                BouncyDropdownMenuItem(
+                                    text = { Text(stringResource(R.string.action_clear)) },
+                                    leadingIcon = { Icon(Icons.Filled.RemoveCircleOutline, null, Modifier.size(18.dp)) },
+                                    modifier = Modifier.testTag("download_clear_${item.id}"),
+                                    onClick = { showItemMenu = false; onClear() }
                                 )
                             }
                             BouncyDropdownMenuItem(

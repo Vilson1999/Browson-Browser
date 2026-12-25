@@ -424,30 +424,31 @@ fun AskForDownloadSheet(
                             )
                         }
                         Spacer(modifier = Modifier.width(12.dp))
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            Text(
-                                text = fileSizeText,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = appTheme.onSurface,
-                                modifier = Modifier.testTag("ask_download_file_size")
-                            )
-                            Text(
-                                text = when {
-                                    isStreamConversion && isAudioOnlySelected -> "Extracts audio track into playable M4A"
-                                    isStreamConversion -> "Converts stream into playable MP4"
-                                    resolvedExt.isNotBlank() -> "${resolvedExt.uppercase()} file"
-                                    else -> "File download"
-                                },
-                                fontSize = 12.sp,
-                                color = appTheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                        Text(
+                            text = fileSizeText,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = appTheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("ask_download_file_size")
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = when {
+                                isStreamConversion && isAudioOnlySelected -> "Extracts audio track into playable M4A"
+                                isStreamConversion -> "Converts stream into playable MP4"
+                                else -> formatAskDownloadFileType(resolvedExt)
+                            },
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = appTheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("ask_download_file_type")
+                        )
                     }
                 }
 
@@ -481,52 +482,49 @@ fun AskForDownloadSheet(
                             )
                         }
                         Spacer(modifier = Modifier.width(12.dp))
-                        Text(
-                            text = resolvedLocationDisplay,
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = appTheme.onSurface,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("ask_download_location_text")
-                        )
                         Column(
-                            horizontalAlignment = Alignment.End,
-                            modifier = Modifier.padding(start = 4.dp)
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            BouncyTextButton(
-                                onClick = onChooseCustomFolder,
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .testTag("ask_download_choose_location_btn")
-                            ) {
-                                Text(
-                                    text = "Choose",
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = appTheme.primary
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Icon(
-                                    imageVector = Icons.Filled.FolderOpen,
-                                    contentDescription = "Choose download location",
-                                    tint = appTheme.primary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
+                            Text(
+                                text = resolvedLocationDisplay,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = appTheme.onSurface,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag("ask_download_location_text")
+                            )
                             if (availableBytes > 0L) {
                                 Text(
                                     text = "Free: ${BrowserDownloadManager.formatBytes(availableBytes)}",
                                     fontSize = 11.sp,
                                     color = if (isLowStorage) Color(0xFFDC2626) else appTheme.onSurfaceVariant,
-                                    modifier = Modifier
-                                        .padding(end = 12.dp, bottom = 2.dp)
-                                        .testTag("ask_download_free_space_text")
+                                    modifier = Modifier.testTag("ask_download_free_space_text")
                                 )
                             }
+                        }
+                        BouncyTextButton(
+                            onClick = onChooseCustomFolder,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            modifier = Modifier
+                                .padding(start = 4.dp)
+                                .height(48.dp)
+                                .testTag("ask_download_choose_location_btn")
+                        ) {
+                            Text(
+                                text = "Choose",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = appTheme.primary
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Icon(
+                                imageVector = Icons.Filled.FolderOpen,
+                                contentDescription = "Choose download location",
+                                tint = appTheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
                     }
                 }
@@ -826,4 +824,27 @@ private fun resolveAskDownloadFileVisual(extension: String, fallbackTint: Color)
             ext in DownloadCategory.TXT.extensions -> Icons.Filled.Description to Color(0xFF1976D2)
         else -> Icons.AutoMirrored.Filled.InsertDriveFile to fallbackTint
     }
+}
+
+internal fun formatAskDownloadFileType(extension: String): String {
+    val ext = extension.trim().trimStart('.').lowercase(Locale.US)
+    if (ext.isBlank()) return "File"
+    val category = when {
+        ext in DownloadCategory.VIDEO.extensions -> "Video"
+        ext in DownloadCategory.IMAGES.extensions -> "Image"
+        ext in DownloadCategory.AUDIO.extensions -> "Audio"
+        ext in DownloadCategory.PDF.extensions -> "Document"
+        ext in DownloadCategory.DOCS.extensions -> "Document"
+        ext in DownloadCategory.TXT.extensions -> "Text"
+        ext in DownloadCategory.APK.extensions -> "App"
+        ext in DownloadCategory.ZIP.extensions ||
+            ext in DownloadCategory.RAR.extensions ||
+            ext in DownloadCategory.TAR.extensions -> "Archive"
+        ext in DownloadCategory.PROGRAMS.extensions -> "Program"
+        ext in DownloadCategory.FONTS.extensions -> "Font"
+        ext in setOf("html", "htm", "xhtml", "mht", "mhtml") -> "Web"
+        ext in DownloadCategory.XML.extensions -> "Data"
+        else -> "File"
+    }
+    return "$category ($ext)"
 }

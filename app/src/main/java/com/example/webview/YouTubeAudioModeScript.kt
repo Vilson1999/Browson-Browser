@@ -72,16 +72,19 @@ object YouTubeAudioModeScript {
                         '#' + BTN_ID + ' {',
                         '  display: inline-flex; align-items: center; justify-content: center; gap: 5px;',
                         '  height: 32px; padding: 0 12px; margin-left: 8px; flex: 0 0 auto;',
-                        '  border-radius: 9999px; border: 1px solid rgba(255,255,255,0.22);',
-                        '  background: rgba(255,255,255,0.12); color: #f1f1f1;',
+                        '  border-radius: 9999px; border: 1px solid rgba(15,15,15,0.18);',
+                        '  background: rgba(15,15,15,0.08); color: #0f0f0f;',
                         '  font-family: Roboto, Arial, sans-serif; font-size: 12px; font-weight: 600;',
                         '  line-height: 1; letter-spacing: 0.01em; white-space: nowrap;',
                         '  cursor: pointer; -webkit-tap-highlight-color: transparent;',
                         '  box-sizing: border-box; transition: background 140ms ease, color 140ms ease, transform 120ms ease;',
                         '}',
                         '#' + BTN_ID + ':active { transform: scale(0.96); }',
+                        '#' + BTN_ID + '[data-theme="dark"] {',
+                        '  border-color: rgba(255,255,255,0.24); background: rgba(255,255,255,0.14); color: #f1f1f1;',
+                        '}',
                         '#' + BTN_ID + '[data-theme="light"] {',
-                        '  border-color: rgba(15,15,15,0.14); background: rgba(15,15,15,0.06); color: #0f0f0f;',
+                        '  border-color: rgba(15,15,15,0.18); background: rgba(15,15,15,0.08); color: #0f0f0f;',
                         '}',
                         '#' + BTN_ID + '[data-active="1"] {',
                         '  border-color: #ff4e45; background: #ff0000; color: #ffffff;',
@@ -276,27 +279,48 @@ object YouTubeAudioModeScript {
                 }
 
                 var cachedThemeKey = '';
-                var cachedLightTheme = false;
+                var cachedLightTheme = true;
+                function parseOpaqueLuminance(bg) {
+                    if (!bg) return -1;
+                    var m = String(bg).match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?/i);
+                    if (!m) return -1;
+                    var alpha = m[4] === undefined ? 1 : Number(m[4]);
+                    if (!isFinite(alpha) || alpha < 0.15) return -1;
+                    return (0.299 * Number(m[1]) + 0.587 * Number(m[2]) + 0.114 * Number(m[3])) / 255;
+                }
                 function isLightTheme() {
                     try {
                         var html = document.documentElement;
-                        var hasDark = !!(html && html.hasAttribute('dark'));
-                        var key = hasDark ? 'dark' : 'check';
-                        if (key === 'dark') {
+                        var body = document.body;
+                        var ytmApp = document.querySelector('ytm-app, ytd-app');
+                        var hasDark = !!(
+                            (html && (html.hasAttribute('dark') || html.getAttribute('data-theme') === 'dark')) ||
+                            (body && body.hasAttribute('dark')) ||
+                            (ytmApp && ytmApp.hasAttribute('dark'))
+                        );
+                        if (hasDark) {
                             cachedThemeKey = 'dark';
                             cachedLightTheme = false;
                             return false;
                         }
-                        if (cachedThemeKey === location.pathname + ':light') return cachedLightTheme;
-                        var bg = getComputedStyle(document.body || html).backgroundColor || '';
-                        var m = bg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/i);
-                        if (!m) return cachedLightTheme;
-                        var lum = (0.299 * Number(m[1]) + 0.587 * Number(m[2]) + 0.114 * Number(m[3])) / 255;
-                        cachedThemeKey = location.pathname + ':light';
-                        cachedLightTheme = lum > 0.58;
+                        var cacheId = location.pathname + ':light';
+                        if (cachedThemeKey === cacheId) return cachedLightTheme;
+                        var btnEl = document.getElementById(BTN_ID);
+                        var probes = [btnEl && btnEl.parentElement, ytmApp, body, html];
+                        for (var i = 0; i < probes.length; i++) {
+                            var node = probes[i];
+                            if (!node) continue;
+                            var lum = parseOpaqueLuminance(getComputedStyle(node).backgroundColor);
+                            if (lum >= 0) {
+                                cachedThemeKey = cacheId;
+                                cachedLightTheme = lum > 0.55;
+                                return cachedLightTheme;
+                            }
+                        }
+                        cachedLightTheme = !(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
                         return cachedLightTheme;
                     } catch (e) {
-                        return false;
+                        return true;
                     }
                 }
 
@@ -1024,6 +1048,18 @@ object YouTubeAudioModeScript {
                         });
                         if (document.body || document.documentElement) {
                             mo.observe(document.body || document.documentElement, { childList: true, subtree: true });
+                        }
+                        if (document.documentElement) {
+                            var themeMo = new MutationObserver(function() {
+                                cachedThemeKey = '';
+                                lastBtnStateKey = '';
+                                var b = document.getElementById(BTN_ID);
+                                if (b) updateBtnVisualState(b);
+                            });
+                            themeMo.observe(document.documentElement, {
+                                attributes: true,
+                                attributeFilter: ['dark', 'data-theme', 'class', 'style']
+                            });
                         }
                     }
                 }

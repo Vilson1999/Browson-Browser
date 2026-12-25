@@ -67,7 +67,7 @@ fun FloatingDownloadProgressPill(
     modifier: Modifier = Modifier
 ) {
     val appTheme = LocalAppTheme.current
-    val activeDownloads = remember(downloadItems) {
+    val badgeDownloads = remember(downloadItems) {
         downloadItems.filter {
             !it.isCompleted && (
                 it.status == DownloadStatus.RUNNING ||
@@ -76,43 +76,40 @@ fun FloatingDownloadProgressPill(
                 )
         }
     }
-    val activeIds = remember(activeDownloads) {
-        activeDownloads.map { it.id }.toSet()
+    val triggerDownloads = remember(badgeDownloads) {
+        badgeDownloads.filter { it.status != DownloadStatus.QUEUED }
     }
-    var dismissedForIds by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var autoHideStartedForIds by remember { mutableStateOf<Set<String>>(emptySet()) }
-    val latestActiveIds by rememberUpdatedState(activeIds)
+    val hasActiveOrQueued = badgeDownloads.isNotEmpty()
+    val primary = triggerDownloads.firstOrNull { it.status == DownloadStatus.RUNNING }
+        ?: triggerDownloads.firstOrNull()
+    var dismissedForSession by remember { mutableStateOf(false) }
+    var autoHideStartedForSession by remember { mutableStateOf(false) }
 
-    LaunchedEffect(activeIds) {
-        if (activeIds.isEmpty()) {
-            dismissedForIds = emptySet()
-            autoHideStartedForIds = emptySet()
-        } else {
-            dismissedForIds = dismissedForIds.intersect(activeIds)
+    LaunchedEffect(hasActiveOrQueued) {
+        if (!hasActiveOrQueued) {
+            dismissedForSession = false
+            autoHideStartedForSession = false
         }
     }
 
-    val isSuppressed = activeIds.isNotEmpty() && activeIds.all { it in dismissedForIds }
-    val primary = activeDownloads.firstOrNull { it.status == DownloadStatus.RUNNING } ?: activeDownloads.firstOrNull()
-    val shouldShow = visible && primary != null && !isSuppressed
+    val shouldShow = visible && primary != null && !dismissedForSession
     val density = LocalDensity.current
     val dismissThresholdPx = remember(density) { with(density) { 36.dp.toPx() } }
-    var verticalDragOffsetPx by remember(activeIds) { mutableFloatStateOf(0f) }
+    var verticalDragOffsetPx by remember(primary?.id) { mutableFloatStateOf(0f) }
 
-    LaunchedEffect(shouldShow, activeIds) {
+    LaunchedEffect(shouldShow) {
         if (shouldShow) {
             verticalDragOffsetPx = 0f
-            if (activeIds.isNotEmpty() && !activeIds.all { it in autoHideStartedForIds }) {
-                autoHideStartedForIds = activeIds
+            if (!autoHideStartedForSession) {
+                autoHideStartedForSession = true
             }
         }
     }
 
-    LaunchedEffect(autoHideStartedForIds) {
-        val targetIds = autoHideStartedForIds
-        if (targetIds.isNotEmpty()) {
+    LaunchedEffect(autoHideStartedForSession) {
+        if (autoHideStartedForSession) {
             delay(DOWNLOAD_PREVIEW_AUTO_HIDE_MS)
-            dismissedForIds = dismissedForIds + targetIds.intersect(latestActiveIds)
+            dismissedForSession = true
         }
     }
 
@@ -170,11 +167,11 @@ fun FloatingDownloadProgressPill(
                     .widthIn(max = 420.dp)
                     .fillMaxWidth()
                     .offset { IntOffset(0, verticalDragOffsetPx.roundToInt()) }
-                    .pointerInput(activeIds) {
+                    .pointerInput(primary.id) {
                         detectVerticalDragGestures(
                             onDragEnd = {
                                 if (abs(verticalDragOffsetPx) >= dismissThresholdPx) {
-                                    dismissedForIds = activeIds
+                                    dismissedForSession = true
                                 }
                                 verticalDragOffsetPx = 0f
                             },
@@ -185,15 +182,15 @@ fun FloatingDownloadProgressPill(
                                 change.consume()
                                 verticalDragOffsetPx += dragAmount
                                 if (abs(verticalDragOffsetPx) >= dismissThresholdPx) {
-                                    dismissedForIds = activeIds
+                                    dismissedForSession = true
                                 }
                             }
                         )
                     }
                     .clip(RoundedCornerShape(20.dp))
                     .clickable {
-                        if (activeIds.isNotEmpty() && !activeIds.all { it in autoHideStartedForIds }) {
-                            autoHideStartedForIds = activeIds
+                        if (!autoHideStartedForSession) {
+                            autoHideStartedForSession = true
                         }
                         onOpenDownloads()
                     }
@@ -241,13 +238,13 @@ fun FloatingDownloadProgressPill(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false)
                             )
-                            if (activeDownloads.size > 1) {
+                            if (badgeDownloads.size > 1) {
                                 Surface(
                                     shape = RoundedCornerShape(999.dp),
                                     color = appTheme.primary.copy(alpha = 0.14f)
                                 ) {
                                     Text(
-                                        text = "+${activeDownloads.size - 1}",
+                                        text = "+${badgeDownloads.size - 1}",
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = appTheme.primary,
@@ -319,7 +316,7 @@ fun FloatingDownloadProgressPill(
                     }
 
                     BouncyIconButton(
-                        onClick = { dismissedForIds = activeIds },
+                        onClick = { dismissedForSession = true },
                         modifier = Modifier
                             .size(48.dp)
                             .testTag("inline_download_dismiss_btn")

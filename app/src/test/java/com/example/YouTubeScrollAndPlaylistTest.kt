@@ -62,4 +62,14 @@ class YouTubeScrollAndPlaylistTest {
         assertTrue(detectorJs.contains("playlist-items"))
         assertTrue(detectorJs.contains("scrollHeight > el.clientHeight + 2"))
     }
+
+    @Test
+    fun `youtube watch page shows related shorts in a single horizontal row only`() {
+        val js = SystemWebViewEngine.buildYouTubeLayoutFixJs("https://m.youtube.com/watch?v=dQw4w9WgXcQ")!!
+        assertTrue(js.contains("html.browson-yt-watch ytm-reel-shelf-renderer .reel-shelf-items, html.browson-yt-watch [data-browson-shorts-track=\"1\"] { display: flex !important; flex-direction: row !important; flex-wrap: nowrap !important;"))
+        assertTrue(js.contains("overflow-x: auto !important; overflow-y: hidden !important;"))
+        assertTrue(js.contains("html.browson-yt-watch ytm-reel-shelf-renderer .reel-shelf-items > *, html.browson-yt-watch [data-browson-shorts-card=\"1\"] { width: 140px !important;"))
+        assertTrue(js.contains("var isWatchCtx = docEl.classList.contains('browson-yt-watch');"))
+        assertFalse(js.contains("if (!docEl || docEl.classList.contains('browson-yt-shorts') || docEl.classList.contains('browson-yt-watch')) return;"))
+    }
 }

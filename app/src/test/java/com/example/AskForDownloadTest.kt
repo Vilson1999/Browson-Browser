@@ -78,6 +78,8 @@ class AskForDownloadTest {
         composeRule.onNodeWithTag("ask_download_filename_text", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("ask_download_file_icon").assertIsDisplayed()
         composeRule.onNodeWithText("5.0 MB").assertIsDisplayed()
+        composeRule.onNodeWithTag("ask_download_file_type").assertIsDisplayed()
+        composeRule.onNodeWithText("Archive (zip)").assertIsDisplayed()
         composeRule.onNodeWithText("Download location").assertDoesNotExist()
         composeRule.onNodeWithText("internal/download/browson").assertIsDisplayed()
         composeRule.onNodeWithTag("ask_download_cancel_btn").assertIsDisplayed()
@@ -90,9 +92,38 @@ class AskForDownloadTest {
         val fileNameBounds = composeRule.onNodeWithTag("ask_download_filename_text", useUnmergedTree = true).getUnclippedBoundsInRoot()
         val fileNameRowBounds = composeRule.onNodeWithTag("ask_download_filename_row").getUnclippedBoundsInRoot()
         val fileInfoRowBounds = composeRule.onNodeWithTag("ask_download_file_info_row").getUnclippedBoundsInRoot()
+        val fileSizeBounds = composeRule.onNodeWithTag("ask_download_file_size").getUnclippedBoundsInRoot()
+        val fileTypeBounds = composeRule.onNodeWithTag("ask_download_file_type").getUnclippedBoundsInRoot()
         val locationRowBounds = composeRule.onNodeWithTag("ask_download_location_row").getUnclippedBoundsInRoot()
+        val locationTextBounds = composeRule.onNodeWithTag("ask_download_location_text").getUnclippedBoundsInRoot()
+        val chooseBtnBounds = composeRule.onNodeWithTag("ask_download_choose_location_btn").getUnclippedBoundsInRoot()
         val cancelBounds = composeRule.onNodeWithTag("ask_download_cancel_btn").getUnclippedBoundsInRoot()
         val confirmBounds = composeRule.onNodeWithTag("ask_download_confirm_btn").getUnclippedBoundsInRoot()
+
+        // File type sits on the right side of the file info card
+        assertTrue(
+            "File type (${fileTypeBounds.left}) should be right of file size (${fileSizeBounds.right})",
+            fileTypeBounds.left.value >= fileSizeBounds.right.value - 2f
+        )
+        // Free space (when reported by filesystem) sits below file location and left of Choose
+        val freeSpaceNodes = composeRule.onAllNodes(
+            androidx.compose.ui.test.hasTestTag("ask_download_free_space_text")
+        ).fetchSemanticsNodes()
+        if (freeSpaceNodes.isNotEmpty()) {
+            val freeBounds = composeRule.onNodeWithTag("ask_download_free_space_text").getUnclippedBoundsInRoot()
+            assertTrue(
+                "Free space (${freeBounds.top}) should be below file location (${locationTextBounds.bottom})",
+                freeBounds.top.value >= locationTextBounds.bottom.value - 1f
+            )
+            assertTrue(
+                "Free space (${freeBounds.left}) should align left with file location (${locationTextBounds.left})",
+                kotlin.math.abs(freeBounds.left.value - locationTextBounds.left.value) <= 2f
+            )
+            assertTrue(
+                "Free space (${freeBounds.right}) should be left of Choose button (${chooseBtnBounds.left})",
+                freeBounds.right.value <= chooseBtnBounds.left.value + 2f
+            )
+        }
 
         // Anchored at bottom of screen
         assertTrue(
@@ -382,6 +413,32 @@ class AskForDownloadTest {
 
         // Manual-only Media Grabber default
         assertEquals(false, BrowserUiState().pageMediaSniffingEnabled)
+    }
+
+    @Test
+    fun `formatAskDownloadFileType formats category with lowercase extension`() {
+        val f = { ext: String -> com.example.ui.components.formatAskDownloadFileType(ext) }
+        assertEquals("Video (mkv)", f("mkv"))
+        assertEquals("Video (mp4)", f("MP4"))
+        assertEquals("Video (avi)", f(".avi"))
+        assertEquals("Video (webm)", f("webm"))
+        assertEquals("Image (jpeg)", f("jpeg"))
+        assertEquals("Image (jpg)", f("jpg"))
+        assertEquals("Image (png)", f("PNG"))
+        assertEquals("Audio (mp3)", f("mp3"))
+        assertEquals("Document (pdf)", f("pdf"))
+        assertEquals("Document (docx)", f("docx"))
+        assertEquals("Text (txt)", f("txt"))
+        assertEquals("App (apk)", f("apk"))
+        assertEquals("Archive (zip)", f("zip"))
+        assertEquals("Archive (rar)", f("rar"))
+        assertEquals("Archive (7z)", f("7z"))
+        assertEquals("Program (exe)", f("exe"))
+        assertEquals("Font (ttf)", f("ttf"))
+        assertEquals("Web (html)", f("html"))
+        assertEquals("Data (json)", f("json"))
+        assertEquals("File (xyz)", f("xyz"))
+        assertEquals("File", f(""))
     }
 }
 

@@ -242,6 +242,18 @@ internal fun BrowserHeaderBar(
                     .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                if (effectiveIsIncognito) {
+                    Icon(
+                        imageVector = Icons.Filled.VisibilityOff,
+                        contentDescription = stringResource(R.string.incognito_tab_desc),
+                        tint = if (hasSiteBarColor) barPrimaryContentColor else appTheme.primary,
+                        modifier = Modifier
+                            .padding(start = 2.dp, end = 6.dp)
+                            .size(18.dp)
+                            .testTag("browser_header_incognito_icon")
+                    )
+                }
+
                 val isHttps = currentDisplayUrl.startsWith("https://")
                 Box(
                     contentAlignment = Alignment.Center,
@@ -367,18 +379,6 @@ internal fun BrowserHeaderBar(
                             modifier = Modifier.size(21.dp)
                         )
                     }
-                }
-
-                if (effectiveIsIncognito) {
-                    Icon(
-                        imageVector = Icons.Filled.VisibilityOff,
-                        contentDescription = stringResource(R.string.incognito_tab_desc),
-                        tint = if (hasSiteBarColor) barPrimaryContentColor else appTheme.primary,
-                        modifier = Modifier
-                            .padding(end = 2.dp)
-                            .size(18.dp)
-                            .testTag("browser_header_incognito_icon")
-                    )
                 }
 
                 Box {

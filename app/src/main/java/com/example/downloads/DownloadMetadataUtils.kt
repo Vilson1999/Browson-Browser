@@ -704,6 +704,19 @@ internal object DownloadMetadataUtils {
         }
     }
 
+    const val TEN_GB_BYTES = 10L * 1024L * 1024L * 1024L
+
+    fun formatSummaryBytes(bytes: Long): String {
+        if (bytes <= 0L) return "0 B"
+        val mb = bytes / (1024.0 * 1024.0)
+        val gb = mb / 1024.0
+        return if (bytes < TEN_GB_BYTES) {
+            String.format(Locale.US, "%.1f MB", mb)
+        } else {
+            String.format(Locale.US, "%.1f GB", gb)
+        }
+    }
+
     fun formatSpeed(bytesPerSec: Long): String {
         if (bytesPerSec <= 0L) return "0 KB/s"
         val kb = bytesPerSec / 1024.0

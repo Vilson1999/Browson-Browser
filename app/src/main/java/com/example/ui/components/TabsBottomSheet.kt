@@ -540,12 +540,22 @@ fun TabsBottomSheet(
             tonalElevation = 0.dp,
             shadowElevation = 0.dp
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(top = 8.dp, bottom = 4.dp),
-                verticalArrangement = Arrangement.SpaceBetween
-            ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                if (isIncognitoMode) {
+                    IncognitoLogoWatermark(
+                        color = incognitoSheetWatermarkColor(isDark = appTheme.isDark),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(vertical = 12.dp, horizontal = 24.dp)
+                            .testTag("tabs_menu_incognito_watermark")
+                    )
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(top = 8.dp, bottom = 4.dp),
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
                 Box(
                     modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
                     contentAlignment = Alignment.Center
@@ -1112,6 +1122,7 @@ fun TabsBottomSheet(
                         }
                     }
                 }
+            }
             }
         }
 

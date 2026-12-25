@@ -917,8 +917,13 @@ class MainActivity : FragmentActivity() {
                     }
                     val animatedBottomBarBg = rememberThemeAwareColor(
                         targetValue = sharedBottomBarBgTarget,
-                        animationSpec = appTheme.colorMotionSpec(baseMs = 240),
+                        animationSpec = appTheme.barColorMotionSpec(),
                         label = "shared_bottom_toolbar_bg"
+                    )
+                    val animatedNavigationBarSiteColor = rememberThemeAwareColor(
+                        targetValue = if (effectiveFloatingToolbar) (navigationBarSiteColor ?: Color.Transparent) else Color.Transparent,
+                        animationSpec = appTheme.barColorMotionSpec(),
+                        label = "shared_navigation_bar_site_color"
                     )
                     val navBarBottomPx = WindowInsets.navigationBars.getBottom(density)
                     val defaultToolbarContentPx = remember(density, effectiveFloatingToolbar, uiState.narrowBarsEnabled) {
@@ -1653,7 +1658,7 @@ class MainActivity : FragmentActivity() {
                                             when {
                                                 uiState.showTabsSheet -> animatedBottomBarBg
                                                 bottomSiteBarColorArgb != null && !effectiveFloatingToolbar -> animatedBottomBarBg
-                                                effectiveFloatingToolbar && navigationBarSiteColor != null -> navigationBarSiteColor
+                                                effectiveFloatingToolbar -> animatedNavigationBarSiteColor
                                                 else -> Color.Transparent
                                             }
                                         )

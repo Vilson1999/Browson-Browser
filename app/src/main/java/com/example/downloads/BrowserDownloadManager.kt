@@ -1710,64 +1710,76 @@ class BrowserDownloadManager(
                 resolvedFileName = directDest.resolvedName
                 resolvedExt = resolvedFileName.substringAfterLast('.', resolvedExt).lowercase(Locale.US)
                 val resumedBytes = existingMeta.progress.sum().coerceAtMost(resolvedTotalBytes)
-                val remainingNeeded = (resolvedTotalBytes - resumedBytes).coerceAtLeast(0L)
-                if (remainingNeeded > 0L && !hasEnoughStorageSpace(downloadsDir, remainingNeeded)) {
-                    markFailedIfActive(handle, currentItem, resumedBytes, "Insufficient storage space")
-                    return
-                }
-                currentItem = currentItem.copy(
-                    fileName = resolvedFileName,
-                    extension = resolvedExt,
-                    totalBytes = resolvedTotalBytes,
-                    downloadedBytes = resumedBytes,
-                    localUri = directDest.localUriString,
-                    isDownloading = true,
-                    status = DownloadStatus.RUNNING,
-                    errorReason = null,
-                    etag = existingMeta.etag ?: currentItem.etag,
-                    lastModified = existingMeta.lastModified ?: currentItem.lastModified
-                )
-                if (!runIfHandleActive(handle) {
-                        repository.upsert(currentItem)
-                        postProgressNotification(currentItem)
-                    }
-                ) return
-
-                val channelSession = openMultiThreadChannel(directDest)
-                val completedMulti = if (channelSession != null) {
-                    channelSession.use { session ->
-                        executeMultiThreadSegments(
-                            handle = handle,
-                            item = currentItem,
-                            downloadUrl = currentItem.url,
-                            userAgent = userAgent,
-                            referer = referer,
-                            directDest = directDest,
-                            channel = session.channel,
-                            totalBytes = resolvedTotalBytes,
-                            segments = existingMeta.segments,
-                            initialSegmentProgress = existingMeta.progress
-                        )
-                    }
-                } else {
-                    false
-                }
-                if (!isHandleStillValid(handle)) return
-                if (completedMulti) {
+                val actualOnDisk = queryDirectDestinationSize(appContext, directDest)
+                if (resumedBytes > 0L && actualOnDisk <= 0L) {
+                    // Partial file was deleted or truncated externally; discard stale metadata and restart cleanly
                     cleanupMultiThreadTempFiles(appContext, currentItem.id, downloadsDir, resolvedFileName)
-                    finalizeDirectDownload(
-                        handle = handle,
-                        currentItem = currentItem,
-                        directDest = directDest,
-                        resolvedExt = resolvedExt,
-                        finalMime = finalMime,
-                        resolvedTotalBytes = resolvedTotalBytes,
-                        downloaded = resolvedTotalBytes
-                    )
-                    return
-                } else {
-                    cleanupMultiThreadTempFiles(appContext, currentItem.id, downloadsDir, resolvedFileName)
+                    existingMeta = null
                     existingBytes = 0L
+                } else {
+                    val remainingNeeded = (resolvedTotalBytes - resumedBytes).coerceAtLeast(0L)
+                    if (remainingNeeded > 0L && !hasEnoughStorageSpace(downloadsDir, remainingNeeded)) {
+                        markFailedIfActive(handle, currentItem, resumedBytes, "Insufficient storage space")
+                        return
+                    }
+                    currentItem = currentItem.copy(
+                        fileName = resolvedFileName,
+                        extension = resolvedExt,
+                        totalBytes = resolvedTotalBytes,
+                        downloadedBytes = resumedBytes,
+                        localUri = directDest.localUriString,
+                        isDownloading = true,
+                        status = DownloadStatus.RUNNING,
+                        errorReason = null,
+                        etag = existingMeta.etag ?: currentItem.etag,
+                        lastModified = existingMeta.lastModified ?: currentItem.lastModified
+                    )
+                    if (!runIfHandleActive(handle) {
+                            repository.upsert(currentItem)
+                            postProgressNotification(currentItem)
+                        }
+                    ) return
+
+                    val channelSession = openMultiThreadChannel(directDest)
+                    val completedMulti = if (channelSession != null) {
+                        channelSession.use { session ->
+                            val ok = executeMultiThreadSegments(
+                                handle = handle,
+                                item = currentItem,
+                                downloadUrl = currentItem.url,
+                                userAgent = userAgent,
+                                referer = referer,
+                                directDest = directDest,
+                                channel = session.channel,
+                                totalBytes = resolvedTotalBytes,
+                                segments = existingMeta!!.segments,
+                                initialSegmentProgress = existingMeta!!.progress
+                            )
+                            if (!ok && isHandleStillValid(handle)) {
+                                runCatching { session.channel.truncate(0L) }
+                            }
+                            ok
+                        }
+                    } else {
+                        false
+                    }
+                    if (!isHandleStillValid(handle)) return
+                    if (completedMulti) {
+                        cleanupMultiThreadTempFiles(appContext, currentItem.id, downloadsDir, resolvedFileName)
+                        finalizeDirectDownload(
+                            handle = handle,
+                            currentItem = currentItem,
+                            directDest = directDest,
+                            resolvedExt = resolvedExt,
+                            finalMime = finalMime,
+                            resolvedTotalBytes = resolvedTotalBytes,
+                            downloaded = resolvedTotalBytes
+                        )
+                        return
+                    } else {
+                        cleanupMultiThreadTempFiles(appContext, currentItem.id, downloadsDir, resolvedFileName)
+                        existingBytes = 0L
+                    }
                 }
             }
 
@@ -1938,7 +1950,7 @@ class BrowserDownloadManager(
                             }
 
                             val multiSucceeded = channelSession.use { session ->
-                                executeMultiThreadSegments(
+                                val ok = executeMultiThreadSegments(
                                     handle = handle,
                                     item = currentItem,
                                     downloadUrl = effectiveUrl,
@@ -1950,6 +1962,10 @@ class BrowserDownloadManager(
                                     segments = segments,
                                     initialSegmentProgress = initProgress.toList()
                                 )
+                                if (!ok && isHandleStillValid(handle)) {
+                                    runCatching { session.channel.truncate(0L) }
+                                }
+                                ok
                             }
                             if (!isHandleStillValid(handle)) return
                             if (multiSucceeded) {
@@ -2914,7 +2930,7 @@ class BrowserDownloadManager(
     ) {
         val expectedLen = segment.expectedLength
         val segmentValidator = item.etag ?: item.lastModified
-        val maxAttempts = 3
+        val maxAttempts = MULTI_THREAD_MAX_SEGMENT_RETRIES
         for (attempt in 0 until maxAttempts) {
             val existingSegLen = progressArray.get(segment.index).coerceIn(0L, expectedLen)
             if (existingSegLen >= expectedLen) return
@@ -2936,8 +2952,29 @@ class BrowserDownloadManager(
                 if (!isHandleStillValid(handle)) {
                     throw CancellationException("Download paused or cancelled")
                 }
-                if (segResp.code != 206) {
+                val code = segResp.code
+                if (code == 408 || code == 429 || code in 500..504) {
+                    if (attempt >= maxAttempts - 1) {
+                        throw IOException("Server returned HTTP $code for segment ${segment.index}")
+                    }
+                    val retryAfterMs = parseRetryAfterMillis(segResp.header("Retry-After"))
+                    val backoffMs = retryAfterMs ?: (400L * (1 shl attempt.coerceAtMost(4)))
+                    delay(backoffMs.coerceIn(250L, 5_000L))
+                    continue
+                }
+                if (code != 206) {
                     throw FallbackToSingleThreadException()
+                }
+                val contentRange = segResp.header("Content-Range")
+                if (!contentRange.isNullOrBlank()) {
+                    val respStart = parseContentRangeStart(contentRange)
+                    val respTotal = parseContentRangeTotal(contentRange)
+                    if (respStart >= 0L && respStart != reqStart) {
+                        throw FallbackToSingleThreadException()
+                    }
+                    if (respTotal > 0L && respTotal != totalBytes) {
+                        throw FallbackToSingleThreadException()
+                    }
                 }
                 val body = segResp.body ?: throw IOException("Empty segment response")
                 var writtenInSeg = existingSegLen
@@ -2967,13 +3004,19 @@ class BrowserDownloadManager(
                             val now = System.currentTimeMillis()
                             val prevTime = lastReportTimeMs.get()
                             val prevBytes = lastReportedBytes.get()
-                            if (now - prevTime >= 350L ||
+                            val segmentJustFinished = writtenInSeg >= expectedLen
+                            if (segmentJustFinished ||
+                                now - prevTime >= 350L ||
                                 (combined - prevBytes >= 2L * 1024L * 1024L && now - prevTime >= 200L)
                             ) {
-                                if (lastReportTimeMs.compareAndSet(prevTime, now)) {
+                                if (segmentJustFinished || lastReportTimeMs.compareAndSet(prevTime, now)) {
+                                    lastReportTimeMs.set(now)
                                     lastReportedBytes.set(combined)
                                     val prevMetaTime = lastMetaPersistTimeMs.get()
-                                    if (now - prevMetaTime >= 1500L && lastMetaPersistTimeMs.compareAndSet(prevMetaTime, now)) {
+                                    if (segmentJustFinished ||
+                                        (now - prevMetaTime >= 1500L && lastMetaPersistTimeMs.compareAndSet(prevMetaTime, now))
+                                    ) {
+                                        lastMetaPersistTimeMs.set(now)
                                         runCatching {
                                             writeMultiThreadMetadata(
                                                 multiThreadStateFileFor(appContext, item.id),
@@ -3045,7 +3088,8 @@ class BrowserDownloadManager(
                 if (attempt >= maxAttempts - 1) {
                     throw ioe
                 }
-                delay(400L * (1 shl attempt))
+                val jitterMs = (segment.index * 50L)
+                delay((400L * (1 shl attempt.coerceAtMost(4)) + jitterMs).coerceAtMost(5_000L))
             } finally {
                 segResp?.let {
                     handle.unregisterResponse(it)
@@ -3943,6 +3987,8 @@ class BrowserDownloadManager(
         const val DEFAULT_MULTI_THREAD_ENABLED = true
         const val DEFAULT_MULTI_THREAD_COUNT = 4
         const val MULTI_THREAD_MIN_SIZE_BYTES = 64L * 1024L
+        private const val MULTI_THREAD_MAX_SEGMENT_RETRIES = 5
+        private val multiThreadMetaLock = Any()
 
         const val UNLIMITED_SPEED_LIMIT_KBPS = DownloadBandwidthLimiter.UNLIMITED_KBPS
         const val TURTLE_MODE_SPEED_LIMIT_KBPS = DownloadBandwidthLimiter.TURTLE_MODE_KBPS
@@ -4126,7 +4172,9 @@ class BrowserDownloadManager(
             fileName: String
         ) {
             runCatching {
-                multiThreadStateFileFor(context, downloadId).delete()
+                val stateFile = multiThreadStateFileFor(context, downloadId)
+                stateFile.delete()
+                File(stateFile.parentFile, "${stateFile.name}.tmp").delete()
                 File(dir, "$fileName.mt").delete()
                 dir.listFiles { f -> f.name.startsWith("$fileName.part.seg") }
                     ?.forEach { runCatching { it.delete() } }
@@ -4164,26 +4212,46 @@ class BrowserDownloadManager(
         }
 
         private fun writeMultiThreadMetadata(file: File, meta: MultiThreadMeta) {
-            file.parentFile?.mkdirs()
-            val arr = JSONArray()
-            meta.segments.forEach { seg ->
-                arr.put(
-                    JSONObject()
-                        .put("index", seg.index)
-                        .put("start", seg.start)
-                        .put("end", seg.end)
-                )
+            synchronized(multiThreadMetaLock) {
+                file.parentFile?.mkdirs()
+                val arr = JSONArray()
+                meta.segments.forEach { seg ->
+                    arr.put(
+                        JSONObject()
+                            .put("index", seg.index)
+                            .put("start", seg.start)
+                            .put("end", seg.end)
+                    )
+                }
+                val progressArr = JSONArray()
+                meta.progress.forEach { progressArr.put(it) }
+                val root = JSONObject()
+                    .put("totalBytes", meta.totalBytes)
+                    .put("segments", arr)
+                    .put("progress", progressArr)
+                meta.targetLocalUri?.let { root.put("targetLocalUri", it) }
+                meta.etag?.let { root.put("etag", it) }
+                meta.lastModified?.let { root.put("lastModified", it) }
+                val payload = root.toString().toByteArray(Charsets.UTF_8)
+                val tmpFile = File(file.parentFile, "${file.name}.tmp")
+                try {
+                    java.io.FileOutputStream(tmpFile).use { fos ->
+                        fos.write(payload)
+                        fos.flush()
+                        runCatching { fos.fd.sync() }
+                    }
+                    if (!tmpFile.renameTo(file)) {
+                        file.delete()
+                        if (!tmpFile.renameTo(file)) {
+                            file.writeBytes(payload)
+                            tmpFile.delete()
+                        }
+                    }
+                } catch (_: IOException) {
+                    runCatching { tmpFile.delete() }
+                    file.writeBytes(payload)
+                }
             }
-            val progressArr = JSONArray()
-            meta.progress.forEach { progressArr.put(it) }
-            val root = JSONObject()
-                .put("totalBytes", meta.totalBytes)
-                .put("segments", arr)
-                .put("progress", progressArr)
-            meta.targetLocalUri?.let { root.put("targetLocalUri", it) }
-            meta.etag?.let { root.put("etag", it) }
-            meta.lastModified?.let { root.put("lastModified", it) }
-            file.writeText(root.toString())
         }
 
         private fun readMultiThreadMetadata(file: File): MultiThreadMeta? {
@@ -4229,12 +4297,27 @@ class BrowserDownloadManager(
             return header.substring(slashIdx + 1).trim().toLongOrNull() ?: -1L
         }
 
+        private fun parseContentRangeStart(header: String?): Long {
+            if (header.isNullOrBlank()) return -1L
+            val rangePart = header.substringAfter(' ', "").substringBefore('/').trim()
+            val dashIdx = rangePart.indexOf('-')
+            if (dashIdx <= 0) return -1L
+            return rangePart.substring(0, dashIdx).trim().toLongOrNull() ?: -1L
+        }
+
         private fun parseContentRangeEnd(header: String?): Long {
             if (header.isNullOrBlank()) return -1L
             val rangePart = header.substringAfter(' ', "").substringBefore('/').trim()
             val dashIdx = rangePart.indexOf('-')
             if (dashIdx < 0 || dashIdx + 1 >= rangePart.length) return -1L
             return rangePart.substring(dashIdx + 1).trim().toLongOrNull() ?: -1L
+        }
+
+        private fun parseRetryAfterMillis(header: String?): Long? {
+            val raw = header?.trim().orEmpty()
+            if (raw.isEmpty()) return null
+            val seconds = raw.toLongOrNull() ?: return null
+            return if (seconds > 0L) seconds * 1000L else null
         }
 
         private fun friendlyNetworkError(e: Exception): String = when (e) {
@@ -4997,6 +5080,9 @@ class BrowserDownloadManager(
 
         fun formatBytes(bytes: Long): String =
             DownloadMetadataUtils.formatBytes(bytes)
+
+        fun formatSummaryBytes(bytes: Long): String =
+            DownloadMetadataUtils.formatSummaryBytes(bytes)
 
         fun formatSpeed(bytesPerSec: Long): String =
             DownloadMetadataUtils.formatSpeed(bytesPerSec)

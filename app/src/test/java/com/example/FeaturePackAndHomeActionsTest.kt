@@ -393,6 +393,82 @@ class FeaturePackAndHomeActionsTest {
     }
 
     @Test
+    fun `floating download progress pill skips queued downloads and shows only once per session`() {
+        val queuedOnly = listOf(
+            DownloadItem(
+                id = "dl-q-only",
+                fileName = "queued-first.zip",
+                url = "https://example.com/queued-first.zip",
+                totalBytes = 5_000_000L,
+                downloadedBytes = 0L,
+                isDownloading = true,
+                status = DownloadStatus.QUEUED
+            )
+        )
+        val itemsFlow = MutableStateFlow(queuedOnly)
+
+        composeRule.mainClock.autoAdvance = false
+        composeRule.setContent {
+            val items by itemsFlow.collectAsStateWithLifecycle()
+            BrowsonTheme(themeMode = ThemeMode.LIGHT) {
+                FloatingDownloadProgressPill(
+                    downloadItems = items,
+                    onPauseOrResume = {},
+                    onOpenDownloads = {}
+                )
+            }
+        }
+        composeRule.mainClock.advanceTimeBy(300L)
+        // Must NOT show when download is added in queue
+        composeRule.onAllNodesWithTag("inline_download_progress_pill").assertCountEquals(0)
+
+        // First active running download shows the pill once
+        val running = DownloadItem(
+            id = "dl-run-1",
+            fileName = "movie.mp4",
+            url = "https://example.com/movie.mp4",
+            totalBytes = 10_000_000L,
+            downloadedBytes = 1_000_000L,
+            speedBytesPerSec = 500_000L,
+            isDownloading = true,
+            status = DownloadStatus.RUNNING
+        )
+        itemsFlow.value = listOf(running)
+        composeRule.mainClock.advanceTimeBy(300L)
+        composeRule.onNodeWithTag("inline_download_progress_pill").assertIsDisplayed()
+
+        // Auto-hides after 2 seconds
+        composeRule.mainClock.advanceTimeBy(2200L)
+        composeRule.onAllNodesWithTag("inline_download_progress_pill").assertCountEquals(0)
+
+        // Adding another download to queue must NOT show the preview pill again
+        val queuedSecond = DownloadItem(
+            id = "dl-q-2",
+            fileName = "second.zip",
+            url = "https://example.com/second.zip",
+            totalBytes = 8_000_000L,
+            downloadedBytes = 0L,
+            isDownloading = true,
+            status = DownloadStatus.QUEUED
+        )
+        itemsFlow.value = listOf(running, queuedSecond)
+        composeRule.mainClock.advanceTimeBy(500L)
+        composeRule.onAllNodesWithTag("inline_download_progress_pill").assertCountEquals(0)
+
+        // Even when the queued download starts running during the same session, pill stays hidden
+        itemsFlow.value = listOf(queuedSecond.copy(status = DownloadStatus.RUNNING))
+        composeRule.mainClock.advanceTimeBy(500L)
+        composeRule.onAllNodesWithTag("inline_download_progress_pill").assertCountEquals(0)
+
+        // Once all downloads finish and a brand-new download starts later, pill shows once again
+        itemsFlow.value = emptyList()
+        composeRule.mainClock.advanceTimeBy(200L)
+        itemsFlow.value = listOf(running.copy(id = "dl-run-new", fileName = "next.mp4"))
+        composeRule.mainClock.advanceTimeBy(300L)
+        composeRule.onNodeWithTag("inline_download_progress_pill").assertIsDisplayed()
+    }
+
+    @Test
     fun `page media sniffer extracts size quality and audio language from url dom and manifests`() {
         val richVideo = PageMediaSniffer.classifyMediaResource(
             url = "https://cdn.example.com/videos/episode_1080p.mp4?clen=52428800&lang=hi",
@@ -1022,7 +1098,14 @@ class FeaturePackAndHomeActionsTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("Scan Media").assertIsDisplayed()
+        composeRule.onNodeWithText("Scanned Media").assertIsDisplayed()
+        composeRule.onAllNodesWithTag("page_media_clear_btn").assertCountEquals(0)
+        val rescanBounds = composeRule.onNodeWithTag("page_media_rescan_btn").getUnclippedBoundsInRoot()
+        val titleBounds = composeRule.onNodeWithTag("page_media_title").getUnclippedBoundsInRoot()
+        val countBounds = composeRule.onNodeWithTag("page_media_count_badge").getUnclippedBoundsInRoot()
+        assertTrue("Refresh icon should be left of Scanned Media title", rescanBounds.right.value <= titleBounds.left.value + 1f)
+        assertTrue("Media count should be right of Scanned Media title", titleBounds.right.value <= countBounds.left.value + 1f)
+        composeRule.onNodeWithText("2 detected").assertIsDisplayed()
         composeRule.onAllNodesWithTag("page_media_filter_all").assertCountEquals(0)
         composeRule.onNodeWithTag("page_media_filter_video").assertIsDisplayed()
         composeRule.onNodeWithTag("page_media_filter_stream").assertIsDisplayed()
@@ -1045,9 +1128,7 @@ class FeaturePackAndHomeActionsTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Theme Song").assertIsDisplayed()
         composeRule.onAllNodesWithText("DRM Movie").assertCountEquals(0)
-
-        composeRule.onNodeWithTag("page_media_clear_btn").performClick()
-        assertTrue(cleared)
+        assertFalse(cleared)
     }
 
     @Test

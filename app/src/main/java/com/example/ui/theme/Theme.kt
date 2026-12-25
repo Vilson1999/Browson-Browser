@@ -290,6 +290,9 @@ data class AppThemeColors(
         return tween(durationMillis = scaledDuration(baseMs), easing = FastOutSlowInEasing)
     }
 
+    fun barColorMotionSpec(): FiniteAnimationSpec<Color> =
+        colorMotionSpec(baseMs = BAR_COLOR_TRANSITION_MS)
+
     fun panelEnterTransition(baseMs: Int = 170): EnterTransition {
         if (!isAnimationEnabled) return EnterTransition.None
         val ms = scaledDuration(baseMs)
@@ -336,6 +339,8 @@ data class AppThemeColors(
         }
     }
 }
+
+internal const val BAR_COLOR_TRANSITION_MS = 110
 
 val LocalAppTheme = staticCompositionLocalOf {
     AppThemeColors(

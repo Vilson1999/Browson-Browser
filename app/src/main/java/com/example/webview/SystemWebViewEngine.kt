@@ -971,14 +971,8 @@ object SystemWebViewEngine {
         }.getOrDefault(raw)
     }
 
-    const val PREVIEW_CAPTURE_MIN_PROGRESS: Int = 98
-    const val PREVIEW_CAPTURE_FAST_LOAD_MS: Long = 1200L
-    const val PREVIEW_CAPTURE_MEDIUM_LOAD_MS: Long = 3000L
-    const val PREVIEW_CAPTURE_DELAY_MS: Long = 80L
-    const val PREVIEW_CAPTURE_FINAL_DELAY_MS: Long = 1000L
-    const val PREVIEW_CAPTURE_STUCK_WAIT_MS: Long = 1000L
-    const val PREVIEW_CAPTURE_STUCK_CAPTURE_DELAY_MS: Long = 250L
-    const val PREVIEW_CAPTURE_STUCK_MAX_TOTAL_MS: Long = 2000L
+    const val PREVIEW_CAPTURE_MIN_PROGRESS: Int = 99
+    const val PREVIEW_CAPTURE_DELAY_MS: Long = 2_000L
     const val PREVIEW_MAX_WIDTH_PX: Int = 360
     const val PREVIEW_JPEG_QUALITY: Int = 72
     const val DUPLICATE_POPUP_WINDOW_MS: Long = 1500L
@@ -1026,47 +1020,15 @@ object SystemWebViewEngine {
             (nowMs - lastOpenedAtMs) in 0L until windowMs
     }
 
-    fun resolveAdaptivePreviewTargetProgress(loadElapsedMs: Long): Int {
-        return when {
-            loadElapsedMs <= PREVIEW_CAPTURE_FAST_LOAD_MS -> 98
-            loadElapsedMs <= PREVIEW_CAPTURE_MEDIUM_LOAD_MS -> 99
-            else -> 100
-        }
-    }
-
     fun shouldCapturePreviewAtProgress(
         progressPercent: Int,
-        lastCapturedProgress: Int,
-        targetProgress: Int = PREVIEW_CAPTURE_MIN_PROGRESS
+        lastCapturedProgress: Int
     ): Boolean {
-        val effectiveTarget = targetProgress.coerceIn(PREVIEW_CAPTURE_MIN_PROGRESS, 100)
-        if (effectiveTarget >= 100) {
-            return progressPercent >= 100 && lastCapturedProgress < 100
-        }
-        return when (progressPercent) {
-            in effectiveTarget..99 -> lastCapturedProgress < progressPercent
-            100 -> lastCapturedProgress < 100
+        return when {
+            progressPercent >= 100 -> lastCapturedProgress < 100
+            progressPercent == PREVIEW_CAPTURE_MIN_PROGRESS -> lastCapturedProgress < PREVIEW_CAPTURE_MIN_PROGRESS
             else -> false
         }
-    }
-
-    fun isPreviewProgressStuckCandidate(progressPercent: Int): Boolean {
-        return progressPercent in PREVIEW_CAPTURE_MIN_PROGRESS..100
-    }
-
-    fun shouldCaptureAfterStuckWait(
-        progressAtStart: Int,
-        progressAfterWait: Int,
-        isStillLoading: Boolean
-    ): Boolean {
-        if (!isPreviewProgressStuckCandidate(progressAtStart)) return false
-        if (!isPreviewProgressStuckCandidate(progressAfterWait)) return false
-        return isStillLoading || progressAfterWait == progressAtStart
-    }
-
-    fun previewCaptureTotalDelayForStuckLoadMs(): Long {
-        return (PREVIEW_CAPTURE_STUCK_WAIT_MS + PREVIEW_CAPTURE_STUCK_CAPTURE_DELAY_MS)
-            .coerceAtMost(PREVIEW_CAPTURE_STUCK_MAX_TOTAL_MS - 1L)
     }
 
     fun shouldKeepWebViewScreenOn(
@@ -1752,6 +1714,11 @@ object SystemWebViewEngine {
                         'html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .shortsLockupViewModelHostThumbnailContainer, html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .shortsLockupViewModelHostThumbnailParent, html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .reel-item-thumbnail-container, html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .yt-thumbnail-view-model, html:not(.browson-yt-shorts) [data-browson-shorts-track="1"] .shortsLockupViewModelHostThumbnailContainer, html:not(.browson-yt-shorts) [data-browson-shorts-track="1"] .shortsLockupViewModelHostThumbnailParent, html:not(.browson-yt-shorts) [data-browson-shorts-track="1"] .reel-item-thumbnail-container, html:not(.browson-yt-shorts) [data-browson-shorts-track="1"] .yt-thumbnail-view-model { width: 100% !important; min-width: 100% !important; max-width: 100% !important; aspect-ratio: 9 / 16 !important; height: auto !important; border-radius: 10px !important; overflow: hidden !important; }',
                         'html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .shortsLockupViewModelHostThumbnail img, html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .shortsLockupViewModelHostThumbnailContainer > img, html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .reel-item-thumbnail-container img, html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .ytThumbnailViewModelImage img, html:not(.browson-yt-shorts) [data-browson-shorts-track="1"] .shortsLockupViewModelHostThumbnail img, html:not(.browson-yt-shorts) [data-browson-shorts-track="1"] .shortsLockupViewModelHostThumbnailContainer > img, html:not(.browson-yt-shorts) [data-browson-shorts-track="1"] .reel-item-thumbnail-container img, html:not(.browson-yt-shorts) [data-browson-shorts-track="1"] .ytThumbnailViewModelImage img { width: 100% !important; height: 100% !important; object-fit: cover !important; display: block !important; }',
                         'html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .shortsLockupViewModelHostOutsideMetadataContainer, html:not(.browson-yt-shorts) ytm-reel-shelf-renderer .shortsLockupViewModelHostMetadata, html:not(.browson-yt-shorts) [data-browson-shorts-track="1"] .shortsLockupViewModelHostOutsideMetadataContainer, html:not(.browson-yt-shorts) [data-browson-shorts-track="1"] .shortsLockupViewModelHostMetadata { width: 100% !important; min-width: 0 !important; box-sizing: border-box !important; }',
+                        '/* Watch-page related videos: display Shorts shelves as a single horizontal scrollable row only */',
+                        'html.browson-yt-watch ytm-reel-shelf-renderer, html.browson-yt-watch [data-browson-shorts-shelf="1"] { width: 100% !important; max-width: 100% !important; overflow: hidden !important; }',
+                        'html.browson-yt-watch ytm-reel-shelf-renderer .reel-shelf-items, html.browson-yt-watch [data-browson-shorts-track="1"] { display: flex !important; flex-direction: row !important; flex-wrap: nowrap !important; align-items: flex-start !important; justify-content: flex-start !important; gap: 10px !important; overflow-x: auto !important; overflow-y: hidden !important; width: 100% !important; padding-left: 12px !important; padding-right: 12px !important; padding-bottom: 6px !important; box-sizing: border-box !important; scroll-snap-type: x proximity !important; -webkit-overflow-scrolling: touch !important; touch-action: pan-x pan-y !important; }',
+                        'html.browson-yt-watch ytm-reel-shelf-renderer .reel-shelf-items > *, html.browson-yt-watch [data-browson-shorts-card="1"] { width: 140px !important; min-width: 140px !important; max-width: 140px !important; flex: 0 0 140px !important; height: auto !important; align-self: flex-start !important; box-sizing: border-box !important; margin: 0 !important; padding: 0 !important; display: block !important; visibility: visible !important; scroll-snap-align: start !important; }',
+                        'html.browson-yt-watch ytm-reel-shelf-renderer .shortsLockupViewModelHostThumbnailContainer, html.browson-yt-watch ytm-reel-shelf-renderer .shortsLockupViewModelHostThumbnailParent, html.browson-yt-watch ytm-reel-shelf-renderer .reel-item-thumbnail-container, html.browson-yt-watch ytm-reel-shelf-renderer .yt-thumbnail-view-model, html.browson-yt-watch [data-browson-shorts-track="1"] .shortsLockupViewModelHostThumbnailContainer, html.browson-yt-watch [data-browson-shorts-track="1"] .shortsLockupViewModelHostThumbnailParent, html.browson-yt-watch [data-browson-shorts-track="1"] .reel-item-thumbnail-container, html.browson-yt-watch [data-browson-shorts-track="1"] .yt-thumbnail-view-model { width: 100% !important; min-width: 100% !important; max-width: 100% !important; aspect-ratio: 9 / 16 !important; height: auto !important; border-radius: 10px !important; overflow: hidden !important; }',
                         '.shortsLockupViewModelHostThumbnailContainer, .reel-item-thumbnail-container { border-radius: 10px !important; overflow: hidden !important; }',
                         '.shortsLockupViewModelHost img, ytm-reel-item-renderer img, .reel-item-thumbnail-container img { object-fit: cover !important; }',
                         '/* Keep related playlist thumbnails crisp and aligned */',
@@ -2494,7 +2461,8 @@ object SystemWebViewEngine {
                     function applyShortsAndCards() {
                         try {
                             var docEl = document.documentElement;
-                            if (!docEl || docEl.classList.contains('browson-yt-shorts') || docEl.classList.contains('browson-yt-watch')) return;
+                            if (!docEl || docEl.classList.contains('browson-yt-shorts')) return;
+                            var isWatchCtx = docEl.classList.contains('browson-yt-watch');
                             var MAX_SHORTS_PER_SHELF = 20;
                             var shelves = document.querySelectorAll('ytm-reel-shelf-renderer, ytm-rich-shelf-renderer, grid-shelf-view-model, ytm-grid-shelf-view-model, yt-grid-shelf-view-model, .ytGridShelfViewModelHost, ytm-rich-section-renderer');
                             for (var s = 0; s < shelves.length; s++) {
@@ -2539,7 +2507,7 @@ object SystemWebViewEngine {
                                 var expandTries = parseInt(shelf.dataset.browsonShortsExpandTries || '0', 10) || 0;
                                 var lastExpandMs = parseInt(shelf.dataset.browsonShortsExpandAt || '0', 10) || 0;
                                 var nowExpandMs = Date.now();
-                                if (cards.length <= 6 && expandTries < 3 && (nowExpandMs - lastExpandMs) > 1200) {
+                                if (!isWatchCtx && cards.length <= 6 && expandTries < 3 && (nowExpandMs - lastExpandMs) > 1200) {
                                     var btns = shelf.querySelectorAll('button, [role="button"], yt-button-view-model button');
                                     for (var bIdx = 0; bIdx < btns.length; bIdx++) {
                                         var expBtn = btns[bIdx];

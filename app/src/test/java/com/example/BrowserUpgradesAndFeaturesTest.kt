@@ -14,6 +14,7 @@ import com.example.blocker.AdBlockerMode
 import com.example.blocker.ContentBlockerEngine
 import com.example.data.BackupRestoreManager
 import com.example.data.BrowserPreferencesStore
+import com.example.data.BrowserUiCacheManager
 import com.example.data.SessionRestoreMode
 import com.example.data.SiteSettingsStore
 import com.example.data.SuggestionsPrivacyMode
@@ -48,6 +49,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
@@ -61,6 +63,8 @@ class BrowserUpgradesAndFeaturesTest {
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
+        File(context.filesDir, "ui_cache").deleteRecursively()
+        BrowserUiCacheManager.resetInMemoryStateForTests()
         SiteSettingsStore.resetInMemoryForTests()
         ContentBlockerEngine.resetToDefaults()
         ContentBlockerEngine.resetBlockedCounters()
@@ -68,6 +72,8 @@ class BrowserUpgradesAndFeaturesTest {
 
     @After
     fun tearDown() {
+        File(context.filesDir, "ui_cache").deleteRecursively()
+        BrowserUiCacheManager.resetInMemoryStateForTests()
         SiteSettingsStore.resetInMemoryForTests()
         runBlocking {
             withContext(Dispatchers.IO) {
@@ -189,6 +195,8 @@ class BrowserUpgradesAndFeaturesTest {
         assertTrue(vmNewTab.uiState.value.historyItems.isEmpty())
 
         // When a Home tab already exists, does NOT open another Home tab (just focuses it)
+        File(context.filesDir, "ui_cache").deleteRecursively()
+        BrowserUiCacheManager.resetInMemoryStateForTests()
         BrowserPreferencesStore.saveNormalTabs(
             tabs = listOf(
                 BrowserTab("tab-1", "Kotlin", "https://kotlinlang.org", isHome = false),

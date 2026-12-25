@@ -379,52 +379,49 @@ internal fun StreamDownloadSheetContent(
                 modifier = Modifier.size(19.dp)
             )
             Spacer(modifier = Modifier.width(10.dp))
-            Text(
-                text = resolvedLocationDisplay,
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.Medium,
-                color = appTheme.onSurface,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("ask_download_location_text")
-            )
             Column(
-                horizontalAlignment = Alignment.End,
-                modifier = Modifier.padding(start = 4.dp)
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                BouncyTextButton(
-                    onClick = onChooseCustomFolder,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("ask_download_choose_location_btn")
-                ) {
-                    Text(
-                        text = "Choose",
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = appTheme.primary
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Icon(
-                        imageVector = Icons.Filled.FolderOpen,
-                        contentDescription = "Choose folder",
-                        tint = appTheme.primary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
+                Text(
+                    text = resolvedLocationDisplay,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = appTheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("ask_download_location_text")
+                )
                 if (availableBytes > 0L) {
                     Text(
                         text = "Free: ${BrowserDownloadManager.formatBytes(availableBytes)}",
                         fontSize = 10.5.sp,
                         color = appTheme.onSurfaceVariant,
-                        modifier = Modifier
-                            .padding(end = 10.dp, bottom = 2.dp)
-                            .testTag("ask_download_free_space_text")
+                        modifier = Modifier.testTag("ask_download_free_space_text")
                     )
                 }
+            }
+            BouncyTextButton(
+                onClick = onChooseCustomFolder,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                modifier = Modifier
+                    .padding(start = 4.dp)
+                    .heightIn(min = 48.dp)
+                    .testTag("ask_download_choose_location_btn")
+            ) {
+                Text(
+                    text = "Choose",
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = appTheme.primary
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Icon(
+                    imageVector = Icons.Filled.FolderOpen,
+                    contentDescription = "Choose folder",
+                    tint = appTheme.primary,
+                    modifier = Modifier.size(16.dp)
+                )
             }
         }
     }

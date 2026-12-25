@@ -2175,9 +2175,10 @@ fun BrowserScreen(
         }
     }
 
+    val barColorAnimSpec = appTheme.barColorMotionSpec()
     val barBg = rememberThemeAwareColor(
         targetValue = activeSiteColorArgb?.let { Color(it) } ?: appTheme.topBarBg,
-        animationSpec = appTheme.colorMotionSpec(baseMs = 200),
+        animationSpec = barColorAnimSpec,
         label = "address_bar_bg_color"
     )
     val pillBackdropBg = rememberThemeAwareColor(
@@ -2186,31 +2187,47 @@ fun BrowserScreen(
             isDark = appTheme.isDark,
             fallback = appTheme.background
         ),
-        animationSpec = appTheme.colorMotionSpec(baseMs = 200),
+        animationSpec = barColorAnimSpec,
         label = "address_bar_pill_backdrop_color"
     )
     val hasSiteBarColor = activeSiteColorArgb != null
     val isLightSiteBar = activeSiteColorArgb?.let { SiteThemeColorExtractor.isLightColor(it) } ?: false
-    val barPrimaryContentColor = when {
-        !hasSiteBarColor -> appTheme.onSurface
-        isLightSiteBar -> Color(0xFF111827)
-        else -> Color.White
-    }
-    val barSecondaryContentColor = when {
-        !hasSiteBarColor -> appTheme.onSurfaceVariant
-        isLightSiteBar -> Color(0xFF374151)
-        else -> Color.White.copy(alpha = 0.88f)
-    }
-    val barAccentColor = when {
-        !hasSiteBarColor -> appTheme.primary
-        isLightSiteBar -> Color(0xFF111827)
-        else -> Color.White
-    }
-    val barBorder = when {
-        !hasSiteBarColor -> appTheme.topBarBorder
-        isLightSiteBar -> Color.Black.copy(alpha = 0.12f)
-        else -> Color.White.copy(alpha = 0.18f)
-    }
+    val barPrimaryContentColor = rememberThemeAwareColor(
+        targetValue = when {
+            !hasSiteBarColor -> appTheme.onSurface
+            isLightSiteBar -> Color(0xFF111827)
+            else -> Color.White
+        },
+        animationSpec = barColorAnimSpec,
+        label = "address_bar_primary_content_color"
+    )
+    val barSecondaryContentColor = rememberThemeAwareColor(
+        targetValue = when {
+            !hasSiteBarColor -> appTheme.onSurfaceVariant
+            isLightSiteBar -> Color(0xFF374151)
+            else -> Color.White.copy(alpha = 0.88f)
+        },
+        animationSpec = barColorAnimSpec,
+        label = "address_bar_secondary_content_color"
+    )
+    val barAccentColor = rememberThemeAwareColor(
+        targetValue = when {
+            !hasSiteBarColor -> appTheme.primary
+            isLightSiteBar -> Color(0xFF111827)
+            else -> Color.White
+        },
+        animationSpec = barColorAnimSpec,
+        label = "address_bar_accent_color"
+    )
+    val barBorder = rememberThemeAwareColor(
+        targetValue = when {
+            !hasSiteBarColor -> appTheme.topBarBorder
+            isLightSiteBar -> Color.Black.copy(alpha = 0.12f)
+            else -> Color.White.copy(alpha = 0.18f)
+        },
+        animationSpec = barColorAnimSpec,
+        label = "address_bar_border_color"
+    )
     val loadingBarColor = if (hasSiteBarColor) {
         Color(SiteThemeColorExtractor.resolveOppositeProgressColor(barBg.toArgb()))
     } else {

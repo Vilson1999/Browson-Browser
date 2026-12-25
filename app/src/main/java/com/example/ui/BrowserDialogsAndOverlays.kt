@@ -73,6 +73,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.zIndex
 import com.example.R
 import com.example.blocker.BlockDecision
@@ -745,90 +746,104 @@ internal fun CloseAppDownloadWarningDialog(
 ) {
     val appTheme = LocalAppTheme.current
     val warningAccent = if (appTheme.isDark) Color(0xFFFBBF24) else Color(0xFFD97706)
-    val exitAccent = if (appTheme.isDark) Color(0xFFF87171) else Color(0xFFDC2626)
+    val exitAccent = Color(0xFFDC2626)
+    val stayAccent = Color(0xFF15803D)
     val message = if (activeDownloadCount <= 1) {
         "A download is currently running. If you exit now, the download will be paused."
     } else {
         "$activeDownloadCount downloads are currently running. If you exit now, they will be paused."
     }
 
-    AlertDialog(
-        onDismissRequest = onStay,
-        containerColor = appTheme.surface,
-        titleContentColor = appTheme.onSurface,
-        textContentColor = appTheme.onSurfaceVariant,
-        shape = RoundedCornerShape(24.dp),
-        modifier = Modifier.testTag("close_app_download_warning_dialog"),
-        icon = {
-            Box(
+    Dialog(onDismissRequest = onStay) {
+        Surface(
+            color = appTheme.surface,
+            contentColor = appTheme.onSurface,
+            shape = RoundedCornerShape(24.dp),
+            tonalElevation = 6.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("close_app_download_warning_dialog")
+        ) {
+            Column(
                 modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .background(warningAccent.copy(alpha = 0.14f)),
-                contentAlignment = Alignment.Center
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 22.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Icon(
-                    imageVector = Icons.Filled.WarningAmber,
-                    contentDescription = stringResource(R.string.close_app_download_warning_title),
-                    tint = warningAccent,
-                    modifier = Modifier.size(26.dp)
-                )
-            }
-        },
-        title = {
-            Text(
-                text = stringResource(R.string.close_app_download_warning_title),
-                fontWeight = FontWeight.Bold,
-                fontSize = 18.sp,
-                textAlign = TextAlign.Center
-            )
-        },
-        text = {
-            Text(
-                text = message,
-                fontSize = 14.sp,
-                lineHeight = 20.sp,
-                color = appTheme.onSurfaceVariant,
-                textAlign = TextAlign.Center
-            )
-        },
-        confirmButton = {
-            BouncyButton(
-                onClick = onExit,
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = exitAccent,
-                    contentColor = Color.White
-                ),
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("close_app_download_exit_btn")
-            ) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(warningAccent.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.WarningAmber,
+                        contentDescription = stringResource(R.string.close_app_download_warning_title),
+                        tint = warningAccent,
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.height(16.dp))
                 Text(
-                    text = stringResource(R.string.close_app_download_exit),
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1
-                )
-            }
-        },
-        dismissButton = {
-            BouncyOutlinedButton(
-                onClick = onStay,
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, appTheme.cardBorder),
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("close_app_download_stay_btn")
-            ) {
-                Text(
-                    text = stringResource(R.string.close_app_download_stay),
-                    fontWeight = FontWeight.Medium,
+                    text = stringResource(R.string.close_app_download_warning_title),
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp,
                     color = appTheme.onSurface,
-                    maxLines = 1
+                    textAlign = TextAlign.Center
                 )
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = message,
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp,
+                    color = appTheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(modifier = Modifier.height(22.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    BouncyButton(
+                        onClick = onExit,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = exitAccent,
+                            contentColor = Color.White
+                        ),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("close_app_download_exit_btn")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.close_app_download_exit),
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                    }
+                    BouncyButton(
+                        onClick = onStay,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = stayAccent,
+                            contentColor = Color.White
+                        ),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("close_app_download_stay_btn")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.close_app_download_stay),
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                    }
+                }
             }
         }
-    )
+    }
 }
 
 @Composable

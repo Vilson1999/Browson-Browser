@@ -102,7 +102,7 @@ fun BottomToolbar(
     val effectiveBarColorArgb = if (forceSolidThemeBar) null else (wallpaperTintColorArgb ?: siteBarColorArgb)
     val hasSiteBarColor = effectiveBarColorArgb != null
     val isLightSiteBar = effectiveBarColorArgb?.let { SiteThemeColorExtractor.isLightColor(it) } ?: false
-    val colorAnimSpec = appTheme.colorMotionSpec<Color>(baseMs = 240)
+    val colorAnimSpec = appTheme.barColorMotionSpec()
     // Animate the full resolved color (including 0.10f alpha for wallpaper tint) so switching
     // Home -> Web transitions smoothly without ever flashing the wallpaper color at full opacity.
     val targetSolidBarBg = overrideBarBgColor ?: when {

@@ -201,7 +201,7 @@ class IncognitoModeTest {
     }
 
     @Test
-    fun `browser header bar shows incognito icon before 3 dot menu only in incognito mode`() {
+    fun `browser header bar shows incognito icon left of security icon only in incognito mode`() {
         val incognitoState = androidx.compose.runtime.mutableStateOf(false)
         composeRule.setContent {
             BrowsonTheme(themeMode = ThemeMode.DARK, isIncognito = incognitoState.value) {
@@ -257,14 +257,14 @@ class IncognitoModeTest {
         val iconBounds = composeRule.onNodeWithTag("browser_header_incognito_icon", useUnmergedTree = true)
             .assertIsDisplayed()
             .fetchSemanticsNode().boundsInRoot
-        val menuBounds = composeRule.onNodeWithTag("browser_more_options_button", useUnmergedTree = true)
+        val shieldBounds = composeRule.onNodeWithTag("webview_protection_shield", useUnmergedTree = true)
             .assertIsDisplayed()
             .fetchSemanticsNode().boundsInRoot
-        assertTrue("Incognito icon should be placed before 3-dot menu", iconBounds.right <= menuBounds.left + 2f)
+        assertTrue("Incognito icon should be placed left of security icon", iconBounds.right <= shieldBounds.left + 2f)
     }
 
     @Test
-    fun `tabs bottom sheet shows incognito icon before 3 dot menu only on incognito tabs`() {
+    fun `tabs bottom sheet shows incognito icon before 3 dot menu and watermark only on incognito tabs`() {
         val normalTab = com.example.model.BrowserTab("norm-1", "Normal", "https://normal.example.com", isHome = false, isIncognito = false)
         val incogTab = com.example.model.BrowserTab("inc-1", "Secret", "https://secret.example.com", isHome = false, isIncognito = true)
         val showIncogState = androidx.compose.runtime.mutableStateOf(true)
@@ -285,6 +285,7 @@ class IncognitoModeTest {
             }
         }
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("tabs_menu_incognito_watermark", useUnmergedTree = true).assertIsDisplayed()
         val iconBounds = composeRule.onNodeWithTag("tab_poster_incognito_icon_inc-1", useUnmergedTree = true)
             .assertIsDisplayed()
             .fetchSemanticsNode().boundsInRoot
@@ -296,5 +297,30 @@ class IncognitoModeTest {
         showIncogState.value = false
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("tab_poster_incognito_icon_norm-1", useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithTag("tabs_menu_incognito_watermark", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun `tool menu shows incognito watermark only when incognito mode is on`() {
+        val incognitoState = androidx.compose.runtime.mutableStateOf(false)
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.DARK, isIncognito = incognitoState.value) {
+                com.example.ui.components.MenuBottomSheet(
+                    themeMode = ThemeMode.DARK,
+                    onThemeModeChange = {},
+                    onAddSpeedDial = {},
+                    onOpenSettings = {},
+                    onToolSelected = {},
+                    isIncognito = incognitoState.value,
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("tool_menu_incognito_watermark", useUnmergedTree = true).assertDoesNotExist()
+
+        incognitoState.value = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("tool_menu_incognito_watermark", useUnmergedTree = true).assertIsDisplayed()
     }
 }

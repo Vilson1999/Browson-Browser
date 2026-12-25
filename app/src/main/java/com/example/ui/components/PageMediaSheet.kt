@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,7 +28,6 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Language
@@ -65,6 +65,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import com.example.downloads.DownloadMetadataUtils
@@ -136,79 +138,109 @@ fun PageMediaSheet(
 
     val subtitleText = when {
         isBlacklisted -> "${host.ifBlank { "Current page" }} • Black listed (disabled)"
-        isWishlisted -> "${host.ifBlank { "Current page" }} • Wish listed • ${items.size} detected"
-        else -> "${host.ifBlank { "Current page" }} • ${items.size} detected"
+        isWishlisted -> "${host.ifBlank { "Current page" }} • Wish listed"
+        else -> host.ifBlank { "Current page" }
     }
 
-    AlertDialog(
+    Dialog(
         onDismissRequest = onDismiss,
-        containerColor = appTheme.surface,
-        title = {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = appTheme.surface,
+            tonalElevation = 0.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 16.dp)
+                .widthIn(max = 390.dp)
+                .testTag("page_media_dialog")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Scan Media",
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = appTheme.onSurface
-                    )
-                    Text(
-                        text = subtitleText,
-                        fontSize = 11.sp,
-                        color = if (isBlacklisted) Color(0xFFDC2626) else appTheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                if (!isBlacklisted) {
-                    if (items.isNotEmpty() && onClearItems != null) {
-                        BouncyIconButton(
-                            onClick = {
-                                selectedCategory = null
-                                onClearItems()
-                            },
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (!isBlacklisted) {
+                            BouncyIconButton(
+                                onClick = onRescan,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("page_media_rescan_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Refresh,
+                                    contentDescription = "Rescan page media",
+                                    tint = appTheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                        Column(
                             modifier = Modifier
-                                .size(48.dp)
-                                .testTag("page_media_clear_btn")
+                                .weight(1f)
+                                .padding(start = if (!isBlacklisted) 0.dp else 4.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.DeleteOutline,
-                                contentDescription = "Clear detected media list",
-                                tint = appTheme.onSurfaceVariant
+                            Text(
+                                text = "Scanned Media",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = appTheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag("page_media_title")
+                            )
+                            Text(
+                                text = subtitleText,
+                                fontSize = 11.sp,
+                                color = if (isBlacklisted) Color(0xFFDC2626) else appTheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
-                    BouncyIconButton(
-                        onClick = onRescan,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("page_media_rescan_btn")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Refresh,
-                            contentDescription = "Rescan page media",
-                            tint = appTheme.primary
-                        )
+                    if (!isBlacklisted) {
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = appTheme.primary.copy(alpha = 0.12f),
+                            border = BorderStroke(1.dp, appTheme.primary.copy(alpha = 0.25f)),
+                            modifier = Modifier.testTag("page_media_count_badge")
+                        ) {
+                            Text(
+                                text = "${items.size} detected",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = appTheme.primary,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
                     }
                 }
-            }
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .heightIn(max = 460.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                if (host.isNotBlank() && (onToggleWishlist != null || onToggleBlacklist != null)) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 480.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (host.isNotBlank() && (onToggleWishlist != null || onToggleBlacklist != null)) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                         if (onToggleWishlist != null) {
                             FilterChip(
                                 selected = isWishlisted,
@@ -393,19 +425,24 @@ fun PageMediaSheet(
                         }
                     }
                 }
-            }
-        },
-        confirmButton = {
-            BouncyTextButton(
-                onClick = onDismiss,
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("page_media_close_btn")
-            ) {
-                Text("Close")
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    BouncyTextButton(
+                        onClick = onDismiss,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("page_media_close_btn")
+                    ) {
+                        Text("Close")
+                    }
+                }
             }
         }
-    )
+    }
 }
 
 @Composable

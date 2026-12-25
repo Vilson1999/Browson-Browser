@@ -17,6 +17,7 @@
     <string name="action_edit">Edit</string>
     <string name="action_delete">Delete</string>
     <string name="action_remove">Remove</string>
+    <string name="action_clear">Clear</string>
     <string name="edit_bookmark">Edit Bookmark</string>
     <string name="tool_add_speed_dial">Add to Speed Dial</string>
     <string name="tool_settings">Settings</string>
