@@ -971,7 +971,8 @@ object SystemWebViewEngine {
         }.getOrDefault(raw)
     }
 
-    const val PREVIEW_CAPTURE_MIN_PROGRESS: Int = 99
+    const val PREVIEW_CAPTURE_MIN_PROGRESS: Int = 100
+    const val PREVIEW_CAPTURE_STATIC_DELAY_MS: Long = 0L
     const val PREVIEW_CAPTURE_DELAY_MS: Long = 3_000L
     const val PREVIEW_CAPTURE_RETRY_DELAY_MS: Long = 1_200L
     const val PREVIEW_CAPTURE_MAX_RETRIES: Int = 2
@@ -1072,12 +1073,61 @@ object SystemWebViewEngine {
         progressPercent: Int,
         lastCapturedProgress: Int
     ): Boolean {
-        return when {
-            progressPercent >= 100 -> lastCapturedProgress < 100
-            progressPercent == PREVIEW_CAPTURE_MIN_PROGRESS -> lastCapturedProgress < PREVIEW_CAPTURE_MIN_PROGRESS
-            else -> false
+        return progressPercent >= PREVIEW_CAPTURE_MIN_PROGRESS &&
+            lastCapturedProgress < PREVIEW_CAPTURE_MIN_PROGRESS
+    }
+
+    fun resolvePreviewCaptureDelayMs(
+        isDynamicOrStillLoading: Boolean
+    ): Long {
+        return if (isDynamicOrStillLoading) {
+            PREVIEW_CAPTURE_DELAY_MS
+        } else {
+            PREVIEW_CAPTURE_STATIC_DELAY_MS
         }
     }
+
+    fun buildPreviewDynamicPageProbeJs(): String = """
+        (function() {
+          try {
+            if (document.readyState !== 'complete') return '1';
+            var imgs = document.images;
+            if (imgs && imgs.length > 0) {
+              var maxCheck = Math.min(imgs.length, 40);
+              for (var i = 0; i < maxCheck; i++) {
+                var img = imgs[i];
+                var loading = img.getAttribute && img.getAttribute('loading');
+                if (!img.complete && loading !== 'lazy') return '1';
+              }
+            }
+            if (document.querySelector('[role="feed"], #__next, #__nuxt, #svelte, [data-reactroot], [data-v-app], [ng-version], [data-sveltekit-hydrate], ytd-app, ytm-app, [data-test-id="pinGrid"]')) {
+              return '1';
+            }
+            if (window.__NEXT_DATA__ || window.ytInitialData) {
+              return '1';
+            }
+            var rootEl = document.getElementById('root') || document.getElementById('app');
+            if (rootEl && rootEl.childElementCount > 0 && document.querySelectorAll('script[type="module"], script[async], script[defer]').length >= 2) {
+              return '1';
+            }
+            if (window.performance && typeof performance.getEntriesByType === 'function') {
+              var now = performance.now();
+              var entries = performance.getEntriesByType('resource');
+              for (var j = entries.length - 1; j >= 0 && j >= entries.length - 30; j--) {
+                var e = entries[j];
+                if (!e) continue;
+                var t = e.initiatorType || '';
+                if (t === 'fetch' || t === 'xmlhttprequest') {
+                  if (e.responseEnd === 0 || (now - e.responseEnd) < 650) return '1';
+                }
+              }
+            }
+            return '0';
+          } catch (err) {
+            return '0';
+          }
+        })();
+    """.trimIndent()
 
     fun shouldKeepWebViewScreenOn(
         isScreenActive: Boolean,

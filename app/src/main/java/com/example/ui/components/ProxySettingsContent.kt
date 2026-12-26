@@ -156,27 +156,13 @@ fun LazyListScope.proxySettingsItems(
                         )
                     }
                     Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Proxy Server",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = primaryTextColor
-                        )
-                        Text(
-                            text = when {
-                                !proxyEnabled -> "Off (direct connection)"
-                                activeServer != null && incognitoOnly -> "Incognito only • ${activeServer.type.label} • ${activeServer.name}"
-                                activeServer != null -> "${activeServer.type.label} • ${activeServer.name}"
-                                incognitoOnly -> "On (Incognito only) • Select a proxy below"
-                                else -> "On • Select a proxy below"
-                            },
-                            fontSize = 12.sp,
-                            color = secondaryTextColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    Text(
+                        text = "Proxy Server",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = primaryTextColor,
+                        modifier = Modifier.weight(1f)
+                    )
                     Switch(
                         checked = proxyEnabled,
                         onCheckedChange = { enabled ->

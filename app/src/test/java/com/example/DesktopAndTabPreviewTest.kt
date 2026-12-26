@@ -562,8 +562,9 @@ class DesktopAndTabPreviewTest {
     }
 
     @Test
-    fun `shouldCapturePreviewAtProgress triggers at 99 or 100 percent with 3 second wait`() {
-        assertEquals(99, SystemWebViewEngine.PREVIEW_CAPTURE_MIN_PROGRESS)
+    fun `shouldCapturePreviewAtProgress triggers only at 100 percent with static immediate and dynamic 3s delay`() {
+        assertEquals(100, SystemWebViewEngine.PREVIEW_CAPTURE_MIN_PROGRESS)
+        assertEquals(0L, SystemWebViewEngine.PREVIEW_CAPTURE_STATIC_DELAY_MS)
         assertEquals(3_000L, SystemWebViewEngine.PREVIEW_CAPTURE_DELAY_MS)
         assertEquals(360, SystemWebViewEngine.PREVIEW_MAX_WIDTH_PX)
         assertEquals(72, SystemWebViewEngine.PREVIEW_JPEG_QUALITY)
@@ -571,11 +572,14 @@ class DesktopAndTabPreviewTest {
         assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(0, 0))
         assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(50, 0))
         assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(98, 0))
-        assertTrue(SystemWebViewEngine.shouldCapturePreviewAtProgress(99, 0))
-        assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(99, 99))
+        assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(99, 0))
         assertTrue(SystemWebViewEngine.shouldCapturePreviewAtProgress(100, 0))
         assertTrue(SystemWebViewEngine.shouldCapturePreviewAtProgress(100, 99))
         assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(100, 100))
+
+        assertEquals(0L, SystemWebViewEngine.resolvePreviewCaptureDelayMs(isDynamicOrStillLoading = false))
+        assertEquals(3_000L, SystemWebViewEngine.resolvePreviewCaptureDelayMs(isDynamicOrStillLoading = true))
+        assertTrue(SystemWebViewEngine.buildPreviewDynamicPageProbeJs().contains("readyState"))
     }
 
     @Test
