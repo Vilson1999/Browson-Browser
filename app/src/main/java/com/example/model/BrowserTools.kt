@@ -105,7 +105,7 @@ object BrowserToolCatalog {
 
     val DEFAULT_ACTIVE_IDS: List<String> = listOf(
         "history", "downloads", "bookmarks",
-        "ad_block", "adult_block", "data_saving", "dns",
+        "ad_block", "adult_block", "data_saving", "dns", "proxy",
         "find", "save_offline", "save_page_offline",
         "pill_ui", "color_topbar"
     )

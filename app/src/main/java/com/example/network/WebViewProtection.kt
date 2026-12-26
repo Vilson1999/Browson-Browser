@@ -381,7 +381,12 @@ object WebViewDnsResolver {
         "blockpage.",
         "sinkhole.",
         "blocked.",
-        "nxdomain."
+        "nxdomain.",
+        "block.opendns.com",
+        "hit-block.opendns.com",
+        "hit-phish.opendns.com",
+        "hit-malware.opendns.com",
+        "hit-adult.opendns.com"
     )
 
     @Volatile
@@ -480,6 +485,13 @@ object WebViewDnsResolver {
                 } finally {
                     activeSet.remove(clean)
                 }
+                // Allow OS DNS fallback for private/LAN custom DoH hostnames (outside built-in DOH_HOSTS)
+                val systemAddrs = runCatching { Dns.SYSTEM.lookup(clean) }.getOrNull().orEmpty()
+                if (systemAddrs.isNotEmpty()) {
+                    bootstrapHostCache[clean] = now to systemAddrs
+                    pruneBootstrapCacheIfNeeded(now)
+                    return systemAddrs
+                }
             }
             throw java.net.UnknownHostException("System DNS is blocked for $clean")
         }
@@ -496,6 +508,9 @@ object WebViewDnsResolver {
             .retryOnConnectionFailure(true)
             .build()
     }
+
+    private fun activeDohClient(): OkHttpClient =
+        com.example.proxy.ProxyManager.getOkHttpClientForDoh(dohHttpClient)
 
     fun updateActiveConfig(
         enabled: Boolean,
@@ -689,7 +704,7 @@ object WebViewDnsResolver {
         val existingFuture = inFlightResolves[cacheKey]
         if (existingFuture != null) {
             return runCatching {
-                existingFuture.get(timeoutMs.coerceIn(20L, 1200L), TimeUnit.MILLISECONDS)
+                existingFuture.get(timeoutMs.coerceIn(20L, 1_500L), TimeUnit.MILLISECONDS)
             }.getOrNull()
         }
         val newFuture = CompletableFuture<DnsLookupResult>()
@@ -716,7 +731,7 @@ object WebViewDnsResolver {
             newFuture
         }
         return runCatching {
-            futureToAwait.get(timeoutMs.coerceIn(20L, 1200L), TimeUnit.MILLISECONDS)
+            futureToAwait.get(timeoutMs.coerceIn(20L, 1_500L), TimeUnit.MILLISECONDS)
         }.getOrNull()
     }
 
@@ -869,7 +884,13 @@ object WebViewDnsResolver {
             } else {
                 queryUdpDns(cleanHost, customDns, effectiveProvider, start)
             }
-            resolved ?: unresolved
+            if (resolved != null) {
+                reconcileCustomNxDomainBlock(cleanHost, resolved) { host ->
+                    resolveBypassingCustomBlock(host)
+                }
+            } else {
+                unresolved
+            }
         } else {
             queryBuiltInProvider(cleanHost, effectiveProvider, start, bypassBackoff = false) ?: unresolved
         }
@@ -878,6 +899,20 @@ object WebViewDnsResolver {
         cache[cacheKey] = result
         pruneDnsCacheIfNeeded(result.timestampMs)
         return result
+    }
+
+    internal fun reconcileCustomNxDomainBlock(
+        cleanHost: String,
+        result: DnsLookupResult,
+        cleanLookup: (String) -> DnsLookupResult
+    ): DnsLookupResult {
+        if (result.isBlocked || result.ips.isNotEmpty() || result.rcode != 3) return result
+        val verified = runCatching { cleanLookup(cleanHost) }.getOrNull() ?: return result
+        return if (verified.ips.isNotEmpty()) {
+            result.copy(isBlocked = true, ips = emptyList())
+        } else {
+            result
+        }
     }
 
     /**
@@ -1061,7 +1096,7 @@ object WebViewDnsResolver {
                 .header("Accept", "application/dns-json")
                 .header("User-Agent", "Browson-DoH/1.0")
                 .build()
-            dohHttpClient.newCall(request).execute().use { resp ->
+            activeDohClient().newCall(request).execute().use { resp ->
                 if (!resp.isSuccessful) {
                     if (!bypassBackoff) markEndpointFailure("json:$endpoint")
                     return null
@@ -1095,7 +1130,19 @@ object WebViewDnsResolver {
                         }
                     }
                 }
+                val commentText = buildString {
+                    val arr = json.optJSONArray("Comment")
+                    if (arr != null) {
+                        for (i in 0 until arr.length()) {
+                            append(arr.optString(i)).append(' ')
+                        }
+                    } else {
+                        append(json.optString("Comment"))
+                    }
+                }
+                val edeBlocked = hasEdeBlockComment(commentText)
                 val blocked = sinkholed ||
+                    edeBlocked ||
                     (status == 5 && ips.isEmpty()) ||
                     (treatNxDomainAsBlock && status == 3 && ips.isEmpty())
                 DnsLookupResult(
@@ -1134,7 +1181,7 @@ object WebViewDnsResolver {
                 .header("Content-Type", "application/dns-message")
                 .header("User-Agent", "Browson-DoH/1.0")
                 .build()
-            dohHttpClient.newCall(request).execute().use { resp ->
+            activeDohClient().newCall(request).execute().use { resp ->
                 if (!resp.isSuccessful) {
                     if (!bypassBackoff) markEndpointFailure("post:$endpoint")
                     return null
@@ -1186,7 +1233,7 @@ object WebViewDnsResolver {
                 .header("Accept", "application/dns-message")
                 .header("User-Agent", "Browson-DoH/1.0")
                 .build()
-            dohHttpClient.newCall(request).execute().use { resp ->
+            activeDohClient().newCall(request).execute().use { resp ->
                 if (!resp.isSuccessful) {
                     if (!bypassBackoff) markEndpointFailure("get:$endpoint")
                     return null
@@ -1419,6 +1466,13 @@ object WebViewDnsResolver {
                 else -> "Standard OS DNS"
             }
         }.getOrDefault("Standard OS DNS")
+    }
+
+    private val EDE_BLOCK_COMMENT_REGEX = Regex("\\bede\\s*\\(\\s*(15|16|17)\\b", RegexOption.IGNORE_CASE)
+
+    internal fun hasEdeBlockComment(comment: String): Boolean {
+        if (comment.isBlank()) return false
+        return EDE_BLOCK_COMMENT_REGEX.containsMatchIn(comment)
     }
 
     private fun isIpLiteral(host: String): Boolean {

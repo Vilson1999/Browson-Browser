@@ -187,7 +187,7 @@ object SystemWebViewEngine {
                             }
                         }
                         val dnsCfg = com.example.network.WebViewDnsResolver.currentActiveConfig()
-                        if (dnsCfg.usesCustomOrDoh && (dnsCfg.effectiveProvider.blocksAds || dnsCfg.effectiveCustomDns != null)) {
+                        if (dnsCfg.enabled && dnsCfg.usesCustomOrDoh && (dnsCfg.effectiveProvider.blocksAds || dnsCfg.effectiveCustomDns != null)) {
                             val reqHost = reqUri.host?.lowercase().orEmpty()
                             val pageHost = runCatching { Uri.parse(effectivePageUrl).host?.lowercase() }.getOrNull().orEmpty()
                             if (reqHost.isNotEmpty() && reqHost != pageHost) {

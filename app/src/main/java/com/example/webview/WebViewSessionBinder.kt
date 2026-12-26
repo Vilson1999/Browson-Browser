@@ -2009,8 +2009,9 @@ object WebViewSessionBinder {
                     // Fast exit for subresources when ad blocking, DNS blocking, data saving, and media sniffing are all inactive.
                     if (!request.isForMainFrame) {
                         val quickAdBlock = SiteSettingsStore.getRule(pageUrl)?.adBlockEnabled ?: liveCfg.adBlockEnabled
+                        val quickDnsEnabled = WebViewDnsResolver.currentActiveConfig().enabled
                         val quickProvider = if (liveCfg.dnsProvider == DnsProvider.SYSTEM) DnsProvider.CLOUDFLARE else liveCfg.dnsProvider
-                        val quickDnsCanBlock = quickProvider.blocksAds || liveCfg.customDns != null
+                        val quickDnsCanBlock = quickDnsEnabled && (quickProvider.blocksAds || liveCfg.customDns != null)
                         if (!quickAdBlock && !quickDnsCanBlock && !liveCfg.dataSavingEnabled && !liveCfg.pageMediaSniffingEnabled) {
                             return super.shouldInterceptRequest(view, request)
                         }
@@ -2083,10 +2084,11 @@ object WebViewSessionBinder {
                     }
 
                     val blockAdsHere = SiteSettingsStore.getRule(effectivePageUrl)?.adBlockEnabled ?: liveCfg.adBlockEnabled
+                    val dnsEnabledNow = WebViewDnsResolver.currentActiveConfig().enabled
                     val provider = if (liveCfg.dnsProvider == DnsProvider.SYSTEM) DnsProvider.CLOUDFLARE else liveCfg.dnsProvider
-                    val customDns = liveCfg.customDns
+                    val customDns = if (dnsEnabledNow) liveCfg.customDns else null
                     val usesCustomOrDohDns = true
-                    val dnsCanBlockDomains = provider.blocksAds || customDns != null
+                    val dnsCanBlockDomains = dnsEnabledNow && (provider.blocksAds || customDns != null)
                     var inferredType: BlockerResourceType? = null
 
                     if (blockAdsHere) {
@@ -2137,7 +2139,7 @@ object WebViewSessionBinder {
                                     host = host,
                                     provider = provider,
                                     customDns = customDns,
-                                    timeoutMs = 450L
+                                    timeoutMs = 1_000L
                                 ) { resolved ->
                                     if (resolved.ips.isNotEmpty() || resolved.isBlocked) {
                                         session.lastReportedHostRef.set(host)
@@ -2174,13 +2176,19 @@ object WebViewSessionBinder {
                                 }
                             }
                         } else if (host != pageHost) {
-                            val cached = WebViewDnsResolver.getCachedResult(host, provider, customDns)
-                            if (cached != null) {
-                                if (session.lastReportedHostRef.get() == null && (cached.ips.isNotEmpty() || cached.isBlocked)) {
+                            val resolved = WebViewDnsResolver.getCachedResult(host, provider, customDns)
+                                ?: WebViewDnsResolver.resolveHostWithBriefWait(
+                                    host = host,
+                                    provider = provider,
+                                    customDns = customDns,
+                                    timeoutMs = 300L
+                                )
+                            if (resolved != null) {
+                                if (session.lastReportedHostRef.get() == null && (resolved.ips.isNotEmpty() || resolved.isBlocked)) {
                                     session.lastReportedHostRef.set(host)
-                                    livePersistent.onHostResolved(host, cached.ips.firstOrNull(), cached.latencyMs)
+                                    livePersistent.onHostResolved(host, resolved.ips.firstOrNull(), resolved.latencyMs)
                                 }
-                                if (cached.isBlocked) {
+                                if (resolved.isBlocked) {
                                     ContentBlockerEngine.recordDnsBlockedEvent(
                                         host = host,
                                         pageHost = pageHost.orEmpty(),

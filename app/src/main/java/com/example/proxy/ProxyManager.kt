@@ -48,6 +48,9 @@ object ProxyManager {
     @Volatile
     private var cachedSuggestionClient: OkHttpClient? = null
 
+    @Volatile
+    private var cachedDohClient: OkHttpClient? = null
+
     fun currentSettings(): ProxySettings = activeSettings
 
     fun isIncognitoActive(): Boolean = isIncognitoModeActive
@@ -85,6 +88,7 @@ object ProxyManager {
             cachedProxyClientKey = null
             cachedDownloadClient = null
             cachedSuggestionClient = null
+            cachedDohClient = null
             applyWebViewProxyOverride(activeSettings)
         }
     }
@@ -99,6 +103,7 @@ object ProxyManager {
             cachedProxyClientKey = clientKey
             cachedDownloadClient = null
             cachedSuggestionClient = null
+            cachedDohClient = null
         }
         installSocksAuthenticatorIfNeeded(settings)
         if (wasEffective != isEffective ||
@@ -184,6 +189,22 @@ object ProxyManager {
         }
         val derived = buildDerivedOkHttpClient(base, server, s.globalBypassRules, s.directFallback)
         if (forDownloads) cachedDownloadClient = derived else cachedSuggestionClient = derived
+        return derived
+    }
+
+    fun getOkHttpClientForDoh(base: OkHttpClient): OkHttpClient {
+        val s = activeSettings
+        val server = if (shouldProxyApply(s)) s.activeServer else null
+        if (server == null || !server.type.requiresEndpoint) {
+            return base
+        }
+        val key = buildClientCacheKey(s)
+        val cached = cachedDohClient
+        if (cached != null && cachedProxyClientKey == key) {
+            return cached
+        }
+        val derived = buildDerivedOkHttpClient(base, server, s.globalBypassRules, s.directFallback)
+        cachedDohClient = derived
         return derived
     }
 

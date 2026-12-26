@@ -33,9 +33,10 @@ object AppUpgradeManager {
     private const val KEY_SCHEMA_VERSION = "upgrade_schema_version"
     private const val KEY_LAST_UPGRADED_AT = "last_upgraded_at_millis"
 
-    internal const val CURRENT_SCHEMA_VERSION = 5
+    internal const val CURRENT_SCHEMA_VERSION = 6
     private const val KEY_MIGRATED_DATA_SAVING_DEFAULT_ACTIVE = "migrated_data_saving_default_active"
     private const val KEY_MIGRATED_REMOVE_TRANSLATE_ZOOM_DEFAULT = "migrated_remove_translate_zoom_default"
+    private const val KEY_MIGRATED_PROXY_DEFAULT_ACTIVE = "migrated_proxy_default_active"
 
     private val DEPRECATED_APP_PREF_KEYS = listOf(
         "wallpaper_mode",
@@ -188,7 +189,12 @@ object AppUpgradeManager {
 
         // 5. Merge any newly introduced catalog tools into user's available tool lists without altering active picks
         val shouldPromoteDataSaving = !readBooleanSafely(p, KEY_MIGRATED_DATA_SAVING_DEFAULT_ACTIVE, false)
+        val shouldPromoteProxy = !readBooleanSafely(p, KEY_MIGRATED_PROXY_DEFAULT_ACTIVE, false)
         val shouldDemoteTranslateAndZoom = !readBooleanSafely(p, KEY_MIGRATED_REMOVE_TRANSLATE_ZOOM_DEFAULT, false)
+        val promoteIds = buildSet {
+            if (shouldPromoteDataSaving) add("data_saving")
+            if (shouldPromoteProxy) add("proxy")
+        }
         dirty = mergeMissingCatalogTools(
             prefs = p,
             editor = editor,
@@ -199,11 +205,15 @@ object AppUpgradeManager {
                 .filter { it in BrowserToolCatalog.ALLOWED_TOOL_MENU_IDS },
             pruneDisallowed = true,
             enforceToolbarSize = false,
-            promoteToActiveIds = if (shouldPromoteDataSaving) setOf("data_saving") else emptySet(),
+            promoteToActiveIds = promoteIds,
             demoteFromActiveIds = if (shouldDemoteTranslateAndZoom) setOf("translate", "zoom") else emptySet()
         ) || dirty
         if (shouldPromoteDataSaving) {
             editor.putBoolean(KEY_MIGRATED_DATA_SAVING_DEFAULT_ACTIVE, true)
+            dirty = true
+        }
+        if (shouldPromoteProxy) {
+            editor.putBoolean(KEY_MIGRATED_PROXY_DEFAULT_ACTIVE, true)
             dirty = true
         }
         if (shouldDemoteTranslateAndZoom) {

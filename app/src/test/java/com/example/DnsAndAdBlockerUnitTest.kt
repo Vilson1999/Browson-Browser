@@ -348,15 +348,19 @@ class DnsAndAdBlockerUnitTest {
         val catalog = com.example.model.BrowserToolCatalog
         assertTrue("ad_block" in catalog.ALLOWED_TOOL_MENU_IDS)
         assertTrue("dns" in catalog.ALLOWED_TOOL_MENU_IDS)
+        assertTrue("proxy" in catalog.ALLOWED_TOOL_MENU_IDS)
         assertTrue("ad_block" in catalog.DEFAULT_ACTIVE_IDS)
         assertTrue("dns" in catalog.DEFAULT_ACTIVE_IDS)
+        assertTrue("proxy" in catalog.DEFAULT_ACTIVE_IDS)
         assertEquals(com.example.ui.SettingsMenuPage.DNS, catalog.settingsPageForTool("dns"))
+        assertEquals(com.example.ui.SettingsMenuPage.PROXY_SERVER, catalog.settingsPageForTool("proxy"))
         assertEquals(com.example.ui.SettingsMenuPage.ADS_BLOCKER, catalog.settingsPageForTool("ad_block"))
 
         val viewModel = BrowserViewModel()
         assertTrue(viewModel.uiState.value.dnsEnabled)
         assertTrue("ad_block" in viewModel.uiState.value.activeToolMenuIds)
         assertTrue("dns" in viewModel.uiState.value.activeToolMenuIds)
+        assertTrue("proxy" in viewModel.uiState.value.activeToolMenuIds)
 
         viewModel.setDnsEnabled(false)
         assertFalse(viewModel.uiState.value.dnsEnabled)
@@ -471,5 +475,82 @@ class DnsAndAdBlockerUnitTest {
         )
         assertNotNull(quad9Nx)
         assertTrue(quad9Nx!!.isBlocked)
+    }
+
+    @Test
+    fun `custom dns nxdomain cross-check detects blocks without flagging real nonexistent domains`() {
+        val nxResult = com.example.network.DnsLookupResult(
+            host = "ads.example.com",
+            ips = emptyList(),
+            isBlocked = false,
+            provider = DnsProvider.CLOUDFLARE,
+            latencyMs = 12L,
+            viaDoh = true,
+            customDnsName = "NextDNS",
+            rcode = 3
+        )
+        val blocked = WebViewDnsResolver.reconcileCustomNxDomainBlock("ads.example.com", nxResult) { host ->
+            com.example.network.DnsLookupResult(
+                host = host,
+                ips = listOf("93.184.216.34"),
+                isBlocked = false,
+                provider = DnsProvider.CLOUDFLARE,
+                latencyMs = 18L,
+                viaDoh = true,
+                rcode = 0
+            )
+        }
+        assertTrue(blocked.isBlocked)
+        assertTrue(blocked.ips.isEmpty())
+
+        val trulyMissing = WebViewDnsResolver.reconcileCustomNxDomainBlock("nonexistent.invalid", nxResult) { host ->
+            com.example.network.DnsLookupResult(
+                host = host,
+                ips = emptyList(),
+                isBlocked = false,
+                provider = DnsProvider.CLOUDFLARE,
+                latencyMs = 18L,
+                viaDoh = true,
+                rcode = 3
+            )
+        }
+        assertFalse(trulyMissing.isBlocked)
+    }
+
+    @Test
+    fun `json doh ede comment matcher detects RFC 8914 block codes and proxy routes doh client`() {
+        assertTrue(WebViewDnsResolver.hasEdeBlockComment("EDE(15): Blocked by policy"))
+        assertTrue(WebViewDnsResolver.hasEdeBlockComment("ede(16): Censored"))
+        assertTrue(WebViewDnsResolver.hasEdeBlockComment("EDE(17): Filtered"))
+        assertFalse(WebViewDnsResolver.hasEdeBlockComment("EDE(1): Unsupported DNSKEY"))
+        assertFalse(WebViewDnsResolver.hasEdeBlockComment(""))
+
+        val base = okhttp3.OkHttpClient()
+        val originalSettings = com.example.proxy.ProxyManager.currentSettings()
+        try {
+            com.example.proxy.ProxyManager.updateActiveSettings(com.example.proxy.ProxySettings(enabled = false))
+            assertTrue(com.example.proxy.ProxyManager.getOkHttpClientForDoh(base) === base)
+
+            val proxyServer = com.example.proxy.ProxyServer(
+                id = "test_doh_proxy",
+                name = "Test Proxy",
+                type = com.example.proxy.ProxyType.HTTP,
+                host = "127.0.0.1",
+                port = 8080
+            )
+            com.example.proxy.ProxyManager.updateActiveSettings(
+                com.example.proxy.ProxySettings(
+                    enabled = true,
+                    servers = listOf(proxyServer),
+                    activeProxyId = proxyServer.id,
+                    routeDownloads = false,
+                    routeSuggestions = false
+                )
+            )
+            val proxiedClient = com.example.proxy.ProxyManager.getOkHttpClientForDoh(base)
+            assertTrue(proxiedClient !== base)
+        } finally {
+            com.example.proxy.ProxyManager.updateActiveSettings(originalSettings)
+        }
     }
 }
