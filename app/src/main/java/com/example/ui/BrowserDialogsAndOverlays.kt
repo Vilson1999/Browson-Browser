@@ -60,10 +60,12 @@ import com.example.ui.components.SslCertificateSummary
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -714,6 +716,7 @@ internal fun BrowserLoadingProgressBar(
             Color(0xFF4285F4)
         )
     }
+    val shimmerCache = remember(glowColors) { CachedShimmerBrush() }
     Canvas(
         modifier = modifier
             .offset { IntOffset(0, topOffsetPxProvider()) }
@@ -723,18 +726,37 @@ internal fun BrowserLoadingProgressBar(
         if (currentProgress < 1f) {
             val filledWidth = size.width * currentProgress.coerceIn(0.04f, 1f)
             val spanWidth = (size.width * 0.9f).coerceAtLeast(120f)
+            val brush = shimmerCache.getOrCreate(glowColors, spanWidth)
             val startX = ((shimmerShiftState?.value ?: 0f) * spanWidth) - spanWidth
-            val brush = Brush.horizontalGradient(
-                colors = glowColors,
-                startX = startX,
-                endX = startX + spanWidth,
-                tileMode = TileMode.Repeated
-            )
-            drawRect(
-                brush = brush,
-                size = Size(filledWidth, size.height)
-            )
+            translate(left = startX) {
+                drawRect(
+                    brush = brush,
+                    topLeft = Offset(-startX, 0f),
+                    size = Size(filledWidth, size.height)
+                )
+            }
         }
+    }
+}
+
+private class CachedShimmerBrush {
+    private var cachedSpanWidth: Float = -1f
+    private var cachedBrush: Brush? = null
+
+    fun getOrCreate(colors: List<Color>, spanWidth: Float): Brush {
+        val existing = cachedBrush
+        if (existing != null && cachedSpanWidth == spanWidth) {
+            return existing
+        }
+        val created = Brush.horizontalGradient(
+            colors = colors,
+            startX = 0f,
+            endX = spanWidth,
+            tileMode = TileMode.Repeated
+        )
+        cachedSpanWidth = spanWidth
+        cachedBrush = created
+        return created
     }
 }
 

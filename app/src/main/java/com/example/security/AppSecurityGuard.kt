@@ -26,8 +26,9 @@ data class DownloadSecurityVerdict(
 )
 
 /**
- * Lite, zero-bloat App Security shield protecting Browson against harmful websites,
- * phishing/credential-spoof links, scareware, and disguised virus/executable downloads.
+ * Zero-bloat App Security shield protecting Browson against harmful websites,
+ * phishing, lookalike domains, credential/brand spoofs, scareware, KYC scams,
+ * obfuscated redirects, and disguised or dangerous downloads.
  * Operates completely in-memory with O(1) deterministic checks and zero extra permissions.
  */
 object AppSecurityGuard {
@@ -37,7 +38,12 @@ object AppSecurityGuard {
 
     private val dangerousBinaryExtensions = setOf(
         "exe", "bat", "cmd", "scr", "vbs", "vbe", "pif", "msi", "msp",
-        "ps1", "psm1", "hta", "cpl", "reg", "wsf", "wsh", "jse", "dll", "sys", "lnk"
+        "ps1", "psm1", "hta", "cpl", "reg", "wsf", "wsh", "jse", "dll", "sys", "lnk",
+        "msc", "chm", "scf", "pyw", "gadget", "application"
+    )
+
+    private val riskArchiveExtensions = setOf(
+        "iso", "img", "vhd", "vhdx", "cab"
     )
 
     private val decoyMediaDocExtensions = setOf(
@@ -48,13 +54,20 @@ object AppSecurityGuard {
 
     private val apkExtensions = setOf("apk", "xapk", "apks", "apkm")
 
-    private val executableSpoofedMimeTokens = listOf(
+    private val executableSpoofedMimeTokens = setOf(
         "application/x-msdownload",
         "application/x-dosexec",
         "application/x-msdos-program",
         "application/x-bat",
         "application/x-sh",
-        "application/vnd.microsoft.portable-executable"
+        "application/x-csh",
+        "application/x-powershell",
+        "application/x-msi",
+        "application/x-executable",
+        "application/vnd.microsoft.portable-executable",
+        "application/x-java-archive",
+        "application/x-hta",
+        "application/hta"
     )
 
     private val scarewareUrlPatterns = listOf(
@@ -68,18 +81,66 @@ object AppSecurityGuard {
         "trojan-alert",
         "claim-your-prize-now",
         "winner-giftcard-claim",
-        "free-robux-generator"
+        "free-robux-generator",
+        "claim-free-crypto",
+        "airdrop-claim-now",
+        "wallet-connect-verify",
+        "update-your-kyc",
+        "account-suspended-verify",
+        "pan-card-update",
+        "electricity-bill-urgent",
+        "sim-block-urgent",
+        "urgent-bank-verify",
+        "toll-fee-unpaid",
+        "package-delivery-fee",
+        "browser-update-required",
+        "chrome-update-patch",
+        "fake-captcha-verify",
+        "microsoft-defender-alert",
+        "apple-security-alert",
+        "ransomware-alert",
+        "malware-detected",
+        "spyware-detected",
+        "device-hacked-now"
     )
 
     private val trustedInfoHosts = setOf(
         "google.com", "support.google.com", "github.com", "wikipedia.org",
         "en.wikipedia.org", "developer.android.com", "android.com", "microsoft.com",
-        "stackoverflow.com", "reddit.com", "youtube.com", "bbc.com", "techcrunch.com"
+        "stackoverflow.com", "reddit.com", "youtube.com", "bbc.com", "techcrunch.com",
+        "paypal.com", "apple.com", "amazon.com", "amazon.in", "facebook.com",
+        "instagram.com", "whatsapp.com", "binance.com", "coinbase.com", "netflix.com",
+        "chase.com", "bankofamerica.com", "hdfcbank.com", "icicibank.com", "onlinesbi.sbi"
     )
 
     private val brandHomographTargets = listOf(
         "google", "paypal", "apple", "amazon", "microsoft", "github",
-        "facebook", "instagram", "whatsapp", "binance", "coinbase", "netflix"
+        "facebook", "instagram", "whatsapp", "binance", "coinbase", "netflix",
+        "metamask", "phantom", "trustwallet", "telegram", "dropbox", "adobe",
+        "hdfcbank", "icicibank", "onlinesbi", "paytm", "phonepe", "stripe"
+    )
+
+    private val sensitiveActionTokens = listOf(
+        "login", "signin", "sign-in", "verify", "wallet", "bank",
+        "password", "reset", "secure", "account", "billing", "checkout",
+        "kyc", "otp", "refund", "unlock", "suspend", "recover"
+    )
+
+    private val highRiskAbuseTlds = setOf(
+        "zip", "mov", "xyz", "top", "buzz", "click", "gq", "tk", "ml", "cf", "ga",
+        "rest", "quest", "cam", "cfd", "sbs", "icu", "cyou", "beauty", "vip"
+    )
+
+    private val brandImpersonationDomains = listOf(
+        "google.com", "paypal.com", "apple.com", "amazon.com", "microsoft.com",
+        "facebook.com", "instagram.com", "whatsapp.com", "netflix.com",
+        "binance.com", "coinbase.com", "github.com"
+    )
+
+    private val bidiOrZeroWidthChars = charArrayOf(
+        '\u200B', '\u200C', '\u200D', '\u200E', '\u200F',
+        '\u202A', '\u202B', '\u202C', '\u202D', '\u202E',
+        '\u2066', '\u2067', '\u2068', '\u2069', '\uFEFF'
     )
 
     fun inspectWebsite(
@@ -106,15 +167,23 @@ object AppSecurityGuard {
             )
         }
 
-        // 2. Punycode homograph attack check with sensitive login/brand tokens
+        // 2. Invisible bidi/zero-width character spoofing in URL or host
+        if (containsBidiOrZeroWidth(trimmed)) {
+            return WebsiteThreat(
+                title = "Deceptive URL Blocked",
+                description = "$host contains hidden formatting characters used to disguise phishing links.",
+                host = host,
+                ruleId = "app-security:unicode-spoof"
+            )
+        }
+
+        val trusted = isTrustedHost(host)
+
+        // 3. Punycode homograph attack check with sensitive login/brand tokens
         val labels = host.split('.')
         val hasPunycode = labels.any { it.startsWith("xn--") }
-        if (hasPunycode) {
-            val looksLikeAuthOrBrand = lower.contains("login") ||
-                lower.contains("signin") ||
-                lower.contains("verify") ||
-                lower.contains("wallet") ||
-                lower.contains("bank") ||
+        if (hasPunycode && !trusted) {
+            val looksLikeAuthOrBrand = sensitiveActionTokens.any { lower.contains(it) } ||
                 brandHomographTargets.any { brand -> host.contains(brand) }
             if (looksLikeAuthOrBrand) {
                 return WebsiteThreat(
@@ -126,10 +195,38 @@ object AppSecurityGuard {
             }
         }
 
-        val cleanPath = lower.substringBefore('?').substringBefore('#')
-        val lastSegment = cleanPath.substringAfterLast('/', "")
+        // 4. Brand subdomain/domain impersonation (e.g. paypal.com.evil.xyz or google-verify.top)
+        if (!trusted) {
+            val impersonatedSubdomain = brandImpersonationDomains.firstOrNull { domain ->
+                host.contains("$domain.") && !host.endsWith(".$domain")
+            }
+            if (impersonatedSubdomain != null) {
+                return WebsiteThreat(
+                    title = "Impersonation Site Blocked",
+                    description = "$host appears to impersonate $impersonatedSubdomain.",
+                    host = host,
+                    ruleId = "app-security:brand-subdomain-spoof"
+                )
+            }
+            val tld = labels.lastOrNull().orEmpty()
+            if (tld in highRiskAbuseTlds) {
+                val brandHit = brandHomographTargets.firstOrNull { host.contains(it) }
+                if (brandHit != null && sensitiveActionTokens.any { lower.contains(it) }) {
+                    return WebsiteThreat(
+                        title = "Phishing Domain Blocked",
+                        description = "$host mimics $brandHit on a high-risk domain extension.",
+                        host = host,
+                        ruleId = "app-security:brand-abuse-tld"
+                    )
+                }
+            }
+        }
 
-        // 3. Direct navigation to Windows/script virus payloads or double-extension malware lures
+        val decodedLower = normalizeEncodedDotsAndSpaces(lower)
+        val cleanPath = decodedLower.substringBefore('?').substringBefore('#')
+        val lastSegment = cleanPath.substringAfterLast('/', "").trimEnd('.', ' ')
+
+        // 5. Direct navigation to Windows/script virus payloads or double-extension malware lures
         val navExtension = extractLastExtension(lastSegment)
         if (navExtension in dangerousBinaryExtensions || hasDoubleExtensionDisguise(lastSegment)) {
             return WebsiteThreat(
@@ -140,13 +237,15 @@ object AppSecurityGuard {
             )
         }
 
-        // 4. Unencrypted HTTP raw public IPv4 serving apps, archives, or login lures
-        if (lower.startsWith("http://") && isPublicIpv4(host)) {
+        // 6. Unencrypted HTTP raw or obfuscated public IPv4 serving apps, archives, or login lures
+        if (lower.startsWith("http://") && (isPublicIpv4(host) || isObfuscatedPublicIp(host))) {
             val isRiskyPayload = navExtension in apkExtensions ||
                 navExtension in dangerousBinaryExtensions ||
+                navExtension in riskArchiveExtensions ||
                 navExtension == "sh" || navExtension == "jar" || navExtension == "bin" ||
                 lower.contains("login") || lower.contains("signin") ||
-                lower.contains("verify") || lower.contains("wallet") || lower.contains("update")
+                lower.contains("verify") || lower.contains("wallet") ||
+                lower.contains("update") || lower.contains("kyc") || lower.contains("otp")
             if (isRiskyPayload) {
                 return WebsiteThreat(
                     title = "Unverified IP Threat Blocked",
@@ -157,13 +256,13 @@ object AppSecurityGuard {
             }
         }
 
-        // 5. Scareware / fake virus warning URL lures (excluding trusted info domains)
-        if (!isTrustedHost(host)) {
+        // 7. Scareware / fake virus warning / KYC / crypto-drainer URL lures (excluding trusted info domains)
+        if (!trusted) {
             val matchedLure = scarewareUrlPatterns.firstOrNull { lower.contains(it) }
             if (matchedLure != null) {
                 return WebsiteThreat(
                     title = "Scareware / Virus Lure Blocked",
-                    description = "$host contains deceptive virus-scam URL patterns.",
+                    description = "$host contains deceptive scam URL patterns.",
                     host = host,
                     ruleId = "app-security:scareware-$matchedLure"
                 )
@@ -188,9 +287,21 @@ object AppSecurityGuard {
             )
         }
 
-        val lowerName = fileName.trim().lowercase(Locale.US)
-        val lowerMime = mimeType?.trim()?.lowercase(Locale.US).orEmpty()
+        val lowerUrl = url.trim().lowercase(Locale.US)
+        val rawName = fileName.trim()
+        val lowerName = normalizeEncodedDotsAndSpaces(rawName.lowercase(Locale.US)).trimEnd('.', ' ')
+        val lowerMime = mimeType?.trim()?.lowercase(Locale.US).orEmpty().substringBefore(';').trim()
         val ext = extractLastExtension(lowerName)
+
+        // 0. Hidden bidi/zero-width character filename disguise (e.g. RLO extension spoof)
+        if (containsBidiOrZeroWidth(rawName)) {
+            return DownloadSecurityVerdict(
+                riskLevel = DownloadRiskLevel.DANGEROUS,
+                title = "Disguised Virus Risk",
+                message = "\"$fileName\" uses hidden text-direction characters to disguise its true file type.",
+                ruleId = "app-security:unicode-filename-spoof"
+            )
+        }
 
         // 1. Disguised double-extension virus filename (e.g. invoice.pdf.apk or photo.jpg.exe)
         if (hasDoubleExtensionDisguise(lowerName)) {
@@ -199,6 +310,20 @@ object AppSecurityGuard {
                 title = "Disguised Virus Risk",
                 message = "\"$fileName\" uses a misleading double file extension often used by malware.",
                 ruleId = "app-security:double-extension"
+            )
+        }
+
+        // 1b. Suspicious inline data: URI executable/installer dropper
+        if (lowerUrl.startsWith("data:") &&
+            (ext in dangerousBinaryExtensions || ext in apkExtensions ||
+                lowerMime in executableSpoofedMimeTokens ||
+                lowerMime == "application/vnd.android.package-archive")
+        ) {
+            return DownloadSecurityVerdict(
+                riskLevel = DownloadRiskLevel.DANGEROUS,
+                title = "Blocked Embedded Installer",
+                message = "Blocked an embedded data link trying to save an executable or app installer.",
+                ruleId = "app-security:data-uri-dropper"
             )
         }
 
@@ -251,7 +376,7 @@ object AppSecurityGuard {
 
         // 5. APK / installer security advisory (stronger warning over plain HTTP)
         if (ext in apkExtensions || lowerMime == "application/vnd.android.package-archive") {
-            val isInsecureHttp = url.trim().lowercase(Locale.US).startsWith("http://")
+            val isInsecureHttp = lowerUrl.startsWith("http://")
             return if (isInsecureHttp) {
                 DownloadSecurityVerdict(
                     riskLevel = DownloadRiskLevel.WARNING,
@@ -269,6 +394,16 @@ object AppSecurityGuard {
             }
         }
 
+        // 6. Unencrypted disk-image / script-container payloads
+        if (ext in riskArchiveExtensions && lowerUrl.startsWith("http://")) {
+            return DownloadSecurityVerdict(
+                riskLevel = DownloadRiskLevel.WARNING,
+                title = "Unencrypted Disk Image (.${ext})",
+                message = "This .$ext archive is downloading over unencrypted HTTP. Verify its source before opening.",
+                ruleId = "app-security:http-risk-archive"
+            )
+        }
+
         return DownloadSecurityVerdict(
             riskLevel = DownloadRiskLevel.SAFE,
             title = "Verified File Type",
@@ -278,7 +413,10 @@ object AppSecurityGuard {
     }
 
     internal fun hasDoubleExtensionDisguise(fileNameLower: String): Boolean {
-        val clean = fileNameLower.substringBefore('?').substringBefore('#')
+        val clean = normalizeEncodedDotsAndSpaces(fileNameLower)
+            .substringBefore('?')
+            .substringBefore('#')
+            .trimEnd('.', ' ')
         if (clean.endsWith(".tar.gz") || clean.endsWith(".tar.bz2") ||
             clean.endsWith(".tar.xz") || clean.endsWith(".tar.zst")
         ) {
@@ -288,12 +426,31 @@ object AppSecurityGuard {
         if (parts.size < 3) return false
         val finalExt = parts.last()
         val prevExt = parts[parts.size - 2]
-        val riskyFinal = finalExt in dangerousBinaryExtensions || finalExt in apkExtensions || finalExt == "sh" || finalExt == "jar"
+        val riskyFinal = finalExt in dangerousBinaryExtensions ||
+            finalExt in apkExtensions ||
+            finalExt in riskArchiveExtensions ||
+            finalExt == "sh" || finalExt == "jar"
         return riskyFinal && prevExt in decoyMediaDocExtensions
     }
 
+    private fun containsBidiOrZeroWidth(text: String): Boolean {
+        for (i in 0 until text.length) {
+            val c = text[i]
+            if (c in bidiOrZeroWidthChars) return true
+        }
+        return false
+    }
+
+    private fun normalizeEncodedDotsAndSpaces(value: String): String {
+        if (!value.contains('%')) return value
+        return value
+            .replace("%2e", ".")
+            .replace("%20", " ")
+            .replace("%00", "")
+    }
+
     private fun extractLastExtension(fileNameLower: String): String {
-        val clean = fileNameLower.substringBefore('?').substringBefore('#').substringAfterLast('/')
+        val clean = fileNameLower.substringBefore('?').substringBefore('#').substringAfterLast('/').trimEnd('.', ' ')
         val dot = clean.lastIndexOf('.')
         if (dot <= 0 || dot >= clean.length - 1) return ""
         return clean.substring(dot + 1)
@@ -314,16 +471,36 @@ object AppSecurityGuard {
         return host in trustedInfoHosts || trustedInfoHosts.any { host.endsWith(".$it") }
     }
 
+    private fun isPrivateOrLoopbackIpv4(a: Int, b: Int): Boolean {
+        if (a == 127 || a == 10 || a == 0) return true
+        if (a == 192 && b == 168) return true
+        if (a == 172 && b in 16..31) return true
+        if (a == 169 && b == 254) return true
+        return false
+    }
+
     private fun isPublicIpv4(host: String): Boolean {
         val octets = host.split('.')
         if (octets.size != 4) return false
-        val nums = octets.map { it.toIntOrNull() ?: return false }
-        if (nums.any { it !in 0..255 }) return false
-        val (a, b, _, _) = nums
-        if (a == 127 || a == 10 || a == 0) return false
-        if (a == 192 && b == 168) return false
-        if (a == 172 && b in 16..31) return false
-        if (a == 169 && b == 254) return false
-        return true
+        val nums = IntArray(4)
+        for (i in 0 until 4) {
+            val n = octets[i].toIntOrNull() ?: return false
+            if (n !in 0..255) return false
+            nums[i] = n
+        }
+        return !isPrivateOrLoopbackIpv4(nums[0], nums[1])
+    }
+
+    private fun isObfuscatedPublicIp(host: String): Boolean {
+        // Decimal integer IPv4 (e.g. 3405803821) or hex IPv4 (e.g. 0xcb00712d)
+        val ipValue: Long = when {
+            host.startsWith("0x") && host.length in 3..10 -> host.substring(2).toLongOrNull(16) ?: return false
+            host.all { it.isDigit() } && host.length in 8..10 -> host.toLongOrNull() ?: return false
+            else -> return false
+        }
+        if (ipValue !in 0L..0xFFFFFFFFL) return false
+        val a = ((ipValue shr 24) and 0xFFL).toInt()
+        val b = ((ipValue shr 16) and 0xFFL).toInt()
+        return !isPrivateOrLoopbackIpv4(a, b)
     }
 }

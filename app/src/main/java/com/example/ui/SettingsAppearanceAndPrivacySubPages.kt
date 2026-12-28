@@ -790,7 +790,7 @@ internal fun LazyListScope.settingsPrivacySecuritySubPage(
                     )
                     Spacer(modifier = Modifier.width(12.dp))
                     Text(
-                        text = "App Security (Lite)",
+                        text = "App Security",
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
                         color = appTheme.onSurface,

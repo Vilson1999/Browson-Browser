@@ -1320,7 +1320,7 @@ object ContentBlockerEngine {
         val isThirdParty = FilterListParser.isThirdPartyRequest(reqHost, pageHost)
         val snap = snapshot
 
-        // 0. App Security (Lite) main-frame check
+        // 0. App Security main-frame check
         if (!isUnsafeHostAllowedForSession(reqHost)) {
             com.example.security.AppSecurityGuard.inspectWebsite(targetUrl)?.let { threat ->
                 val event = buildEvent(threat.host, pageHost, "Security", BlockerCategory.MALWARE, threat.ruleId)

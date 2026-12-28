@@ -756,9 +756,6 @@ internal fun HomeFolderTile(
         } else {
             appTheme.surfaceVariant.copy(alpha = appTheme.surfaceVariant.alpha * resolvedTileAlpha)
         }
-        val tileBorderColor = if (isDropTarget) appTheme.primary else appTheme.cardBorder
-        val tileBorderWidth = if (isDropTarget) 2.dp else 1.dp
-
         Column(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally
@@ -774,7 +771,10 @@ internal fun HomeFolderTile(
                         }
                         .clip(tileShape)
                         .background(tileBg)
-                        .border(tileBorderWidth, tileBorderColor, tileShape)
+                        .then(
+                            if (isDropTarget) Modifier.border(2.dp, appTheme.primary, tileShape)
+                            else Modifier
+                        )
                         .homeIconGrabDropGesture(
                             itemId = folder.id,
                             visual = folderVisual,

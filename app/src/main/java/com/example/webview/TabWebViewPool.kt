@@ -57,7 +57,7 @@ class TabWebViewPool(
 
     fun scheduleSparePrewarm(context: Context, delayMs: Long = 500L) {
         if (poolDestroyed || spareWebView != null || sparePrewarmScheduled) return
-        if (detectedDeviceRamGib <= 2.35f || activeSessionCount >= dynamicMaxPoolSize) return
+        if (detectedDeviceRamGib <= 3.5f || activeSessionCount >= dynamicMaxPoolSize) return
         val handler = mainHandlerOrNull() ?: return
         val appContext = context.applicationContext ?: return
         sparePrewarmScheduled = true
@@ -735,18 +735,11 @@ class TabWebViewPool(
 
         if (!trimFrozen) return
 
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW || level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
-            val unusedSpare = spareWebView
-            spareWebView = null
-            spareContextWrapper = null
-            if (unusedSpare != null) {
-                runCatching {
-                    (unusedSpare.parent as? ViewGroup)?.removeView(unusedSpare)
-                    unusedSpare.onPause()
-                    unusedSpare.stopLoading()
-                    unusedSpare.destroy()
-                }
-            }
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
+            level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+            level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND
+        ) {
+            releaseSpareWebView()
         }
 
         val evictIds = sessions.entries
@@ -809,6 +802,25 @@ class TabWebViewPool(
             session.webView.onPause()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 session.webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_WAIVED, true)
+            }
+        }
+    }
+
+    fun releaseSpareWebView() {
+        mainHandlerOrNull()?.let { h ->
+            pendingPrewarmRunnable?.let { h.removeCallbacks(it) }
+        }
+        pendingPrewarmRunnable = null
+        sparePrewarmScheduled = false
+        val unusedSpare = spareWebView
+        spareWebView = null
+        spareContextWrapper = null
+        if (unusedSpare != null) {
+            runCatching {
+                (unusedSpare.parent as? ViewGroup)?.removeView(unusedSpare)
+                unusedSpare.onPause()
+                unusedSpare.stopLoading()
+                unusedSpare.destroy()
             }
         }
     }
@@ -931,7 +943,7 @@ class TabWebViewPool(
         @Volatile
         var detectedDeviceRamGib: Float = 4.0f
 
-        fun shouldUseOffscreenPreRaster(): Boolean = detectedDeviceRamGib > 3.5f
+        fun shouldUseOffscreenPreRaster(): Boolean = detectedDeviceRamGib > 4.5f
 
         fun initDeviceRam(context: Context) {
             val totalBytes = runCatching {

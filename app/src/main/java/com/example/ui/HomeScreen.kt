@@ -199,7 +199,7 @@ fun HomeScreen(
     val isMaterialUi = appTheme.isMaterialDesignUi
     val effectiveIsIncognito = isIncognito || appTheme.isIncognito
     val hasAnyWallpaper = hasFullscreenWallpaper || wallpaperBitmap != null || effectiveIsIncognito
-    val wallpaperOverlayAlpha = if (hasAnyWallpaper) 0.5f else 1f
+    val wallpaperOverlayAlpha = if (hasAnyWallpaper) 0.7f else 1f
     val homeBgModifier = if (hasAnyWallpaper) {
         Modifier.background(Color.Transparent)
     } else {
@@ -681,6 +681,7 @@ fun HomeScreen(
                                                     onAddToBookmarkClick = onAddRecentToBookmark,
                                                     onDeleteClick = onDeleteRecentItem,
                                                     columns = gridColumns,
+                                                    tileBackgroundAlpha = wallpaperOverlayAlpha,
                                                     dragState = pageDragState,
                                                     showFloatingOverlay = false
                                                 )
@@ -897,7 +898,7 @@ fun HomeScreen(
     }
 }
 
-internal const val HOME_PILL_UNSELECTED_ALPHA = 1f
+internal const val HOME_PILL_UNSELECTED_ALPHA = 0.30f
 internal const val HOME_PILL_SELECTED_ALPHA = 1f
 internal const val HOME_PILL_ICON_ALPHA = 0.30f
 internal const val HOME_ELEMENT_BLUR_ALPHA = 0.50f
@@ -934,9 +935,7 @@ private fun HomeThreePillMenuBar(
     isDark: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val appTheme = LocalAppTheme.current
     val unselectedText = if (isDark) Color.White else Color.Black
-    val unselectedBorder = appTheme.cardBorder
     val speedDialBaseBg = if (isDark) Color(0xFF3B1518) else Color(0xFFFFE4E6)
     val bookmarkBaseBg = if (isDark) Color(0xFF0E301C) else Color(0xFFDCFCE7)
     val recentBaseBg = if (isDark) Color(0xFF112640) else Color(0xFFDBEAFE)
@@ -954,10 +953,8 @@ private fun HomeThreePillMenuBar(
                     isSelected = selectedIndex == idx,
                     selectedTextColor = if (isDark) Color(0xFFFCA5A5) else Color(0xFF991B1B),
                     selectedPillColor = speedDialBaseBg.copy(alpha = HOME_PILL_SELECTED_ALPHA),
-                    selectedBorderColor = if (isDark) Color(0xFFEF4444).copy(alpha = 0.45f) else Color(0xFFFDA4AF),
                     unselectedBg = speedDialBaseBg.copy(alpha = HOME_PILL_UNSELECTED_ALPHA),
                     unselectedTextColor = unselectedText,
-                    unselectedBorder = unselectedBorder,
                     onClick = { onSelectIndex(idx) },
                     testTag = "pill_menu_speed_dial",
                     modifier = Modifier.weight(1f)
@@ -968,10 +965,8 @@ private fun HomeThreePillMenuBar(
                     isSelected = selectedIndex == idx,
                     selectedTextColor = if (isDark) Color(0xFF86EFAC) else Color(0xFF166534),
                     selectedPillColor = bookmarkBaseBg.copy(alpha = HOME_PILL_SELECTED_ALPHA),
-                    selectedBorderColor = if (isDark) Color(0xFF22C55E).copy(alpha = 0.45f) else Color(0xFF86EFAC),
                     unselectedBg = bookmarkBaseBg.copy(alpha = HOME_PILL_UNSELECTED_ALPHA),
                     unselectedTextColor = unselectedText,
-                    unselectedBorder = unselectedBorder,
                     onClick = { onSelectIndex(idx) },
                     testTag = "pill_menu_bookmark",
                     modifier = Modifier.weight(1f)
@@ -982,10 +977,8 @@ private fun HomeThreePillMenuBar(
                     isSelected = selectedIndex == idx,
                     selectedTextColor = if (isDark) Color(0xFF93C5FD) else Color(0xFF1E40AF),
                     selectedPillColor = recentBaseBg.copy(alpha = HOME_PILL_SELECTED_ALPHA),
-                    selectedBorderColor = if (isDark) Color(0xFF3B82F6).copy(alpha = 0.45f) else Color(0xFF93C5FD),
                     unselectedBg = recentBaseBg.copy(alpha = HOME_PILL_UNSELECTED_ALPHA),
                     unselectedTextColor = unselectedText,
-                    unselectedBorder = unselectedBorder,
                     onClick = { onSelectIndex(idx) },
                     testTag = "pill_menu_recent",
                     modifier = Modifier.weight(1f)
@@ -1002,10 +995,8 @@ private fun NarrowPillItem(
     isSelected: Boolean,
     selectedTextColor: Color,
     selectedPillColor: Color,
-    selectedBorderColor: Color,
     unselectedBg: Color,
     unselectedTextColor: Color,
-    unselectedBorder: Color,
     onClick: () -> Unit,
     testTag: String,
     modifier: Modifier = Modifier
@@ -1019,7 +1010,6 @@ private fun NarrowPillItem(
     )
     val bgColor = if (isSelected) selectedPillColor else unselectedBg
     val textColor = if (isSelected) selectedTextColor else unselectedTextColor
-    val borderColor = if (isSelected) selectedBorderColor else unselectedBorder
     val pillShape = RoundedCornerShape(18.dp)
 
     Box(
@@ -1041,7 +1031,6 @@ private fun NarrowPillItem(
                 .fillMaxSize()
                 .clip(pillShape)
                 .background(bgColor)
-                .border(1.dp, borderColor, pillShape)
                 .clickable(
                     interactionSource = bounce.interactionSource,
                     indication = LocalIndication.current,
@@ -1086,6 +1075,7 @@ private fun RecentVisitedIconsSection(
     onAddToBookmarkClick: ((HistoryItem) -> Unit)? = null,
     onDeleteClick: ((HistoryItem) -> Unit)? = null,
     columns: Int = 5,
+    tileBackgroundAlpha: Float = 1f,
     dragState: HomeGridDragState = rememberHomeGridDragState(),
     showFloatingOverlay: Boolean = true
 ) {
@@ -1165,6 +1155,7 @@ private fun RecentVisitedIconsSection(
                                             onAddToSpeedDial = onAddToSpeedDialClick?.let { handler -> { handler(item) } },
                                             onAddToBookmark = onAddToBookmarkClick?.let { handler -> { handler(item) } },
                                             onDelete = onDeleteClick?.let { handler -> { handler(item) } },
+                                            tileBackgroundAlpha = tileBackgroundAlpha,
                                             modifier = Modifier.weight(1f)
                                         )
                                     }
@@ -1178,6 +1169,7 @@ private fun RecentVisitedIconsSection(
                                             onDropAction = handleDrop,
                                             onDragActiveChange = onDragActiveChange,
                                             tileTagPrefix = "recent",
+                                            tileBackgroundAlpha = tileBackgroundAlpha,
                                             modifier = Modifier.weight(1f)
                                         )
                                     }
@@ -1206,6 +1198,7 @@ private fun RecentWebsiteIconItem(
     onAddToSpeedDial: (() -> Unit)? = null,
     onAddToBookmark: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
+    tileBackgroundAlpha: Float = 1f,
     modifier: Modifier = Modifier
 ) {
     var showContextMenu by remember { mutableStateOf(false) }
@@ -1216,6 +1209,7 @@ private fun RecentWebsiteIconItem(
     val tileShape = RoundedCornerShape(14.dp)
     val tapBounce = rememberBouncyClickAnimation(pressedScale = 0.88f)
     val visual = remember(item.url, item.title, isDark) { item.toTileVisual(isDark) }
+    val resolvedTileAlpha = tileBackgroundAlpha.coerceIn(0f, 1f)
 
     HomeGridSlotDropWrapper(
         targetId = item.url,
@@ -1225,10 +1219,8 @@ private fun RecentWebsiteIconItem(
         val tileBg = if (isDropTarget) {
             appTheme.primary.copy(alpha = if (appTheme.isDark) 0.26f else 0.16f)
         } else {
-            appTheme.surfaceVariant
+            appTheme.surfaceVariant.copy(alpha = appTheme.surfaceVariant.alpha * resolvedTileAlpha)
         }
-        val tileBorder = if (isDropTarget) appTheme.primary else appTheme.cardBorder
-        val tileBorderWidth = if (isDropTarget) 2.dp else 1.dp
 
         Column(
             modifier = Modifier.fillMaxWidth(),
@@ -1245,7 +1237,10 @@ private fun RecentWebsiteIconItem(
                         }
                         .clip(tileShape)
                         .background(tileBg)
-                        .border(tileBorderWidth, tileBorder, tileShape)
+                        .then(
+                            if (isDropTarget) Modifier.border(2.dp, appTheme.primary, tileShape)
+                            else Modifier
+                        )
                         .homeIconGrabDropGesture(
                             itemId = item.url,
                             visual = visual,

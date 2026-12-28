@@ -163,7 +163,7 @@ object WebViewAdBlocker {
                     if (document.hidden) return;
                     var ads = document.querySelectorAll(AD_SEL);
                     if (!ads || ads.length === 0) return;
-                    var maxAds = Math.min(ads.length, 40);
+                    var maxAds = Math.min(ads.length, 30);
                     var toCollapse = [];
                     var seen = typeof Set === 'function' ? new Set() : null;
                     for (var i = 0; i < maxAds; i++) {
@@ -237,7 +237,7 @@ object WebViewAdBlocker {
                             return;
                         }
                         collapseEmptyAdWrappers();
-                    }, 480);
+                    }, 650);
                 };
                 var mo = new MutationObserver(scheduleCollapse);
                 mo.observe(document.documentElement, { childList: true, subtree: true });
@@ -246,16 +246,39 @@ object WebViewAdBlocker {
     """
 
     fun isBlockedRequest(url: String, host: String?, pageHost: String? = null): Boolean {
-        val cleanHost = host?.lowercase()?.trim().orEmpty()
+        if (host.isNullOrEmpty()) return false
+        val cleanHost = normalizeHostFast(host)
         if (cleanHost.isEmpty()) return false
         if (matchesHostSet(cleanHost)) return true
-        val lowerUrl = url.lowercase()
-        if (FIRST_PARTY_AD_PATHS.any { lowerUrl.contains(it) }) return true
-        val cleanPageHost = pageHost?.lowercase()?.trim().orEmpty()
+        for (i in 0 until FIRST_PARTY_AD_PATHS.size) {
+            if (url.contains(FIRST_PARTY_AD_PATHS[i], ignoreCase = true)) return true
+        }
+        if (pageHost.isNullOrEmpty()) return false
+        val cleanPageHost = normalizeHostFast(pageHost)
         val isThirdParty = cleanPageHost.isNotEmpty() &&
             cleanHost != cleanPageHost &&
             !cleanHost.endsWith(".$cleanPageHost")
-        return isThirdParty && THIRD_PARTY_AD_PATHS.any { lowerUrl.contains(it) }
+        if (!isThirdParty) return false
+        for (i in 0 until THIRD_PARTY_AD_PATHS.size) {
+            if (url.contains(THIRD_PARTY_AD_PATHS[i], ignoreCase = true)) return true
+        }
+        return false
+    }
+
+    private fun normalizeHostFast(raw: String): String {
+        val len = raw.length
+        if (len == 0) return ""
+        var needsNormalize = raw[0] <= ' ' || raw[len - 1] <= ' '
+        if (!needsNormalize) {
+            for (i in 0 until len) {
+                val c = raw[i]
+                if (c in 'A'..'Z') {
+                    needsNormalize = true
+                    break
+                }
+            }
+        }
+        return if (needsNormalize) raw.trim().lowercase() else raw
     }
 
     private fun matchesHostSet(host: String): Boolean {

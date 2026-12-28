@@ -2500,9 +2500,21 @@ object PageMediaSniffer {
         var hasEndList = false
         var isDrmProtected = false
 
+        var pendingStreamInfLine: String? = null
         val lines = manifestText.lineSequence()
         for (rawLine in lines) {
             val line = rawLine.trim()
+            if (pendingStreamInfLine != null && line.isNotEmpty() && !line.startsWith("#")) {
+                val inferredH = com.example.downloads.DownloadHttpCompat.inferResolutionHeightFromUrl(line)
+                if (inferredH >= 120) {
+                    allHeights.add(inferredH)
+                    if (inferredH > bestHeight) {
+                        bestHeight = inferredH
+                    }
+                }
+                pendingStreamInfLine = null
+                continue
+            }
             when {
                 line.startsWith("#EXT-X-ENDLIST", ignoreCase = true) -> {
                     hasEndList = true
@@ -2530,7 +2542,13 @@ object PageMediaSniffer {
                     val bandwidth = HLS_BANDWIDTH_REGEX.find(line)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: avgBw
                     val resMatch = HLS_RESOLUTION_REGEX.find(line)
                     val w = resMatch?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
-                    val h = resMatch?.groupValues?.getOrNull(2)?.toIntOrNull() ?: 0
+                    val rawH = resMatch?.groupValues?.getOrNull(2)?.toIntOrNull() ?: 0
+                    val h = if (rawH > 0) rawH else {
+                        com.example.downloads.DownloadHttpCompat.inferResolutionHeightFromUrl(attrs["NAME"])
+                            .takeIf { it > 0 }
+                            ?: com.example.downloads.DownloadHttpCompat.inferResolutionHeightFromUrl(attrs["VIDEO"])
+                    }
+                    pendingStreamInfLine = if (h <= 0) line else null
                     if (h >= 120) {
                         allHeights.add(h)
                     }
@@ -2799,41 +2817,75 @@ object PageMediaSniffer {
         var foundIsVariant = item.isVariantPlaylist
         var probeSucceeded = false
 
-        if (item.kind == SniffedMediaKind.STREAM) {
-            runCatching {
-                val req = Request.Builder().url(cleanUrl).get().applyCommonHeaders().build()
-                probeClient.newCall(req).execute().use { resp ->
-                    if (resp.isSuccessful) {
-                        probeSucceeded = true
+        fun executeManifestGetWithFallback(targetUrl: String): Pair<String?, String>? {
+            val profiles = com.example.downloads.DownloadHttpCompat.buildStreamHeaderFallbackOrder(
+                referer = effectiveReferer,
+                hasCookies = !cookieHeader.isNullOrBlank()
+            )
+            for (profile in profiles) {
+                val reqBuilder = Request.Builder().url(targetUrl).get()
+                com.example.downloads.DownloadHttpCompat.applyStreamHeaderProfile(
+                    builder = reqBuilder,
+                    url = targetUrl,
+                    userAgent = userAgent.orEmpty(),
+                    referer = effectiveReferer,
+                    cookies = cookieHeader,
+                    profile = profile
+                )
+                if (profile.includeCookies && !cookieHeader.isNullOrBlank() && targetDomain.isNotBlank()) {
+                    reqBuilder.tag(CookieOriginTag::class.java, CookieOriginTag(targetDomain))
+                }
+                val client = if (profile.forceHttp1) {
+                    com.example.downloads.DownloadHttpCompat.http1ClientFor(probeClient)
+                } else {
+                    probeClient
+                }
+                val outcome = runCatching {
+                    client.newCall(reqBuilder.build()).execute().use { resp ->
+                        if (resp.code == 403) return@use null
+                        if (!resp.isSuccessful) return@use "" to ""
                         val respMime = resp.header("Content-Type")?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT)
-                        if (foundMime == null && !respMime.isNullOrBlank()) {
-                            foundMime = respMime
-                        }
                         val bodyText = resp.body?.source()?.let { src ->
                             src.request(262_144L)
                             src.buffer.clone().readUtf8()
                         }.orEmpty()
-                        val parsed = if (cleanUrl.contains(".mpd", ignoreCase = true) ||
-                            bodyText.contains("<MPD", ignoreCase = true) ||
-                            respMime == "application/dash+xml"
-                        ) {
-                            parseDashManifest(bodyText)
-                        } else {
-                            parseHlsMasterManifest(bodyText)
-                        }
-                        // Manifest metadata is ground truth — overwrite weak title/URL guesses.
-                        if (!parsed.qualityLabel.isNullOrBlank()) foundQuality = parsed.qualityLabel
-                        if (!parsed.audioLanguage.isNullOrBlank()) foundLanguage = parsed.audioLanguage
-                        if (parsed.sizeBytes != null) foundEstimatedSize = parsed.sizeBytes
-                        if (parsed.durationSeconds > 0.0) foundDurationSec = parsed.durationSeconds
-                        if (parsed.availableQualities.isNotEmpty()) {
-                            foundAvailableQualities = parsed.availableQualities
-                        }
-                        if (parsed.isDrmProtected) foundIsDrm = true
-                        foundIsLive = parsed.isLive
-                        foundIsVariant = parsed.isMediaPlaylistOnly
-                        foundHasManifest = true
+                        respMime to bodyText
                     }
+                }.getOrNull()
+                if (outcome != null) {
+                    return if (outcome.second.isEmpty() && outcome.first.isNullOrEmpty()) null else outcome
+                }
+            }
+            return null
+        }
+
+        if (item.kind == SniffedMediaKind.STREAM) {
+            runCatching {
+                executeManifestGetWithFallback(cleanUrl)?.let { (respMime, bodyText) ->
+                    probeSucceeded = true
+                    if (foundMime == null && !respMime.isNullOrBlank()) {
+                        foundMime = respMime
+                    }
+                    val parsed = if (cleanUrl.contains(".mpd", ignoreCase = true) ||
+                        bodyText.contains("<MPD", ignoreCase = true) ||
+                        respMime == "application/dash+xml"
+                    ) {
+                        parseDashManifest(bodyText)
+                    } else {
+                        parseHlsMasterManifest(bodyText)
+                    }
+                    // Manifest metadata is ground truth — overwrite weak title/URL guesses.
+                    if (!parsed.qualityLabel.isNullOrBlank()) foundQuality = parsed.qualityLabel
+                    if (!parsed.audioLanguage.isNullOrBlank()) foundLanguage = parsed.audioLanguage
+                    if (parsed.sizeBytes != null) foundEstimatedSize = parsed.sizeBytes
+                    if (parsed.durationSeconds > 0.0) foundDurationSec = parsed.durationSeconds
+                    if (parsed.availableQualities.isNotEmpty()) {
+                        foundAvailableQualities = parsed.availableQualities
+                    }
+                    if (parsed.isDrmProtected) foundIsDrm = true
+                    foundIsLive = parsed.isLive
+                    foundIsVariant = parsed.isMediaPlaylistOnly
+                    foundHasManifest = true
                 }
             }
         } else {
@@ -2873,31 +2925,24 @@ object PageMediaSniffer {
             }
             if (foundKind == SniffedMediaKind.STREAM && (foundQuality == null || foundLanguage == null)) {
                 runCatching {
-                    val streamReq = Request.Builder().url(cleanUrl).get().applyCommonHeaders().build()
-                    probeClient.newCall(streamReq).execute().use { resp ->
-                        if (resp.isSuccessful) {
-                            probeSucceeded = true
-                            val bodyText = resp.body?.source()?.let { src ->
-                                src.request(262_144L)
-                                src.buffer.clone().readUtf8()
-                            }.orEmpty()
-                            val parsed = if (foundMime == "application/dash+xml" || bodyText.contains("<MPD", ignoreCase = true)) {
-                                parseDashManifest(bodyText)
-                            } else {
-                                parseHlsMasterManifest(bodyText)
-                            }
-                            if (!parsed.qualityLabel.isNullOrBlank()) foundQuality = parsed.qualityLabel
-                            if (!parsed.audioLanguage.isNullOrBlank()) foundLanguage = parsed.audioLanguage
-                            if (parsed.sizeBytes != null) foundEstimatedSize = parsed.sizeBytes
-                            if (parsed.durationSeconds > 0.0) foundDurationSec = parsed.durationSeconds
-                            if (parsed.availableQualities.isNotEmpty()) {
-                                foundAvailableQualities = parsed.availableQualities
-                            }
-                            if (parsed.isDrmProtected) foundIsDrm = true
-                            foundIsLive = parsed.isLive
-                            foundIsVariant = parsed.isMediaPlaylistOnly
-                            foundHasManifest = true
+                    executeManifestGetWithFallback(cleanUrl)?.let { (_, bodyText) ->
+                        probeSucceeded = true
+                        val parsed = if (foundMime == "application/dash+xml" || bodyText.contains("<MPD", ignoreCase = true)) {
+                            parseDashManifest(bodyText)
+                        } else {
+                            parseHlsMasterManifest(bodyText)
                         }
+                        if (!parsed.qualityLabel.isNullOrBlank()) foundQuality = parsed.qualityLabel
+                        if (!parsed.audioLanguage.isNullOrBlank()) foundLanguage = parsed.audioLanguage
+                        if (parsed.sizeBytes != null) foundEstimatedSize = parsed.sizeBytes
+                        if (parsed.durationSeconds > 0.0) foundDurationSec = parsed.durationSeconds
+                        if (parsed.availableQualities.isNotEmpty()) {
+                            foundAvailableQualities = parsed.availableQualities
+                        }
+                        if (parsed.isDrmProtected) foundIsDrm = true
+                        foundIsLive = parsed.isLive
+                        foundIsVariant = parsed.isMediaPlaylistOnly
+                        foundHasManifest = true
                     }
                 }
             } else if (foundSize == null) {

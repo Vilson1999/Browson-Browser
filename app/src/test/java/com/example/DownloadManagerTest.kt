@@ -750,6 +750,301 @@ class DownloadManagerTest {
         }
     }
 
+    @Test
+    fun `fallback order includes origin-only referer, target-origin referer, client hints, and HTTP 1_1`() {
+        val url = "https://cdn.groovy.monster/download/sample.mp4"
+        val referer = "https://animetoonhindi.com/cdn/lipt/ep1"
+        val ua = "Mozilla/5.0 (Linux; Android 15) Chrome/131.0.0.0 Mobile Safari/537.36"
+        val order = BrowserDownloadManager.buildDownloadHeaderFallbackOrder(
+            referer = referer,
+            hasCookies = true
+        )
+        val originOnlyProfile = order.firstOrNull { it.useOriginOnlyReferer }
+        val targetOriginProfile = order.firstOrNull { it.useTargetOriginReferer }
+        val http1Profile = order.firstOrNull { it.forceHttp1 }
+        val navProfile = order.firstOrNull { it.useBrowserNavigationHeaders && it.includeReferer }
+        assertNotNull("Expected origin-only Referer fallback", originOnlyProfile)
+        assertNotNull("Expected target-origin Referer fallback", targetOriginProfile)
+        assertNotNull("Expected HTTP/1.1 fallback", http1Profile)
+        assertNotNull("Expected browser navigation fallback", navProfile)
+
+        val originOnlyReq = BrowserDownloadManager.buildDownloadHttpRequest(
+            url = url,
+            userAgent = ua,
+            referer = referer,
+            cookies = "sid=abc",
+            headerProfile = originOnlyProfile!!
+        )
+        assertEquals("https://animetoonhindi.com/", originOnlyReq.header("Referer"))
+        assertEquals("en-US,en;q=0.9", originOnlyReq.header("Accept-Language"))
+
+        val targetOriginReq = BrowserDownloadManager.buildDownloadHttpRequest(
+            url = url,
+            userAgent = ua,
+            referer = referer,
+            cookies = "sid=abc",
+            headerProfile = targetOriginProfile!!
+        )
+        assertEquals("https://cdn.groovy.monster/", targetOriginReq.header("Referer"))
+
+        val navReq = BrowserDownloadManager.buildDownloadHttpRequest(
+            url = url,
+            userAgent = ua,
+            referer = referer,
+            cookies = "sid=abc",
+            headerProfile = navProfile!!
+        )
+        assertTrue(navReq.header("Sec-CH-UA")?.contains("131") == true)
+        assertEquals("?1", navReq.header("Sec-CH-UA-Mobile"))
+        assertEquals("\"Android\"", navReq.header("Sec-CH-UA-Platform"))
+    }
+
+    @Test
+    fun `redirectCookieInterceptor strips Origin and previous-host Cookie on cross-host redirect`() {
+        val targetHeaders = java.util.concurrent.atomic.AtomicReference<Map<String, String>>()
+        val serverSocket = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
+        val port = serverSocket.localPort
+        val running = java.util.concurrent.atomic.AtomicBoolean(true)
+        val serverThread = thread(isDaemon = true) {
+            while (running.get()) {
+                val client = try {
+                    serverSocket.accept()
+                } catch (_: Exception) {
+                    break
+                }
+                thread(isDaemon = true) {
+                    client.use { socket ->
+                        socket.soTimeout = 3000
+                        val reader = socket.getInputStream().bufferedReader(Charsets.US_ASCII)
+                        val requestLine = reader.readLine() ?: return@use
+                        val path = requestLine.substringAfter(' ').substringBefore(' ')
+                        val headers = mutableMapOf<String, String>()
+                        while (true) {
+                            val line = reader.readLine() ?: break
+                            if (line.isEmpty()) break
+                            val idx = line.indexOf(':')
+                            if (idx > 0) {
+                                headers[line.substring(0, idx).trim().lowercase()] =
+                                    line.substring(idx + 1).trim()
+                            }
+                        }
+                        val out = socket.getOutputStream()
+                        if (path.startsWith("/hop")) {
+                            out.write(
+                                ("HTTP/1.1 302 Found\r\n" +
+                                    "Location: http://localhost:$port/final\r\n" +
+                                    "Set-Cookie: hop_tok=999; Path=/\r\n" +
+                                    "Content-Length: 0\r\n" +
+                                    "Connection: close\r\n\r\n").toByteArray(Charsets.US_ASCII)
+                            )
+                        } else {
+                            targetHeaders.set(headers)
+                            val body = "ok".toByteArray(Charsets.UTF_8)
+                            out.write(
+                                ("HTTP/1.1 200 OK\r\n" +
+                                    "Content-Type: video/mp4\r\n" +
+                                    "Content-Length: ${body.size}\r\n" +
+                                    "Connection: close\r\n\r\n").toByteArray(Charsets.US_ASCII)
+                            )
+                            out.write(body)
+                        }
+                        out.flush()
+                    }
+                }
+            }
+        }
+
+        try {
+            val client = okhttp3.OkHttpClient.Builder()
+                .addNetworkInterceptor(com.example.downloads.DownloadHttpCompat.redirectCookieInterceptor)
+                .build()
+            val req = okhttp3.Request.Builder()
+                .url("http://127.0.0.1:$port/hop")
+                .header("Origin", "https://origin.example.com")
+                .header("Cookie", "site_sid=secret")
+                .tag(
+                    com.example.downloads.DownloadRedirectState::class.java,
+                    com.example.downloads.DownloadRedirectState(
+                        initialHost = "127.0.0.1",
+                        includeCookies = true,
+                        cookieLookup = { null }
+                    )
+                )
+                .build()
+            client.newCall(req).execute().use { resp ->
+                assertEquals(200, resp.code)
+                assertEquals("ok", resp.body?.string())
+            }
+            val received = targetHeaders.get()
+            assertNotNull(received)
+            assertFalse("Cross-host redirect must strip Origin", received!!.containsKey("origin"))
+            assertFalse("Cross-host redirect must strip previous-host Cookie", received.containsKey("cookie"))
+        } finally {
+            running.set(false)
+            runCatching { serverSocket.close() }
+            runCatching { serverThread.join(1000L) }
+        }
+    }
+
+    @Test
+    fun `zero-byte Range probe stops after first 403 and falls through to plain GET`() = runBlocking {
+        val payload = "ZeroByteShortCircuit-".repeat(48).toByteArray(Charsets.UTF_8)
+        val zeroByteProbeCount = java.util.concurrent.atomic.AtomicInteger(0)
+        val serverSocket = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
+        val port = serverSocket.localPort
+        val running = java.util.concurrent.atomic.AtomicBoolean(true)
+        val serverThread = thread(isDaemon = true) {
+            while (running.get()) {
+                val client = try {
+                    serverSocket.accept()
+                } catch (_: Exception) {
+                    break
+                }
+                thread(isDaemon = true) {
+                    client.use { socket ->
+                        socket.soTimeout = 3000
+                        val reader = socket.getInputStream().bufferedReader(Charsets.US_ASCII)
+                        reader.readLine() ?: return@use
+                        var rangeHeader: String? = null
+                        while (true) {
+                            val line = reader.readLine() ?: break
+                            if (line.isEmpty()) break
+                            if (line.startsWith("Range:", ignoreCase = true)) {
+                                rangeHeader = line.substringAfter(':').trim()
+                            }
+                        }
+                        val out = socket.getOutputStream()
+                        if (rangeHeader == "bytes=0-0") {
+                            zeroByteProbeCount.incrementAndGet()
+                            out.write(
+                                ("HTTP/1.1 403 Forbidden\r\n" +
+                                    "Content-Length: 0\r\n" +
+                                    "Connection: close\r\n\r\n").toByteArray(Charsets.US_ASCII)
+                            )
+                        } else {
+                            out.write(
+                                ("HTTP/1.1 200 OK\r\n" +
+                                    "Content-Type: video/mp4\r\n" +
+                                    "Content-Length: ${payload.size}\r\n" +
+                                    "Connection: close\r\n\r\n").toByteArray(Charsets.US_ASCII)
+                            )
+                            out.write(payload)
+                        }
+                        out.flush()
+                    }
+                }
+            }
+        }
+
+        val manager = BrowserDownloadManager(context, repository)
+        val fileName = "range_probe_once.mp4"
+        val dir = BrowserDownloadManager.getDownloadsDirectory(context)
+        try {
+            val queued = manager.enqueueWebDownload(
+                url = "http://127.0.0.1:$port/$fileName",
+                userAgent = "TestBrowser/1.0",
+                contentDisposition = null,
+                mimeType = "video/mp4",
+                contentLength = payload.size.toLong(),
+                referer = "https://animetoonhindi.com/cdn/lipt/ep1",
+                overrideFileName = fileName
+            )
+            val completed = withTimeout(10_000L) {
+                repository.allDownloads.first { list ->
+                    list.firstOrNull { it.id == queued.id }?.status == DownloadStatus.COMPLETED
+                }.first { it.id == queued.id }
+            }
+            assertTrue(payload.contentEquals(readDownloadedBytes(completed)))
+            assertEquals("Zero-byte Range probe must stop after first 403", 1, zeroByteProbeCount.get())
+            cleanupDownloadedItem(completed)
+        } finally {
+            running.set(false)
+            manager.release()
+            runCatching { serverSocket.close() }
+            runCatching { serverThread.join(1000L) }
+            File(dir, fileName).delete()
+            File(dir, "$fileName.part").delete()
+        }
+    }
+
+    @Test
+    fun `probeStreamQualities detects multi-quality HLS on opaque URL without m3u8 extension`() = runBlocking {
+        val masterBody = """
+            #EXTM3U
+            #EXT-X-STREAM-INF:BANDWIDTH=4500000,RESOLUTION=1920x1080
+            /v/1080p.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=2400000,RESOLUTION=1280x720
+            /v/720p.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360
+            /v/360p.m3u8
+        """.trimIndent().toByteArray(Charsets.UTF_8)
+        val serverSocket = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
+        val port = serverSocket.localPort
+        val running = java.util.concurrent.atomic.AtomicBoolean(true)
+        val serverThread = thread(isDaemon = true) {
+            while (running.get()) {
+                val client = try {
+                    serverSocket.accept()
+                } catch (_: Exception) {
+                    break
+                }
+                thread(isDaemon = true) {
+                    client.use { socket ->
+                        socket.soTimeout = 3000
+                        val reader = socket.getInputStream().bufferedReader(Charsets.US_ASCII)
+                        val requestLine = reader.readLine() ?: return@use
+                        val path = requestLine.substringAfter(' ').substringBefore(' ')
+                        while (true) {
+                            val line = reader.readLine() ?: break
+                            if (line.isEmpty()) break
+                        }
+                        val out = socket.getOutputStream()
+                        if (path.startsWith("/stream/episode1")) {
+                            out.write(
+                                ("HTTP/1.1 200 OK\r\n" +
+                                    "Content-Type: text/plain\r\n" +
+                                    "Content-Length: ${masterBody.size}\r\n" +
+                                    "Connection: close\r\n\r\n").toByteArray(Charsets.US_ASCII)
+                            )
+                            out.write(masterBody)
+                        } else {
+                            val media = "#EXTM3U\n#EXTINF:4.0,\nseg0.ts\n#EXT-X-ENDLIST".toByteArray(Charsets.UTF_8)
+                            out.write(
+                                ("HTTP/1.1 200 OK\r\n" +
+                                    "Content-Type: application/vnd.apple.mpegurl\r\n" +
+                                    "Content-Length: ${media.size}\r\n" +
+                                    "Connection: close\r\n\r\n").toByteArray(Charsets.US_ASCII)
+                            )
+                            out.write(media)
+                        }
+                        out.flush()
+                    }
+                }
+            }
+        }
+
+        val manager = BrowserDownloadManager(
+            context = context,
+            repository = repository,
+            httpClient = okhttp3.OkHttpClient.Builder().build()
+        )
+        try {
+            val options = manager.probeStreamQualities(
+                url = "http://127.0.0.1:$port/stream/episode1",
+                userAgent = "TestBrowser/1.0",
+                referer = "https://toono.app/episode/test",
+                mimeType = "application/octet-stream"
+            )
+            val labels = options.filterNot { it.isAudioOnly }.map { it.label }
+            assertEquals(listOf("1080p", "720p", "360p"), labels)
+        } finally {
+            running.set(false)
+            manager.release()
+            runCatching { serverSocket.close() }
+            runCatching { serverThread.join(1000L) }
+        }
+    }
+
     private fun readDownloadedBytes(item: DownloadItem): ByteArray? {
         val parsed = item.localUri?.takeIf { it.isNotBlank() }?.let(Uri::parse)
         if (parsed?.scheme == "content") {

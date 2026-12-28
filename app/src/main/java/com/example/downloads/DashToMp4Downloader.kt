@@ -78,21 +78,27 @@ class DashToMp4Downloader(
     suspend fun probeDashQualities(
         mpdUrl: String,
         userAgent: String,
-        referer: String?
+        referer: String?,
+        initialManifestBody: String? = null
     ): List<StreamQualityOption> = withContext(Dispatchers.IO) {
         runCatching {
-            val (finalUrl, raw) = fetchBytesWithFinalUrl(
-                url = mpdUrl,
-                userAgent = userAgent,
-                referer = referer,
-                rangeStart = null,
-                rangeEnd = null,
-                isStillActive = { true },
-                registerCall = {},
-                unregisterCall = {},
-                onThrottleBytes = null
-            )
-            val parsed = parseMpd(finalUrl, raw.toString(Charsets.UTF_8))
+            val (finalUrl, bodyText) = if (!initialManifestBody.isNullOrBlank() && isDashManifestContent(initialManifestBody)) {
+                mpdUrl to initialManifestBody
+            } else {
+                val (resolvedUrl, raw) = fetchBytesWithFinalUrl(
+                    url = mpdUrl,
+                    userAgent = userAgent,
+                    referer = referer,
+                    rangeStart = null,
+                    rangeEnd = null,
+                    isStillActive = { true },
+                    registerCall = {},
+                    unregisterCall = {},
+                    onThrottleBytes = null
+                )
+                resolvedUrl to raw.toString(Charsets.UTF_8)
+            }
+            val parsed = parseMpd(finalUrl, bodyText)
             extractDashQualityOptions(parsed)
         }.getOrDefault(emptyList())
     }
@@ -439,30 +445,28 @@ class DashToMp4Downloader(
         consumer: suspend (Response) -> Unit
     ): String {
         var lastError: Throwable? = null
-        var sendOrigin = !referer.isNullOrBlank()
-        var droppedOriginOnce = false
+        val cookies = cookieProvider(url)
+        val headerProfiles = DownloadHttpCompat.buildStreamHeaderFallbackOrder(
+            referer = referer,
+            hasCookies = !cookies.isNullOrBlank()
+        )
+        var profileIdx = 0
         var attempt = 0
         val maxAttempts = 3
         while (attempt < maxAttempts) {
             currentCoroutineContext().ensureActive()
             if (!isStillActive()) throw CancellationException("Download paused or cancelled")
 
-            val builder = Request.Builder()
-                .url(url)
-                .header("User-Agent", userAgent.ifBlank { DEFAULT_UA })
-                .header("Accept", "*/*")
-            if (!referer.isNullOrBlank()) {
-                builder.header("Referer", referer)
-                if (sendOrigin) {
-                    deriveOriginHeader(referer)?.let { origin ->
-                        builder.header("Origin", origin)
-                    }
-                }
-            }
-            val cookies = cookieProvider(url)
-            if (!cookies.isNullOrBlank()) {
-                builder.header("Cookie", cookies)
-            }
+            val profile = headerProfiles[profileIdx.coerceIn(0, headerProfiles.lastIndex)]
+            val builder = Request.Builder().url(url)
+            DownloadHttpCompat.applyStreamHeaderProfile(
+                builder = builder,
+                url = url,
+                userAgent = userAgent,
+                referer = referer,
+                cookies = cookies,
+                profile = profile
+            )
             if (rangeStart != null && rangeStart >= 0L) {
                 val rangeValue = if (rangeEnd != null && rangeEnd >= rangeStart) {
                     "bytes=$rangeStart-$rangeEnd"
@@ -472,7 +476,8 @@ class DashToMp4Downloader(
                 builder.header("Range", rangeValue)
             }
 
-            val call = httpClient.newCall(builder.build())
+            val activeClient = if (profile.forceHttp1) DownloadHttpCompat.http1ClientFor(httpClient) else httpClient
+            val call = activeClient.newCall(builder.build())
             registerCall(call)
             val job = currentCoroutineContext()[kotlinx.coroutines.Job]
             val watcher = job?.invokeOnCompletion { cause ->
@@ -485,9 +490,8 @@ class DashToMp4Downloader(
                 if (!isStillActive()) throw CancellationException("Download paused or cancelled")
                 val code = response.code
                 if (!response.isSuccessful && code != 206) {
-                    if (code == 403 && sendOrigin && !droppedOriginOnce) {
-                        droppedOriginOnce = true
-                        sendOrigin = false
+                    if (code == 403 && profileIdx < headerProfiles.lastIndex) {
+                        profileIdx++
                         continue
                     }
                     val retryable = code == 408 || code == 429 || code == 500 || code == 502 || code == 503 || code == 504

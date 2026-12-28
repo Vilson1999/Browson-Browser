@@ -918,4 +918,101 @@ class HlsToMp4DownloadTest {
         val audioOnlyOpt = options.first { it.isAudioOnly }
         assertEquals(3, audioOnlyOpt.audioOptions.size)
     }
+
+    @Test
+    fun `probeMasterQualities discovers sibling master playlist, recovers from 403 Origin, and infers resolutions from URLs`(): Unit = runBlocking {
+        val serverSocket = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
+        val port = serverSocket.localPort
+        val running = java.util.concurrent.atomic.AtomicBoolean(true)
+        val serverThread = thread(start = true, isDaemon = true) {
+            while (running.get()) {
+                val client = runCatching { serverSocket.accept() }.getOrNull() ?: break
+                thread(start = true, isDaemon = true) {
+                    runCatching {
+                        client.use { sock ->
+                            val reader = sock.getInputStream().bufferedReader()
+                            val requestLine = reader.readLine() ?: return@use
+                            val path = requestLine.substringAfter(' ').substringBefore(' ')
+                            var hasOrigin = false
+                            while (true) {
+                                val line = reader.readLine() ?: break
+                                if (line.isEmpty()) break
+                                if (line.startsWith("Origin:", ignoreCase = true)) hasOrigin = true
+                            }
+                            val out = sock.getOutputStream()
+                            fun respond(status: String, ct: String, body: ByteArray) {
+                                val hdr = (
+                                    "HTTP/1.1 $status\r\n" +
+                                        "Content-Type: $ct\r\n" +
+                                        "Content-Length: ${body.size}\r\n" +
+                                        "Connection: close\r\n\r\n"
+                                    ).toByteArray(Charsets.US_ASCII)
+                                out.write(hdr)
+                                out.write(body)
+                                out.flush()
+                            }
+                            if (hasOrigin) {
+                                respond("403 Forbidden", "text/plain", ByteArray(0))
+                                return@use
+                            }
+                            when {
+                                path.startsWith("/hls/ep1/360p/index.m3u8") -> {
+                                    val body = "#EXTM3U\n#EXTINF:4.0,\nseg0.ts\n#EXT-X-ENDLIST".toByteArray(Charsets.UTF_8)
+                                    respond("200 OK", "application/vnd.apple.mpegurl", body)
+                                }
+                                path.startsWith("/hls/ep1/master.m3u8") -> {
+                                    val body = """
+                                        #EXTM3U
+                                        #EXT-X-STREAM-INF:BANDWIDTH=4500000
+                                        1080p/index.m3u8
+                                        #EXT-X-STREAM-INF:BANDWIDTH=2400000
+                                        720p/index.m3u8
+                                        #EXT-X-STREAM-INF:BANDWIDTH=800000
+                                        360p/index.m3u8
+                                    """.trimIndent().toByteArray(Charsets.UTF_8)
+                                    respond("200 OK", "application/vnd.apple.mpegurl", body)
+                                }
+                                else -> respond("404 Not Found", "text/plain", ByteArray(0))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        try {
+            val downloader = HlsToMp4Downloader(httpClient = OkHttpClient.Builder().build())
+            val options = downloader.probeMasterQualities(
+                playlistUrl = "http://127.0.0.1:$port/hls/ep1/360p/index.m3u8",
+                userAgent = "TestAgent",
+                referer = "https://toono.app/episode/test"
+            )
+            val videoLabels = options.filterNot { it.isAudioOnly }.map { it.label }
+            assertEquals(listOf("1080p", "720p", "360p"), videoLabels)
+        } finally {
+            running.set(false)
+            runCatching { serverSocket.close() }
+            runCatching { serverThread.join(1000L) }
+        }
+    }
+
+    @Test
+    fun `PageMediaSniffer parseHlsMasterManifest infers heights from NAME and relative variant URLs`() {
+        val manifest = """
+            #EXTM3U
+            #EXT-X-STREAM-INF:BANDWIDTH=4500000,NAME="1080P FHD"
+            high/stream.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=2400000
+            720p/index.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=800000
+            360p/index.m3u8
+        """.trimIndent()
+        val parsed = com.example.webview.PageMediaSniffer.parseHlsMasterManifest(manifest)
+        assertFalse(parsed.isMediaPlaylistOnly)
+        assertEquals(listOf("1080p", "720p", "360p"), parsed.availableQualities)
+        assertTrue(
+            "Expected qualityLabel to start with 1080p, got ${parsed.qualityLabel}",
+            parsed.qualityLabel?.startsWith("1080p") == true
+        )
+    }
 }

@@ -903,7 +903,8 @@ class BrowserDownloadManager(
     suspend fun probeStreamQualities(
         url: String,
         userAgent: String = "",
-        referer: String? = null
+        referer: String? = null,
+        mimeType: String? = null
     ): List<StreamQualityOption> = withContext(Dispatchers.IO) {
         val trimmed = url.trim()
         if (!trimmed.startsWith("http://", ignoreCase = true) &&
@@ -912,11 +913,56 @@ class BrowserDownloadManager(
             return@withContext emptyList()
         }
         when {
-            DownloadMetadataUtils.isHlsUrl(trimmed) ->
+            DownloadMetadataUtils.isHlsStream(trimmed, mimeType) ->
                 hlsDownloader.probeMasterQualities(trimmed, userAgent, referer)
-            DownloadMetadataUtils.isDashUrl(trimmed) ->
+            DownloadMetadataUtils.isDashStream(trimmed, mimeType) ->
                 dashDownloader.probeDashQualities(trimmed, userAgent, referer)
-            else -> emptyList()
+            else -> {
+                // Opaque stream URL (no .m3u8/.mpd extension or MIME hint): peek manifest with 403 fallback
+                val cookies = runCatching { CookieManager.getInstance().getCookie(trimmed) }.getOrNull()
+                val profiles = DownloadHttpCompat.buildStreamHeaderFallbackOrder(referer, !cookies.isNullOrBlank())
+                val baseClient = com.example.proxy.ProxyManager.getOkHttpClient(httpClient, forDownloads = true)
+                for (profile in profiles) {
+                    val reqBuilder = Request.Builder().url(trimmed).get()
+                    DownloadHttpCompat.applyStreamHeaderProfile(reqBuilder, trimmed, userAgent, referer, cookies, profile)
+                    val client = if (profile.forceHttp1) DownloadHttpCompat.http1ClientFor(baseClient) else baseClient
+                    val probed = runCatching {
+                        client.newCall(reqBuilder.build()).execute().use { resp ->
+                            if (resp.code == 403) return@use null to true
+                            if (!resp.isSuccessful) return@use emptyList<StreamQualityOption>() to false
+                            val ct = resp.header("Content-Type")?.substringBefore(';')?.trim()?.lowercase(Locale.US)
+                            val finalUrl = resp.request.url.toString()
+                            val bodyPrefix = resp.body?.source()?.let { src ->
+                                src.request(262_144L)
+                                src.buffer.clone().readUtf8()
+                            }.orEmpty()
+                            val isHls = DownloadMetadataUtils.isHlsMimeType(ct) ||
+                                HlsToMp4Downloader.isManifestContent(bodyPrefix)
+                            val isDash = !isHls && (DownloadMetadataUtils.isDashMimeType(ct) ||
+                                DashToMp4Downloader.isDashManifestContent(bodyPrefix))
+                            val options = when {
+                                isHls -> hlsDownloader.probeMasterQualities(
+                                    playlistUrl = finalUrl,
+                                    userAgent = userAgent,
+                                    referer = referer,
+                                    initialManifestBody = bodyPrefix
+                                )
+                                isDash -> dashDownloader.probeDashQualities(
+                                    mpdUrl = finalUrl,
+                                    userAgent = userAgent,
+                                    referer = referer,
+                                    initialManifestBody = bodyPrefix
+                                )
+                                else -> emptyList()
+                            }
+                            options to false
+                        }
+                    }.getOrNull() ?: return@withContext emptyList()
+                    if (probed.second) continue
+                    return@withContext probed.first ?: emptyList()
+                }
+                emptyList()
+            }
         }
     }
 
@@ -1799,7 +1845,8 @@ class BrowserDownloadManager(
                     userAgent = userAgent,
                     referer = referer,
                     rangeStart = 0L,
-                    rangeEnd = 0L
+                    rangeEnd = 0L,
+                    stopAfterFirst403 = true
                 )
                 winningHeaderProfile = probeProfile
                 response = probeResp
@@ -3192,7 +3239,8 @@ class BrowserDownloadManager(
         referer: String?,
         rangeStart: Long,
         rangeEnd: Long? = null,
-        ifRange: String? = null
+        ifRange: String? = null,
+        stopAfterFirst403: Boolean = false
     ): Pair<Response, DownloadHeaderProfile> {
         val cookies = runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull()
         val profiles = buildDownloadHeaderFallbackOrder(
@@ -3215,7 +3263,7 @@ class BrowserDownloadManager(
             )
             lastResp = resp
             lastProfile = profile
-            if (resp.code != 403 || index == profiles.lastIndex) {
+            if (resp.code != 403 || stopAfterFirst403 || index == profiles.lastIndex) {
                 return resp to profile
             }
             if (!isHandleStillValid(handle) || !currentCoroutineContext().isActive) {
@@ -3257,8 +3305,13 @@ class BrowserDownloadManager(
             ifRange = ifRange,
             headerProfile = headerProfile
         )
-        val call = com.example.proxy.ProxyManager.getOkHttpClient(httpClient, forDownloads = true)
-            .newCall(request)
+        val baseClient = com.example.proxy.ProxyManager.getOkHttpClient(httpClient, forDownloads = true)
+        val activeClient = if (headerProfile.forceHttp1) {
+            DownloadHttpCompat.http1ClientFor(baseClient)
+        } else {
+            baseClient
+        }
+        val call = activeClient.newCall(request)
         handle.registerCall(call)
         if (!isHandleStillValid(handle) || !currentCoroutineContext().isActive) {
             runCatching { call.cancel() }
@@ -4209,6 +4262,7 @@ class BrowserDownloadManager(
                 .followRedirects(true)
                 .followSslRedirects(true)
                 .retryOnConnectionFailure(true)
+                .addNetworkInterceptor(DownloadHttpCompat.redirectCookieInterceptor)
                 .build()
         }
 
@@ -5123,7 +5177,10 @@ class BrowserDownloadManager(
             val includeReferer: Boolean = true,
             val includeOrigin: Boolean = false,
             val includeCookies: Boolean = true,
-            val useBrowserNavigationHeaders: Boolean = false
+            val useBrowserNavigationHeaders: Boolean = false,
+            val useOriginOnlyReferer: Boolean = false,
+            val useTargetOriginReferer: Boolean = false,
+            val forceHttp1: Boolean = false
         )
 
         internal fun buildDownloadHeaderFallbackOrder(
@@ -5131,24 +5188,36 @@ class BrowserDownloadManager(
             hasCookies: Boolean
         ): List<DownloadHeaderProfile> {
             val hasReferer = !referer.isNullOrBlank()
+            val hasDeepReferer = hasReferer && DownloadHttpCompat.hasNonRootPath(referer)
             val candidates = buildList {
                 // 1. Standard browser file download GET (no unexpected Origin header)
                 add(DownloadHeaderProfile(includeReferer = hasReferer, includeOrigin = false, includeCookies = hasCookies, useBrowserNavigationHeaders = false))
-                // 2. Full browser navigation headers (matches WebView DownloadListener request)
+                // 2. Full browser navigation headers (matches WebView DownloadListener request + client hints)
                 add(DownloadHeaderProfile(includeReferer = hasReferer, includeOrigin = false, includeCookies = hasCookies, useBrowserNavigationHeaders = true))
-                // 3. Drop cross-origin Referer (many signed file hosts block foreign Referers with 403)
+                // 3. Origin-only Referer (many CDNs block deep-path cross-site Referer but accept site origin)
+                if (hasDeepReferer) {
+                    add(DownloadHeaderProfile(includeReferer = true, includeOrigin = false, includeCookies = hasCookies, useBrowserNavigationHeaders = true, useOriginOnlyReferer = true))
+                }
+                // 4. Target-origin Referer (self-hosted file endpoints expecting their own origin)
+                add(DownloadHeaderProfile(includeReferer = false, includeOrigin = false, includeCookies = hasCookies, useBrowserNavigationHeaders = true, useTargetOriginReferer = true))
+                // 5. Drop cross-origin Referer (many signed file hosts block foreign Referers with 403)
                 if (hasReferer) {
                     add(DownloadHeaderProfile(includeReferer = false, includeOrigin = false, includeCookies = hasCookies, useBrowserNavigationHeaders = false))
                     add(DownloadHeaderProfile(includeReferer = false, includeOrigin = false, includeCookies = hasCookies, useBrowserNavigationHeaders = true))
-                    // 4. Rare proxies/CDNs that require Origin paired with Referer
+                    // 6. Rare proxies/CDNs that require Origin paired with Referer
                     add(DownloadHeaderProfile(includeReferer = true, includeOrigin = true, includeCookies = hasCookies, useBrowserNavigationHeaders = false))
                 }
-                // 5. Drop cookies in case unrelated/stale cookies cause 403 on signed CDN URLs
+                // 7. Drop cookies in case unrelated/stale cookies cause 403 on signed CDN URLs
                 if (hasCookies) {
                     add(DownloadHeaderProfile(includeReferer = hasReferer, includeOrigin = false, includeCookies = false, useBrowserNavigationHeaders = false))
                     if (hasReferer) {
                         add(DownloadHeaderProfile(includeReferer = false, includeOrigin = false, includeCookies = false, useBrowserNavigationHeaders = true))
                     }
+                }
+                // 8. Final HTTP/1.1 fallback (avoids HTTP/2 WAF fingerprint 403s)
+                add(DownloadHeaderProfile(includeReferer = hasReferer, includeOrigin = false, includeCookies = hasCookies, useBrowserNavigationHeaders = true, forceHttp1 = true))
+                if (hasReferer) {
+                    add(DownloadHeaderProfile(includeReferer = false, includeOrigin = false, includeCookies = hasCookies, useBrowserNavigationHeaders = true, forceHttp1 = true))
                 }
             }
             return candidates.distinct()
@@ -5170,7 +5239,15 @@ class BrowserDownloadManager(
             )
         ): Request {
             val cleanReferer = referer?.trim()?.takeIf { it.isNotBlank() }
-            val sendReferer = headerProfile.includeReferer && cleanReferer != null
+            val resolvedReferer = when {
+                headerProfile.useTargetOriginReferer -> deriveOriginHeader(url)?.let { "$it/" }
+                headerProfile.includeReferer && cleanReferer != null -> {
+                    if (headerProfile.useOriginOnlyReferer) deriveOriginHeader(cleanReferer)?.let { "$it/" } ?: cleanReferer
+                    else cleanReferer
+                }
+                else -> null
+            }
+            val sendReferer = !resolvedReferer.isNullOrBlank()
             val hasRange = (rangeEnd != null && rangeEnd >= rangeStart) || rangeStart > 0L
             val builder = Request.Builder()
                 .url(url)
@@ -5178,10 +5255,10 @@ class BrowserDownloadManager(
 
             if (headerProfile.useBrowserNavigationHeaders) {
                 builder.header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8")
-                builder.header("Accept-Language", "en-US,en;q=0.9")
+                DownloadHttpCompat.applyAcceptLanguageAndClientHints(builder, userAgent, includeClientHints = true)
                 val fetchSite = when {
                     !sendReferer -> "none"
-                    deriveOriginHeader(url).equals(deriveOriginHeader(cleanReferer), ignoreCase = true) -> "same-origin"
+                    deriveOriginHeader(url).equals(deriveOriginHeader(resolvedReferer), ignoreCase = true) -> "same-origin"
                     else -> "cross-site"
                 }
                 builder.header("Sec-Fetch-Dest", "document")
@@ -5193,18 +5270,26 @@ class BrowserDownloadManager(
                 }
             } else {
                 builder.header("Accept", "*/*")
+                DownloadHttpCompat.applyAcceptLanguageAndClientHints(builder, userAgent, includeClientHints = false)
             }
 
-            if (headerProfile.includeReferer && cleanReferer != null) {
-                builder.header("Referer", cleanReferer)
+            if (sendReferer && resolvedReferer != null) {
+                builder.header("Referer", resolvedReferer)
                 if (headerProfile.includeOrigin) {
-                    deriveOriginHeader(cleanReferer)?.let { origin ->
+                    deriveOriginHeader(resolvedReferer)?.let { origin ->
                         builder.header("Origin", origin)
                     }
                 }
             }
             if (headerProfile.includeCookies && !cookies.isNullOrBlank()) {
                 builder.header("Cookie", cookies)
+            }
+            val initialHost = runCatching { java.net.URI(url).host.orEmpty() }.getOrDefault("")
+            if (initialHost.isNotBlank()) {
+                builder.tag(
+                    DownloadRedirectState::class.java,
+                    DownloadRedirectState(initialHost = initialHost, includeCookies = headerProfile.includeCookies)
+                )
             }
             if (rangeEnd != null && rangeEnd >= rangeStart) {
                 builder.header("Range", "bytes=$rangeStart-$rangeEnd")
@@ -5222,16 +5307,8 @@ class BrowserDownloadManager(
             return builder.build()
         }
 
-        private fun deriveOriginHeader(url: String?): String? {
-            val trimmed = url?.trim().orEmpty()
-            val schemeEnd = trimmed.indexOf("://")
-            if (schemeEnd <= 0) return null
-            val scheme = trimmed.substring(0, schemeEnd).lowercase(Locale.US)
-            val rest = trimmed.substring(schemeEnd + 3)
-            val authority = rest.substringBefore('/').substringBefore('?').substringBefore('#')
-            if (authority.isBlank()) return null
-            return "$scheme://$authority"
-        }
+        private fun deriveOriginHeader(url: String?): String? =
+            DownloadHttpCompat.deriveOriginHeader(url)
 
         fun resolveMimeType(urlOrName: String, rawMime: String?): String =
             DownloadMetadataUtils.resolveMimeType(urlOrName, rawMime)

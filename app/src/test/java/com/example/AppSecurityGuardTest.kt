@@ -15,7 +15,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.test.core.app.ApplicationProvider
 import com.example.blocker.BlockerCategory
 import com.example.blocker.ContentBlockerEngine
@@ -240,6 +242,12 @@ class AppSecurityGuardTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("settings_app_security_card").assertIsDisplayed()
+        composeRule.onNodeWithText("App Security").assertIsDisplayed()
+        composeRule.onNodeWithText("App Security (Lite)").assertDoesNotExist()
+        composeRule.onNode(
+            hasText("normal", substring = true, ignoreCase = true) and
+                hasAnyAncestor(hasTestTag("settings_app_security_card"))
+        ).assertDoesNotExist()
         composeRule.onNodeWithTag("toggle_app_security").assertIsDisplayed().performClick()
         assertEquals(false, toggledValue)
 
@@ -394,5 +402,75 @@ class AppSecurityGuardTest {
         composeRule.waitForIdle()
         assertTrue(ContentBlockerEngine.isUnsafeHostAllowedForSession("unsafe-privacy.example"))
         assertEquals("https://unsafe-privacy.example/page", Shadows.shadowOf(webView).lastLoadedUrl)
+    }
+
+    @Test
+    fun `upgraded app security detects unicode spoof, brand impersonation, obfuscated ip, data dropper, encoded double ext, and kyc lures`() {
+        // Bidi / zero-width spoofing in URL and download filename
+        val urlUnicode = AppSecurityGuard.inspectWebsite("https://bank.example/\u202Egpj.apk")
+        assertNotNull(urlUnicode)
+        assertEquals("app-security:unicode-spoof", urlUnicode!!.ruleId)
+
+        val fileUnicode = AppSecurityGuard.inspectDownload(
+            url = "https://example.com/file.bin",
+            fileName = "report\u202Efdp.exe",
+            mimeType = "application/octet-stream"
+        )
+        assertEquals(DownloadRiskLevel.DANGEROUS, fileUnicode.riskLevel)
+        assertEquals("app-security:unicode-filename-spoof", fileUnicode.ruleId)
+
+        // Brand subdomain impersonation & high-risk TLD phishing
+        val subSpoof = AppSecurityGuard.inspectWebsite("https://paypal.com.evil.xyz/signin")
+        assertNotNull(subSpoof)
+        assertEquals("app-security:brand-subdomain-spoof", subSpoof!!.ruleId)
+
+        val abuseTld = AppSecurityGuard.inspectWebsite("https://google-verify.top/account/login")
+        assertNotNull(abuseTld)
+        assertEquals("app-security:brand-abuse-tld", abuseTld!!.ruleId)
+
+        // Obfuscated hex and decimal public IPv4 HTTP payloads
+        val hexIp = AppSecurityGuard.inspectWebsite("http://0xcb00712d/app.apk")
+        assertNotNull(hexIp)
+        assertEquals("app-security:insecure-ip-payload", hexIp!!.ruleId)
+
+        val decIp = AppSecurityGuard.inspectWebsite("http://3405803821/login")
+        assertNotNull(decIp)
+        assertEquals("app-security:insecure-ip-payload", decIp!!.ruleId)
+
+        // Inline data: URI executable dropper
+        val dataDropper = AppSecurityGuard.inspectDownload(
+            url = "data:application/vnd.android.package-archive;base64,UEsDBAo=",
+            fileName = "update.apk",
+            mimeType = "application/vnd.android.package-archive"
+        )
+        assertEquals(DownloadRiskLevel.DANGEROUS, dataDropper.riskLevel)
+        assertEquals("app-security:data-uri-dropper", dataDropper.ruleId)
+
+        // Percent-encoded double extension disguise
+        val encodedExt = AppSecurityGuard.inspectDownload(
+            url = "https://cdn.example.net/doc%2epdf%2eexe",
+            fileName = "doc%2epdf%2eexe",
+            mimeType = "application/octet-stream"
+        )
+        assertEquals(DownloadRiskLevel.DANGEROUS, encodedExt.riskLevel)
+        assertEquals("app-security:double-extension", encodedExt.ruleId)
+
+        // Unencrypted disk image archive over HTTP
+        val httpIso = AppSecurityGuard.inspectDownload(
+            url = "http://mirror.example.org/disk.iso",
+            fileName = "disk.iso",
+            mimeType = "application/x-iso9660-image"
+        )
+        assertEquals(DownloadRiskLevel.WARNING, httpIso.riskLevel)
+        assertEquals("app-security:http-risk-archive", httpIso.ruleId)
+
+        // KYC / crypto-drainer lures
+        assertNotNull(AppSecurityGuard.inspectWebsite("https://bad.example.net/update-your-kyc"))
+        assertNotNull(AppSecurityGuard.inspectWebsite("https://bad.example.net/wallet-connect-verify"))
+
+        // Trusted brand sites remain unblocked
+        assertNull(AppSecurityGuard.inspectWebsite("https://www.paypal.com/signin"))
+        assertNull(AppSecurityGuard.inspectWebsite("https://accounts.google.com/signin"))
+        assertNull(AppSecurityGuard.inspectWebsite("https://www.microsoft.com/en-us/security"))
     }
 }

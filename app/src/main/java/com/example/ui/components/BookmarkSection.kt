@@ -180,9 +180,6 @@ internal fun BookmarkIconItem(
         } else {
             appTheme.surfaceVariant.copy(alpha = appTheme.surfaceVariant.alpha * resolvedTileAlpha)
         }
-        val tileBorder = if (isDropTarget) appTheme.primary else appTheme.cardBorder
-        val tileBorderWidth = if (isDropTarget) 2.dp else 1.dp
-
         Column(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally
@@ -198,7 +195,10 @@ internal fun BookmarkIconItem(
                         }
                         .clip(tileShape)
                         .background(tileBg)
-                        .border(tileBorderWidth, tileBorder, tileShape)
+                        .then(
+                            if (isDropTarget) Modifier.border(2.dp, appTheme.primary, tileShape)
+                            else Modifier
+                        )
                         .homeIconGrabDropGesture(
                             itemId = item.id,
                             visual = item.toTileVisual(),

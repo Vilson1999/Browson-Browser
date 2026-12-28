@@ -2512,7 +2512,9 @@ class BrowserViewModel(
         val isHttpUrl = trimmedUrl.startsWith("http://", ignoreCase = true) ||
             trimmedUrl.startsWith("https://", ignoreCase = true)
         val shouldProbeStreamQualities = mgr != null && isStream && isHttpUrl &&
-            (DownloadMetadataUtils.isHlsUrl(trimmedUrl) || DownloadMetadataUtils.isDashUrl(trimmedUrl))
+            (DownloadMetadataUtils.isHlsStream(trimmedUrl, initialMime) ||
+                DownloadMetadataUtils.isDashStream(trimmedUrl, initialMime) ||
+                !DownloadMetadataUtils.isMpegTsStream(trimmedUrl, initialMime))
 
         if (!_uiState.value.popupDownloadMenuEnabled) {
             enqueueWebDownload(
@@ -2551,7 +2553,7 @@ class BrowserViewModel(
             val activeMgr = mgr ?: return
             viewModelScope.launch(Dispatchers.IO) {
                 val options = runCatching {
-                    activeMgr.probeStreamQualities(trimmedUrl, userAgent, referer)
+                    activeMgr.probeStreamQualities(trimmedUrl, userAgent, referer, mimeType = initialMime)
                 }.getOrDefault(emptyList())
                 _uiState.update { state ->
                     val current = state.pendingDownloadRequest
@@ -6957,7 +6959,7 @@ class BrowserViewModel(
     }
 
     companion object {
-        private const val MAX_TAB_PREVIEW_CACHE_BYTES = 12 * 1024 * 1024 // 12 MB cap across all tab previews
+        private const val MAX_TAB_PREVIEW_CACHE_BYTES = 6 * 1024 * 1024 // 6 MB cap across all tab previews
         private const val TAB_FREEZE_CHECK_INTERVAL_MS = 30_000L
     }
 }

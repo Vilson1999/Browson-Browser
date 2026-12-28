@@ -185,8 +185,14 @@ class MainActivity : FragmentActivity() {
             Coil.setImageLoader(
                 ImageLoader.Builder(appContext)
                     .memoryCache {
+                        val ramGib = TabWebViewPool.detectedDeviceRamGib
+                        val maxCoilBytes = when {
+                            ramGib <= 4.0f -> 12 * 1024 * 1024
+                            ramGib <= 6.0f -> 16 * 1024 * 1024
+                            else -> 20 * 1024 * 1024
+                        }
                         MemoryCache.Builder(appContext)
-                            .maxSizeBytes(24 * 1024 * 1024)
+                            .maxSizeBytes(maxCoilBytes)
                             .build()
                     }
                     .diskCache {
@@ -2300,6 +2306,7 @@ class MainActivity : FragmentActivity() {
                 keepAliveTabIds = keepIds,
                 autoHybridAudio = !inPipNow
             )
+            tabWebViewPool.releaseSpareWebView()
             viewModel.saveAllStateOnExit(sync = true)
         }
         if (isFinishing) {

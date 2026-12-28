@@ -565,18 +565,24 @@ class HlsToMp4Downloader(
     suspend fun probeMasterQualities(
         playlistUrl: String,
         userAgent: String,
-        referer: String?
+        referer: String?,
+        initialManifestBody: String? = null
     ): List<StreamQualityOption> = withContext(Dispatchers.IO) {
         runCatching {
-            val (effectiveUrl, bodyText) = fetchText(
-                url = playlistUrl,
-                userAgent = userAgent,
-                referer = referer,
-                isStillActive = { true },
-                registerCall = {},
-                unregisterCall = {}
-            )
-            when (val parsed = parsePlaylist(effectiveUrl, bodyText)) {
+            val (effectiveUrl, bodyText) = if (!initialManifestBody.isNullOrBlank() && isManifestContent(initialManifestBody)) {
+                playlistUrl to initialManifestBody
+            } else {
+                fetchText(
+                    url = playlistUrl,
+                    userAgent = userAgent,
+                    referer = referer,
+                    isStillActive = { true },
+                    registerCall = {},
+                    unregisterCall = {}
+                )
+            }
+            val parsed = parsePlaylist(effectiveUrl, bodyText)
+            when (parsed) {
                 is ParsedHlsPlaylist.Master -> {
                     val sampleVariantUrl = pickBestVariant(parsed.master.variants)?.url
                     val durationSec = if (!sampleVariantUrl.isNullOrBlank()) {
@@ -597,17 +603,68 @@ class HlsToMp4Downloader(
                     } else 0.0
                     extractMasterQualityOptions(parsed.master, durationSeconds = durationSec)
                 }
-                is ParsedHlsPlaylist.Media -> listOf(
-                    StreamQualityOption(
-                        id = "audio_only",
-                        label = "Audio Only",
-                        subtitle = ".m4a",
-                        isAudioOnly = true,
-                        audioLabel = "Default"
+                is ParsedHlsPlaylist.Media -> {
+                    // If a single variant playlist was sniffed (e.g. /360p/index.m3u8), check real sibling master playlists
+                    val siblingCandidates = buildSiblingMasterCandidates(effectiveUrl)
+                    for (candidateUrl in siblingCandidates) {
+                        val siblingParsed = runCatching {
+                            val (sibFinalUrl, sibBody) = fetchText(
+                                url = candidateUrl,
+                                userAgent = userAgent,
+                                referer = referer,
+                                isStillActive = { true },
+                                registerCall = {},
+                                unregisterCall = {}
+                            )
+                            if (isManifestContent(sibBody)) parsePlaylist(sibFinalUrl, sibBody) else null
+                        }.getOrNull()
+                        if (siblingParsed is ParsedHlsPlaylist.Master && siblingParsed.master.variants.size >= 2) {
+                            val dur = parsed.media.segments.sumOf { it.durationSeconds }
+                            return@withContext extractMasterQualityOptions(siblingParsed.master, durationSeconds = dur)
+                        }
+                    }
+                    listOf(
+                        StreamQualityOption(
+                            id = "audio_only",
+                            label = "Audio Only",
+                            subtitle = ".m4a",
+                            isAudioOnly = true,
+                            audioLabel = "Default"
+                        )
                     )
-                )
+                }
             }
         }.getOrDefault(emptyList())
+    }
+
+    private fun buildSiblingMasterCandidates(variantUrl: String): List<String> {
+        val parsed = variantUrl.toHttpUrlOrNull() ?: return emptyList()
+        val segments = parsed.pathSegments.filter { it.isNotBlank() }
+        if (segments.isEmpty()) return emptyList()
+        val query = parsed.encodedQuery?.takeIf { it.isNotBlank() }?.let { "?$it" }.orEmpty()
+        val baseOrigin = deriveOriginHeader(variantUrl) ?: return emptyList()
+        val sameDir = segments.dropLast(1)
+        val parentDir = if (sameDir.isNotEmpty()) sameDir.dropLast(1) else emptyList()
+        val normalizedVariant = variantUrl.substringBefore('?').substringBefore('#')
+        val samePrefix = if (sameDir.isNotEmpty()) sameDir.joinToString("/", prefix = "/", postfix = "/") else "/"
+        val parentPrefix = if (parentDir.isNotEmpty()) parentDir.joinToString("/", prefix = "/", postfix = "/") else "/"
+        return buildList {
+            if (parentDir.isNotEmpty()) {
+                add("$baseOrigin${parentPrefix}master.m3u8$query")
+            }
+            if (sameDir.isNotEmpty()) {
+                add("$baseOrigin${samePrefix}master.m3u8$query")
+            }
+            if (parentDir.isNotEmpty()) {
+                add("$baseOrigin${parentPrefix}playlist.m3u8$query")
+                add("$baseOrigin${parentPrefix}index.m3u8$query")
+            } else if (sameDir.isNotEmpty()) {
+                add("$baseOrigin/master.m3u8$query")
+            }
+            if (sameDir.isNotEmpty()) {
+                add("$baseOrigin${samePrefix}playlist.m3u8$query")
+            }
+        }.distinct().filterNot { it.substringBefore('?').equals(normalizedVariant, ignoreCase = true) }.take(5)
     }
 
     suspend fun downloadAndConvertToMp4(
@@ -1141,37 +1198,36 @@ class HlsToMp4Downloader(
         onThrottleBytes: (suspend (Int) -> Unit)? = null
     ): Pair<String, ByteArray> {
         var lastError: Throwable? = null
-        var sendOrigin = !referer.isNullOrBlank()
-        var droppedOriginOnce = false
+        val cookies = cookieProvider(url)
+        val headerProfiles = DownloadHttpCompat.buildStreamHeaderFallbackOrder(
+            referer = referer,
+            hasCookies = !cookies.isNullOrBlank()
+        )
+        var profileIdx = 0
         var attempt = 0
         val maxAttempts = 3
         while (attempt < maxAttempts) {
             currentCoroutineContext().ensureActive()
             if (!isStillActive()) throw CancellationException("Download paused or cancelled")
 
-            val builder = Request.Builder()
-                .url(url)
-                .header("User-Agent", userAgent.ifBlank { DEFAULT_UA })
-                .header("Accept", "*/*")
-            if (!referer.isNullOrBlank()) {
-                builder.header("Referer", referer)
-                if (sendOrigin) {
-                    deriveOriginHeader(referer)?.let { origin ->
-                        builder.header("Origin", origin)
-                    }
-                }
-            }
-            val cookies = cookieProvider(url)
-            if (!cookies.isNullOrBlank()) {
-                builder.header("Cookie", cookies)
-            }
+            val profile = headerProfiles[profileIdx.coerceIn(0, headerProfiles.lastIndex)]
+            val builder = Request.Builder().url(url)
+            DownloadHttpCompat.applyStreamHeaderProfile(
+                builder = builder,
+                url = url,
+                userAgent = userAgent,
+                referer = referer,
+                cookies = cookies,
+                profile = profile
+            )
             if (byteRangeLength != null && byteRangeLength > 0L) {
                 val start = (byteRangeOffset ?: 0L).coerceAtLeast(0L)
                 val end = start + byteRangeLength - 1L
                 builder.header("Range", "bytes=$start-$end")
             }
 
-            val call = httpClient.newCall(builder.build())
+            val activeClient = if (profile.forceHttp1) DownloadHttpCompat.http1ClientFor(httpClient) else httpClient
+            val call = activeClient.newCall(builder.build())
             registerCall(call)
             val job = currentCoroutineContext()[kotlinx.coroutines.Job]
             val watcher = job?.invokeOnCompletion { cause ->
@@ -1184,9 +1240,8 @@ class HlsToMp4Downloader(
                 if (!isStillActive()) throw CancellationException("Download paused or cancelled")
                 val code = response.code
                 if (!response.isSuccessful && code != 206) {
-                    if (code == 403 && sendOrigin && !droppedOriginOnce) {
-                        droppedOriginOnce = true
-                        sendOrigin = false
+                    if (code == 403 && profileIdx < headerProfiles.lastIndex) {
+                        profileIdx++
                         continue
                     }
                     val retryable = code == 408 || code == 429 || code == 500 || code == 502 || code == 503 || code == 504
@@ -1321,7 +1376,14 @@ class HlsToMp4Downloader(
                                 ?: 0L
                             val resParts = attrs["RESOLUTION"]?.lowercase(Locale.US)?.split('x')
                             val w = resParts?.getOrNull(0)?.toIntOrNull() ?: 0
-                            val h = resParts?.getOrNull(1)?.toIntOrNull() ?: 0
+                            val rawH = resParts?.getOrNull(1)?.toIntOrNull() ?: 0
+                            val h = if (rawH > 0) rawH else {
+                                DownloadHttpCompat.inferResolutionHeightFromUrl(attrs["NAME"])
+                                    .takeIf { it > 0 }
+                                    ?: DownloadHttpCompat.inferResolutionHeightFromUrl(attrs["VIDEO"])
+                                    .takeIf { it > 0 }
+                                    ?: DownloadHttpCompat.inferResolutionHeightFromUrl(resolvedUrl)
+                            }
                             variants += HlsVariant(
                                 url = resolvedUrl,
                                 bandwidth = bandwidth,

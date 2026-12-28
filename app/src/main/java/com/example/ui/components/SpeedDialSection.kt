@@ -174,13 +174,6 @@ internal fun SquareRoundedSpeedDialItem(
             appTheme.usesExpressiveTiles -> itemColor.copy(alpha = if (appTheme.isDark) 0.18f else 0.10f)
             else -> appTheme.surfaceVariant
         }
-        val tileBorder = when {
-            isDropTarget -> appTheme.primary
-            appTheme.usesExpressiveTiles -> itemColor.copy(alpha = 0.28f)
-            else -> appTheme.cardBorder
-        }
-        val tileBorderWidth = if (isDropTarget) 2.dp else 1.dp
-
         Column(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally
@@ -196,7 +189,10 @@ internal fun SquareRoundedSpeedDialItem(
                         }
                         .clip(tileShape)
                         .background(tileBg)
-                        .border(tileBorderWidth, tileBorder, tileShape)
+                        .then(
+                            if (isDropTarget) Modifier.border(2.dp, appTheme.primary, tileShape)
+                            else Modifier
+                        )
                         .homeIconGrabDropGesture(
                             itemId = item.id,
                             visual = item.toTileVisual(),

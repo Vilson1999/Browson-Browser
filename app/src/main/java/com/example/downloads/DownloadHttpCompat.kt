@@ -1,0 +1,289 @@
+package com.example.downloads
+
+import android.webkit.CookieManager
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.Interceptor
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import java.util.Locale
+import java.util.WeakHashMap
+import java.util.concurrent.ConcurrentHashMap
+
+internal class DownloadRedirectState(
+    val initialHost: String,
+    val includeCookies: Boolean,
+    private val cookieLookup: (String) -> String? = { url ->
+        runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull()
+    }
+) {
+    private val hopCookies = ConcurrentHashMap<String, MutableMap<String, String>>()
+
+    fun recordSetCookies(host: String, setCookieHeaders: List<String>) {
+        if (!includeCookies || setCookieHeaders.isEmpty()) return
+        val normalizedHost = host.lowercase(Locale.US)
+        val jar = hopCookies.getOrPut(normalizedHost) { ConcurrentHashMap() }
+        for (raw in setCookieHeaders) {
+            val firstPair = raw.substringBefore(';').trim()
+            val eqIdx = firstPair.indexOf('=')
+            if (eqIdx > 0) {
+                val name = firstPair.substring(0, eqIdx).trim()
+                val value = firstPair.substring(eqIdx + 1).trim()
+                if (name.isNotEmpty()) {
+                    if (value.isEmpty() || raw.contains("max-age=0", ignoreCase = true)) {
+                        jar.remove(name)
+                    } else {
+                        jar[name] = value
+                    }
+                }
+            }
+        }
+    }
+
+    fun cookieHeaderFor(url: String, host: String): String? {
+        if (!includeCookies) return null
+        val merged = linkedMapOf<String, String>()
+        cookieLookup(url)?.split(';')?.forEach { pair ->
+            val eqIdx = pair.indexOf('=')
+            if (eqIdx > 0) {
+                val name = pair.substring(0, eqIdx).trim()
+                val value = pair.substring(eqIdx + 1).trim()
+                if (name.isNotEmpty()) merged[name] = value
+            }
+        }
+        val normalizedHost = host.lowercase(Locale.US)
+        hopCookies.entries.forEach { (cookieHost, jar) ->
+            if (normalizedHost == cookieHost || normalizedHost.endsWith(".$cookieHost")) {
+                merged.putAll(jar)
+            }
+        }
+        if (merged.isEmpty()) return null
+        return merged.entries.joinToString("; ") { "${it.key}=${it.value}" }
+    }
+}
+
+internal object DownloadHttpCompat {
+
+    private const val DEFAULT_ACCEPT_LANGUAGE = "en-US,en;q=0.9"
+    private val CHROME_MAJOR_REGEX = Regex("""Chrome/(\d+)""")
+    private val URL_RESOLUTION_REGEX = Regex(
+        """(?i)(?:^|[^a-z0-9])(4320|2160|1440|1080|720|540|480|360|240|144)p?(?:[^a-z0-9]|$)"""
+    )
+    private val URL_RESOLUTION_PARAM_REGEX = Regex(
+        """(?i)(?:[?&](?:res|resolution|quality|q|height|h)=)(4320|2160|1440|1080|720|540|480|360|240|144)p?(?:$|&)"""
+    )
+    private val http1Cache = WeakHashMap<OkHttpClient, OkHttpClient>()
+
+    val redirectCookieInterceptor = Interceptor { chain ->
+        val req = chain.request()
+        val state = req.tag(DownloadRedirectState::class.java) ?: return@Interceptor chain.proceed(req)
+        val hopUrl = req.url.toString()
+        val hopHost = req.url.host
+        val isRedirectedHost = !hopHost.equals(state.initialHost, ignoreCase = true)
+
+        val outgoingReq = if (isRedirectedHost) {
+            val builder = req.newBuilder()
+            // Avoid leaking the previous host's Origin or Cookies to a third-party storage CDN
+            builder.removeHeader("Origin")
+            if (state.includeCookies) {
+                val targetCookie = state.cookieHeaderFor(hopUrl, hopHost)
+                if (!targetCookie.isNullOrBlank()) {
+                    builder.header("Cookie", targetCookie)
+                } else {
+                    builder.removeHeader("Cookie")
+                }
+            } else {
+                builder.removeHeader("Cookie")
+            }
+            builder.build()
+        } else {
+            val sameHostMerged = if (state.includeCookies) {
+                state.cookieHeaderFor(hopUrl, hopHost)
+            } else null
+            if (!sameHostMerged.isNullOrBlank() && req.header("Cookie") != sameHostMerged) {
+                req.newBuilder().header("Cookie", sameHostMerged).build()
+            } else {
+                req
+            }
+        }
+
+        val resp: Response = chain.proceed(outgoingReq)
+        val setCookies = resp.headers("Set-Cookie")
+        if (setCookies.isNotEmpty()) {
+            state.recordSetCookies(hopHost, setCookies)
+        }
+        resp
+    }
+
+    fun http1ClientFor(base: OkHttpClient): OkHttpClient {
+        synchronized(http1Cache) {
+            http1Cache[base]?.let { return it }
+            val derived = base.newBuilder()
+                .protocols(listOf(Protocol.HTTP_1_1))
+                .build()
+            http1Cache[base] = derived
+            return derived
+        }
+    }
+
+    fun deriveOriginHeader(url: String?): String? {
+        val trimmed = url?.trim().orEmpty()
+        val schemeEnd = trimmed.indexOf("://")
+        if (schemeEnd <= 0) return null
+        val scheme = trimmed.substring(0, schemeEnd).lowercase(Locale.US)
+        if (scheme != "http" && scheme != "https") return null
+        val rest = trimmed.substring(schemeEnd + 3)
+        val authority = rest.substringBefore('/').substringBefore('?').substringBefore('#')
+        if (authority.isBlank()) return null
+        return "$scheme://$authority"
+    }
+
+    fun hasNonRootPath(url: String?): Boolean {
+        val trimmed = url?.trim().orEmpty()
+        val schemeEnd = trimmed.indexOf("://")
+        if (schemeEnd <= 0) return false
+        val rest = trimmed.substring(schemeEnd + 3)
+        val slash = rest.indexOf('/')
+        if (slash < 0) return false
+        val path = rest.substring(slash)
+        return path != "/" && path.isNotBlank()
+    }
+
+    fun applyAcceptLanguageAndClientHints(
+        builder: Request.Builder,
+        userAgent: String,
+        includeClientHints: Boolean
+    ) {
+        builder.header("Accept-Language", DEFAULT_ACCEPT_LANGUAGE)
+        if (!includeClientHints) return
+        val major = CHROME_MAJOR_REGEX.find(userAgent)?.groupValues?.getOrNull(1)
+            ?: if (userAgent.isBlank()) "131" else null
+        if (major != null) {
+            builder.header("Sec-CH-UA", "\"Chromium\";v=\"$major\", \"Google Chrome\";v=\"$major\", \"Not-A.Brand\";v=\"99\"")
+            builder.header("Sec-CH-UA-Mobile", "?1")
+            builder.header("Sec-CH-UA-Platform", "\"Android\"")
+        }
+    }
+
+    fun inferResolutionHeightFromUrl(url: String?): Int {
+        val raw = url?.trim().orEmpty()
+        if (raw.isEmpty()) return 0
+        URL_RESOLUTION_PARAM_REGEX.find(raw)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { h ->
+            if (h in setOf(144, 240, 360, 480, 540, 720, 1080, 1440, 2160, 4320)) return h
+        }
+        val pathPart = if (raw.contains("://")) {
+            raw.substringAfter("://").substringAfter('/', "").substringBefore('?').substringBefore('#')
+        } else {
+            raw.substringBefore('?').substringBefore('#')
+        }
+        if (pathPart.isNotEmpty()) {
+            val matches = URL_RESOLUTION_REGEX.findAll(pathPart).mapNotNull { it.groupValues.getOrNull(1)?.toIntOrNull() }
+                .filter { it in setOf(144, 240, 360, 480, 540, 720, 1080, 1440, 2160, 4320) }
+                .toList()
+            if (matches.isNotEmpty()) {
+                return matches.last()
+            }
+        }
+        return 0
+    }
+
+    data class StreamHeaderProfile(
+        val includeReferer: Boolean = true,
+        val includeOrigin: Boolean = true,
+        val useOriginOnlyReferer: Boolean = false,
+        val useTargetOriginReferer: Boolean = false,
+        val includeCookies: Boolean = true,
+        val useCorsHeaders: Boolean = false,
+        val forceHttp1: Boolean = false
+    )
+
+    fun buildStreamHeaderFallbackOrder(
+        referer: String?,
+        hasCookies: Boolean
+    ): List<StreamHeaderProfile> {
+        val hasReferer = !referer.isNullOrBlank()
+        val hasDeepReferer = hasReferer && hasNonRootPath(referer)
+        return buildList {
+            // 1. Default CORS-style stream request (matches existing player XHR behavior)
+            add(StreamHeaderProfile(includeReferer = hasReferer, includeOrigin = hasReferer, includeCookies = hasCookies))
+            // 2. Referer without Origin (CDNs that reject unexpected Origin header)
+            if (hasReferer) {
+                add(StreamHeaderProfile(includeReferer = true, includeOrigin = false, includeCookies = hasCookies))
+                add(StreamHeaderProfile(includeReferer = true, includeOrigin = false, includeCookies = hasCookies, useCorsHeaders = true))
+                if (hasDeepReferer) {
+                    add(StreamHeaderProfile(includeReferer = true, includeOrigin = true, useOriginOnlyReferer = true, includeCookies = hasCookies))
+                    add(StreamHeaderProfile(includeReferer = true, includeOrigin = false, useOriginOnlyReferer = true, includeCookies = hasCookies))
+                }
+            }
+            // 3. Target-origin Referer (self-hosted stream proxies expecting their own origin)
+            add(StreamHeaderProfile(includeReferer = false, includeOrigin = false, useTargetOriginReferer = true, includeCookies = hasCookies))
+            // 4. Drop Referer/Origin completely (signed CDN URLs that reject foreign referers)
+            add(StreamHeaderProfile(includeReferer = false, includeOrigin = false, includeCookies = hasCookies))
+            // 5. Drop cookies in case stale cookies trigger 403
+            if (hasCookies) {
+                add(StreamHeaderProfile(includeReferer = hasReferer, includeOrigin = false, includeCookies = false))
+                add(StreamHeaderProfile(includeReferer = false, includeOrigin = false, includeCookies = false))
+            }
+            // 6. Final HTTP/1.1 fallback (avoids HTTP/2 WAF fingerprint 403s)
+            add(StreamHeaderProfile(includeReferer = hasReferer, includeOrigin = false, includeCookies = hasCookies, forceHttp1 = true))
+            if (hasReferer) {
+                add(StreamHeaderProfile(includeReferer = false, includeOrigin = false, includeCookies = hasCookies, forceHttp1 = true))
+            }
+        }.distinct()
+    }
+
+    fun applyStreamHeaderProfile(
+        builder: Request.Builder,
+        url: String,
+        userAgent: String,
+        referer: String?,
+        cookies: String?,
+        profile: StreamHeaderProfile
+    ) {
+        builder.header("User-Agent", userAgent.ifBlank { DEFAULT_STREAM_UA })
+        builder.header("Accept", "*/*")
+        applyAcceptLanguageAndClientHints(builder, userAgent, includeClientHints = profile.useCorsHeaders)
+
+        val cleanReferer = referer?.trim()?.takeIf { it.isNotBlank() }
+        val resolvedReferer = when {
+            profile.useTargetOriginReferer -> deriveOriginHeader(url)?.let { "$it/" }
+            profile.includeReferer && cleanReferer != null -> {
+                if (profile.useOriginOnlyReferer) deriveOriginHeader(cleanReferer)?.let { "$it/" } ?: cleanReferer
+                else cleanReferer
+            }
+            else -> null
+        }
+        if (!resolvedReferer.isNullOrBlank()) {
+            builder.header("Referer", resolvedReferer)
+            if (profile.includeOrigin) {
+                deriveOriginHeader(resolvedReferer)?.let { origin ->
+                    builder.header("Origin", origin)
+                }
+            }
+        }
+        if (profile.useCorsHeaders) {
+            val fetchSite = when {
+                resolvedReferer.isNullOrBlank() -> "none"
+                deriveOriginHeader(url).equals(deriveOriginHeader(resolvedReferer), ignoreCase = true) -> "same-origin"
+                else -> "cross-site"
+            }
+            builder.header("Sec-Fetch-Dest", "empty")
+            builder.header("Sec-Fetch-Mode", "cors")
+            builder.header("Sec-Fetch-Site", fetchSite)
+        }
+        if (profile.includeCookies && !cookies.isNullOrBlank()) {
+            builder.header("Cookie", cookies)
+        }
+        val initialHost = url.toHttpUrlOrNull()?.host.orEmpty()
+        if (initialHost.isNotBlank()) {
+            builder.tag(
+                DownloadRedirectState::class.java,
+                DownloadRedirectState(initialHost = initialHost, includeCookies = profile.includeCookies)
+            )
+        }
+    }
+
+    private const val DEFAULT_STREAM_UA =
+        "Mozilla/5.0 (Linux; Android 15; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+}
