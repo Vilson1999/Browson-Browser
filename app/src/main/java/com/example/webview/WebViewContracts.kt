@@ -347,6 +347,13 @@ class TabWebViewSession(
     @Volatile var lastPreviewProgressCaptured: Int = 0,
     @Volatile var previewPendingProgress: Int = 0,
     @Volatile var previewRetryCount: Int = 0,
+    @Volatile var previewFirstSnapshotTaken: Boolean = false,
+    @Volatile var previewSecondSnapshotTaken: Boolean = false,
+    @Volatile var previewSecondSnapshotCancelledByScroll: Boolean = false,
+    @Volatile var previewFirstSnapshotWaitingForScrollStop: Boolean = false,
+    @Volatile var previewScrolledSinceLoad100: Boolean = false,
+    @Volatile var previewIsCurrentlyScrolling: Boolean = false,
+    @Volatile var previewLoad100Active: Boolean = false,
     @Volatile var pageLoadStartedAtMs: Long = 0L,
     @Volatile var isDestroyed: Boolean = false,
     @Volatile var isFrozen: Boolean = false,
@@ -426,6 +433,16 @@ class TabWebViewSession(
         pendingHttpAuthHandler = null
     }
 
+    fun resetPreviewSnapshotCycle() {
+        previewFirstSnapshotTaken = false
+        previewSecondSnapshotTaken = false
+        previewSecondSnapshotCancelledByScroll = false
+        previewFirstSnapshotWaitingForScrollStop = false
+        previewScrolledSinceLoad100 = false
+        previewIsCurrentlyScrolling = false
+        previewLoad100Active = false
+    }
+
     fun invalidatePreviewForFreshCapture() {
         previewCapturedPageKey = null
         previewLockedForCurrentPage = false
@@ -433,6 +450,7 @@ class TabWebViewSession(
         lastPreviewProgressCaptured = 0
         previewPendingProgress = 0
         previewRetryCount = 0
+        resetPreviewSnapshotCycle()
         pageLoadStartedAtMs = 0L
         previewCaptureGeneration++
     }
@@ -451,6 +469,7 @@ class TabWebViewSession(
         lastPreviewProgressCaptured = 0
         previewPendingProgress = 0
         previewRetryCount = 0
+        resetPreviewSnapshotCycle()
         pageLoadStartedAtMs = 0L
         previewCaptureGeneration++
     }

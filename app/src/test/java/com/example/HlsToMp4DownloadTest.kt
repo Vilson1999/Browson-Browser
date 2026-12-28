@@ -839,4 +839,83 @@ class HlsToMp4DownloadTest {
         }
         if (file.exists()) file.delete()
     }
+
+    @Test
+    fun `extractMasterQualityOptions and selectAudioRenditionUri support multi-language HLS selection`() {
+        val masterBody = """
+            #EXTM3U
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="Hindi",LANGUAGE="hi",DEFAULT=YES,AUTOSELECT=YES,URI="audio/hi.m3u8"
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="English",LANGUAGE="en",DEFAULT=NO,AUTOSELECT=YES,URI="audio/en.m3u8"
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="Bengali",LANGUAGE="bn",DEFAULT=NO,AUTOSELECT=NO,URI="audio/bn.m3u8"
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="Tamil",LANGUAGE="ta",DEFAULT=NO,AUTOSELECT=NO,URI="audio/ta.m3u8"
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="Telugu",LANGUAGE="te",DEFAULT=NO,AUTOSELECT=NO,URI="audio/te.m3u8"
+            #EXT-X-STREAM-INF:BANDWIDTH=4500000,RESOLUTION=1920x1080,AUDIO="aud"
+            1080p.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=2200000,RESOLUTION=1280x720,AUDIO="aud"
+            720p.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION=854x480,AUDIO="aud"
+            480p.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=600000,RESOLUTION=640x360,AUDIO="aud"
+            360p.m3u8
+        """.trimIndent()
+        val parsed = HlsToMp4Downloader.parsePlaylist("https://cdn.example.org/watch/master.m3u8", masterBody) as ParsedHlsPlaylist.Master
+        val options = HlsToMp4Downloader.extractMasterQualityOptions(parsed.master, durationSeconds = 120.0)
+        val videoOptions = options.filterNot { it.isAudioOnly }
+        assertEquals(listOf("1080p", "720p", "480p", "360p"), videoOptions.map { it.label })
+        val audioLabels = videoOptions.first().audioOptions.map { it.label }
+        assertEquals(listOf("Hindi", "English", "Bengali", "Tamil", "Telugu"), audioLabels)
+        assertEquals("Hindi", videoOptions.first().selectedAudioOption?.label)
+
+        val best = HlsToMp4Downloader.pickBestVariant(parsed.master.variants)!!
+        assertEquals(
+            "https://cdn.example.org/watch/audio/hi.m3u8",
+            HlsToMp4Downloader.selectAudioRenditionUri(parsed.master, best)
+        )
+        assertEquals(
+            "https://cdn.example.org/watch/audio/bn.m3u8",
+            HlsToMp4Downloader.selectAudioRenditionUri(parsed.master, best, preferredAudioLanguage = "Bengali")
+        )
+        assertEquals(
+            "https://cdn.example.org/watch/audio/ta.m3u8",
+            HlsToMp4Downloader.selectAudioRenditionUri(
+                parsed.master,
+                best,
+                preferredAudioUrl = "https://cdn.example.org/watch/audio/ta.m3u8"
+            )
+        )
+    }
+
+    @Test
+    fun `extractDashQualityOptions exposes all distinct unencrypted audio language tracks`() {
+        val mpdXml = """
+            <MPD mediaPresentationDuration="PT60S">
+              <Period>
+                <AdaptationSet contentType="video" mimeType="video/mp4">
+                  <Representation id="v1080" width="1920" height="1080" bandwidth="4000000" codecs="avc1.640028"/>
+                  <Representation id="v720" width="1280" height="720" bandwidth="2000000" codecs="avc1.64001f"/>
+                  <Representation id="v480" width="854" height="480" bandwidth="900000" codecs="avc1.4d401e"/>
+                </AdaptationSet>
+                <AdaptationSet contentType="audio" mimeType="audio/mp4" lang="hi">
+                  <Representation id="a_hi" bandwidth="128000" codecs="mp4a.40.2"/>
+                </AdaptationSet>
+                <AdaptationSet contentType="audio" mimeType="audio/mp4" lang="en">
+                  <Representation id="a_en" bandwidth="192000" codecs="mp4a.40.2"/>
+                </AdaptationSet>
+                <AdaptationSet contentType="audio" mimeType="audio/mp4" lang="bn">
+                  <Representation id="a_bn" bandwidth="96000" codecs="mp4a.40.2"/>
+                </AdaptationSet>
+              </Period>
+            </MPD>
+        """.trimIndent()
+        val parsed = DashToMp4Downloader.parseMpd("https://cdn.example.org/dash/manifest.mpd", mpdXml)
+        val options = DashToMp4Downloader.extractDashQualityOptions(parsed)
+        val videoOpts = options.filterNot { it.isAudioOnly }
+        assertEquals(listOf("1080p", "720p", "480p"), videoOpts.map { it.label })
+        val audioOpts = videoOpts.first().audioOptions
+        assertEquals(setOf("English", "Hindi", "Bengali"), audioOpts.map { it.label }.toSet())
+        assertEquals(3, audioOpts.size)
+        assertEquals("a_en", audioOpts.first { it.isDefault }.trackId)
+        val audioOnlyOpt = options.first { it.isAudioOnly }
+        assertEquals(3, audioOnlyOpt.audioOptions.size)
+    }
 }

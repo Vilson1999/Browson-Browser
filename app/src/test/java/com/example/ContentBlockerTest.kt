@@ -582,4 +582,356 @@ class ContentBlockerTest {
 
         ContentBlockerEngine.resetToDefaults()
     }
+
+    @Test
+    fun `updated popup blocker catches rotating popunder smartlink directlink and zoneid popups without blocking normal or oauth links`() {
+        ContentBlockerEngine.resetToDefaults()
+        ContentBlockerEngine.setPopupBlockerEnabled(true)
+
+        val blockedPopups = listOf(
+            "https://highperformancecpmgate.com/abc123/invoke.js",
+            "https://profitableratecpmnetwork.com/xyz/go",
+            "https://al5sm.com/tag.min.js",
+            "https://groleegni.net/401/8921234",
+            "https://random-rotator.example/afu.php?zoneid=987654",
+            "https://cdn.other-rotator.example/jump/next.php?r=123",
+            "https://track.rotator.example/smartlink/offer",
+            "https://track.rotator.example/directlink?id=42",
+            "https://edge.rotator.example/in-page-push/loader",
+            "https://sub.rotator.example/click?zone=123456"
+        )
+        blockedPopups.forEach { popupUrl ->
+            val hit = ContentBlockerEngine.shouldBlockNavigation(
+                targetUrl = popupUrl,
+                currentPageUrl = "https://streaming-site.example/watch/ep-1"
+            )
+            assertEquals("Expected POPUPS block for $popupUrl", BlockerCategory.POPUPS, hit?.category)
+        }
+
+        // First-party links and OAuth sign-in URLs must remain allowed
+        val allowedLinks = listOf(
+            "https://streaming-site.example/smartlink/internal",
+            "https://accounts.google.com/o/oauth2/v2/auth?client_id=abc",
+            "https://github.com/login/oauth/authorize?client_id=xyz",
+            "https://en.wikipedia.org/wiki/Pop-up_ad"
+        )
+        allowedLinks.forEach { safeUrl ->
+            assertNull(
+                "Unexpected block for $safeUrl",
+                ContentBlockerEngine.shouldBlockNavigation(
+                    targetUrl = safeUrl,
+                    currentPageUrl = "https://streaming-site.example/watch/ep-1"
+                )
+            )
+        }
+
+        ContentBlockerEngine.resetToDefaults()
+    }
+
+    @Test
+    fun `updated ad blocker parses uBlock from and single-pipe rules, fixes first-party and public-suffix bypasses across all modes`() {
+        // 1. Parser supports uBlock $from= alias, ~third-party, $ping, and single-pipe |https:// rules
+        val parsed = FilterListParser.parseText(
+            """
+            ||ad-from-test.example^${'$'}script,from=news.example
+            ||ping-test.example^${'$'}ping
+            |https://scheme-anchor.example/ad/banner.js
+            /pagead/custom-slot.js${'$'}script
+            /local-ad-unit.js${'$'}script,~third-party
+            """.trimIndent()
+        )
+        assertNotNull(
+            parsed.matches(
+                requestHost = "ad-from-test.example",
+                requestUrlLower = "https://ad-from-test.example/tag.js",
+                pageHost = "news.example",
+                isThirdParty = true,
+                resourceType = BlockerResourceType.SCRIPT
+            )
+        )
+        assertNull(
+            parsed.matches(
+                requestHost = "ad-from-test.example",
+                requestUrlLower = "https://ad-from-test.example/tag.js",
+                pageHost = "other.example",
+                isThirdParty = true,
+                resourceType = BlockerResourceType.SCRIPT
+            )
+        )
+        assertNotNull(
+            parsed.matches(
+                requestHost = "ping-test.example",
+                requestUrlLower = "https://ping-test.example/event",
+                pageHost = "news.example",
+                isThirdParty = true,
+                resourceType = BlockerResourceType.XHR
+            )
+        )
+        assertNotNull(
+            parsed.matches(
+                requestHost = "scheme-anchor.example",
+                requestUrlLower = "https://scheme-anchor.example/ad/banner.js",
+                pageHost = "news.example",
+                isThirdParty = true,
+                resourceType = BlockerResourceType.SCRIPT
+            )
+        )
+        assertNotNull(
+            parsed.matches(
+                requestHost = "publisher.example",
+                requestUrlLower = "https://publisher.example/pagead/custom-slot.js",
+                pageHost = "publisher.example",
+                isThirdParty = false,
+                resourceType = BlockerResourceType.SCRIPT
+            )
+        )
+        assertNotNull(
+            parsed.matches(
+                requestHost = "publisher.example",
+                requestUrlLower = "https://publisher.example/local-ad-unit.js",
+                pageHost = "publisher.example",
+                isThirdParty = false,
+                resourceType = BlockerResourceType.SCRIPT
+            )
+        )
+
+        // 2. Public second-level suffix third-party detection (prevents .co.in / .co.uk / .pages.dev bypasses)
+        assertTrue(FilterListParser.isThirdPartyRequest("ads-network.co.in", "times-site.co.in"))
+        assertTrue(FilterListParser.isThirdPartyRequest("tracker.co.uk", "news.co.uk"))
+        assertTrue(FilterListParser.isThirdPartyRequest("other.pages.dev", "app.pages.dev"))
+        assertTrue(!FilterListParser.isThirdPartyRequest("cdn.news.co.in", "www.news.co.in"))
+
+        // 3. First-party ad scripts and modern EasyList/AdGuard/uBlock domains blocked across LITE, NORMAL, and HIGH
+        listOf(AdBlockerMode.LITE, AdBlockerMode.NORMAL, AdBlockerMode.HIGH).forEach { mode ->
+            ContentBlockerEngine.setAdBlockerMode(mode)
+            assertEquals(
+                "Expected ADS block for first-party adsbygoogle in $mode",
+                BlockerCategory.ADS,
+                ContentBlockerEngine.shouldBlockResource(
+                    requestUrl = "https://publisher.example/pagead/js/adsbygoogle.js",
+                    pageUrl = "https://publisher.example/article",
+                    resourceType = BlockerResourceType.SCRIPT
+                )?.category
+            )
+            assertEquals(
+                "Expected ADS block for first-party pubads_impl in $mode",
+                BlockerCategory.ADS,
+                ContentBlockerEngine.shouldBlockResource(
+                    requestUrl = "https://publisher.example/gpt/pubads_impl.js",
+                    pageUrl = "https://publisher.example/article",
+                    resourceType = BlockerResourceType.SCRIPT
+                )?.category
+            )
+            assertEquals(
+                "Expected ADS block for equativ.com in $mode",
+                BlockerCategory.ADS,
+                ContentBlockerEngine.shouldBlockResource(
+                    requestUrl = "https://prg.equativ.com/tag.js",
+                    pageUrl = "https://news.co.in/story",
+                    resourceType = BlockerResourceType.SCRIPT
+                )?.category
+            )
+            val cosmeticJs = ContentBlockerEngine.buildCosmeticFilterJs("https://publisher.example/article").orEmpty()
+            assertTrue("Expected aswift selector in $mode", cosmeticJs.contains("aswift_"))
+            assertTrue("Expected data-google-query-id in $mode", cosmeticJs.contains("data-google-query-id"))
+            assertTrue("Expected amp-ad selector in $mode", cosmeticJs.contains("amp-ad"))
+        }
+
+        // 4. Mode-specific additions stay tiered and safe sites remain unblocked
+        ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.LITE)
+        assertNull(ContentBlockerEngine.shouldBlockResource("https://cdn.mgid.com/widget.js", "https://news.example.com"))
+        assertNull(ContentBlockerEngine.shouldBlockResource("https://www.effectivegatecpm.com/x9/invoke.js", "https://news.example.com"))
+
+        ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.NORMAL)
+        assertEquals(
+            BlockerCategory.ADS,
+            ContentBlockerEngine.shouldBlockResource("https://cdn.adsterra.com/banner.js", "https://news.example.com")?.category
+        )
+        assertEquals(
+            BlockerCategory.ADS,
+            ContentBlockerEngine.shouldBlockResource("https://jioads.akamaized.net/sdk.js", "https://news.co.in")?.category
+        )
+        assertEquals(
+            BlockerCategory.ADS,
+            ContentBlockerEngine.shouldBlockResource("https://cdn.blockthrough.com/bt.js", "https://news.example.com")?.category
+        )
+
+        ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.HIGH)
+        assertEquals(
+            BlockerCategory.ADS,
+            ContentBlockerEngine.shouldBlockResource("https://a.pemsrv.com/ad-provider.js", "https://stream.example.com")?.category
+        )
+        assertEquals(
+            BlockerCategory.ADS,
+            ContentBlockerEngine.shouldBlockResource("https://highcpmgate.com/abc/invoke.js", "https://stream.example.com")?.category
+        )
+        assertEquals(
+            BlockerCategory.ADS,
+            ContentBlockerEngine.shouldBlockResource("https://gizokraijaw.net/tag.min.js", "https://stream.example.com")?.category
+        )
+        assertNull(ContentBlockerEngine.shouldBlockResource("https://github.com/assets/app.js", "https://github.com"))
+        assertNull(ContentBlockerEngine.shouldBlockResource("https://en.wikipedia.org/w/load.php", "https://en.wikipedia.org/wiki/Ad_blocking"))
+
+        // 5. Fallback WebViewAdBlocker stays aligned
+        assertTrue(com.example.network.WebViewAdBlocker.isBlockedRequest("https://site.example/gpt/pubads_impl.js", "site.example", "site.example"))
+        assertTrue(com.example.network.WebViewAdBlocker.isBlockedRequest("https://a.pemsrv.com/ad.js", "a.pemsrv.com", "site.example"))
+        assertTrue(com.example.network.WebViewAdBlocker.COSMETIC_FILTER_JS.contains("iframe[id^=\"aswift_\"]"))
+        assertTrue(com.example.network.WebViewAdBlocker.COSMETIC_FILTER_JS.contains("amp-ad"))
+
+        ContentBlockerEngine.resetToDefaults()
+    }
+
+    @Test
+    fun `updated ad blocker parses uBlock from and single-pipe rules, fixes first-party and public-suffix bypasses across all modes`() {
+        // 1. Parser supports uBlock $from= alias, ~third-party, $ping, and single-pipe |https:// rules
+        val parsed = FilterListParser.parseText(
+            """
+            ||ad-from-test.example^${'$'}script,from=news.example
+            ||ping-test.example^${'$'}ping
+            |https://scheme-anchor.example/ad/banner.js
+            /pagead/custom-slot.js${'$'}script
+            /local-ad-unit.js${'$'}script,~third-party
+            """.trimIndent()
+        )
+        assertNotNull(
+            parsed.matches(
+                requestHost = "ad-from-test.example",
+                requestUrlLower = "https://ad-from-test.example/tag.js",
+                pageHost = "news.example",
+                isThirdParty = true,
+                resourceType = BlockerResourceType.SCRIPT
+            )
+        )
+        assertNull(
+            parsed.matches(
+                requestHost = "ad-from-test.example",
+                requestUrlLower = "https://ad-from-test.example/tag.js",
+                pageHost = "other.example",
+                isThirdParty = true,
+                resourceType = BlockerResourceType.SCRIPT
+            )
+        )
+        assertNotNull(
+            parsed.matches(
+                requestHost = "ping-test.example",
+                requestUrlLower = "https://ping-test.example/event",
+                pageHost = "news.example",
+                isThirdParty = true,
+                resourceType = BlockerResourceType.XHR
+            )
+        )
+        assertNotNull(
+            parsed.matches(
+                requestHost = "scheme-anchor.example",
+                requestUrlLower = "https://scheme-anchor.example/ad/banner.js",
+                pageHost = "news.example",
+                isThirdParty = true,
+                resourceType = BlockerResourceType.SCRIPT
+            )
+        )
+        assertNotNull(
+            parsed.matches(
+                requestHost = "publisher.example",
+                requestUrlLower = "https://publisher.example/pagead/custom-slot.js",
+                pageHost = "publisher.example",
+                isThirdParty = false,
+                resourceType = BlockerResourceType.SCRIPT
+            )
+        )
+        assertNotNull(
+            parsed.matches(
+                requestHost = "publisher.example",
+                requestUrlLower = "https://publisher.example/local-ad-unit.js",
+                pageHost = "publisher.example",
+                isThirdParty = false,
+                resourceType = BlockerResourceType.SCRIPT
+            )
+        )
+
+        // 2. Public second-level suffix third-party detection (prevents .co.in / .co.uk / .pages.dev bypasses)
+        assertTrue(FilterListParser.isThirdPartyRequest("ads-network.co.in", "times-site.co.in"))
+        assertTrue(FilterListParser.isThirdPartyRequest("tracker.co.uk", "news.co.uk"))
+        assertTrue(FilterListParser.isThirdPartyRequest("other.pages.dev", "app.pages.dev"))
+        assertTrue(!FilterListParser.isThirdPartyRequest("cdn.news.co.in", "www.news.co.in"))
+
+        // 3. First-party ad scripts and modern EasyList/AdGuard/uBlock domains blocked across LITE, NORMAL, and HIGH
+        listOf(AdBlockerMode.LITE, AdBlockerMode.NORMAL, AdBlockerMode.HIGH).forEach { mode ->
+            ContentBlockerEngine.setAdBlockerMode(mode)
+            assertEquals(
+                "Expected ADS block for first-party adsbygoogle in $mode",
+                BlockerCategory.ADS,
+                ContentBlockerEngine.shouldBlockResource(
+                    requestUrl = "https://publisher.example/pagead/js/adsbygoogle.js",
+                    pageUrl = "https://publisher.example/article",
+                    resourceType = BlockerResourceType.SCRIPT
+                )?.category
+            )
+            assertEquals(
+                "Expected ADS block for first-party pubads_impl in $mode",
+                BlockerCategory.ADS,
+                ContentBlockerEngine.shouldBlockResource(
+                    requestUrl = "https://publisher.example/gpt/pubads_impl.js",
+                    pageUrl = "https://publisher.example/article",
+                    resourceType = BlockerResourceType.SCRIPT
+                )?.category
+            )
+            assertEquals(
+                "Expected ADS block for equativ.com in $mode",
+                BlockerCategory.ADS,
+                ContentBlockerEngine.shouldBlockResource(
+                    requestUrl = "https://prg.equativ.com/tag.js",
+                    pageUrl = "https://news.co.in/story",
+                    resourceType = BlockerResourceType.SCRIPT
+                )?.category
+            )
+            val cosmeticJs = ContentBlockerEngine.buildCosmeticFilterJs("https://publisher.example/article").orEmpty()
+            assertTrue("Expected aswift selector in $mode", cosmeticJs.contains("aswift_"))
+            assertTrue("Expected data-google-query-id in $mode", cosmeticJs.contains("data-google-query-id"))
+            assertTrue("Expected amp-ad selector in $mode", cosmeticJs.contains("amp-ad"))
+        }
+
+        // 4. Mode-specific additions stay tiered and safe sites remain unblocked
+        ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.LITE)
+        assertNull(ContentBlockerEngine.shouldBlockResource("https://cdn.mgid.com/widget.js", "https://news.example.com"))
+        assertNull(ContentBlockerEngine.shouldBlockResource("https://www.effectivegatecpm.com/x9/invoke.js", "https://news.example.com"))
+
+        ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.NORMAL)
+        assertEquals(
+            BlockerCategory.ADS,
+            ContentBlockerEngine.shouldBlockResource("https://cdn.adsterra.com/banner.js", "https://news.example.com")?.category
+        )
+        assertEquals(
+            BlockerCategory.ADS,
+            ContentBlockerEngine.shouldBlockResource("https://jioads.akamaized.net/sdk.js", "https://news.co.in")?.category
+        )
+        assertEquals(
+            BlockerCategory.ADS,
+            ContentBlockerEngine.shouldBlockResource("https://cdn.blockthrough.com/bt.js", "https://news.example.com")?.category
+        )
+
+        ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.HIGH)
+        assertEquals(
+            BlockerCategory.ADS,
+            ContentBlockerEngine.shouldBlockResource("https://a.pemsrv.com/ad-provider.js", "https://stream.example.com")?.category
+        )
+        assertEquals(
+            BlockerCategory.ADS,
+            ContentBlockerEngine.shouldBlockResource("https://highcpmgate.com/abc/invoke.js", "https://stream.example.com")?.category
+        )
+        assertEquals(
+            BlockerCategory.ADS,
+            ContentBlockerEngine.shouldBlockResource("https://gizokraijaw.net/tag.min.js", "https://stream.example.com")?.category
+        )
+        assertNull(ContentBlockerEngine.shouldBlockResource("https://github.com/assets/app.js", "https://github.com"))
+        assertNull(ContentBlockerEngine.shouldBlockResource("https://en.wikipedia.org/w/load.php", "https://en.wikipedia.org/wiki/Ad_blocking"))
+
+        // 5. Fallback WebViewAdBlocker stays aligned
+        assertTrue(com.example.network.WebViewAdBlocker.isBlockedRequest("https://site.example/gpt/pubads_impl.js", "site.example", "site.example"))
+        assertTrue(com.example.network.WebViewAdBlocker.isBlockedRequest("https://a.pemsrv.com/ad.js", "a.pemsrv.com", "site.example"))
+        assertTrue(com.example.network.WebViewAdBlocker.COSMETIC_FILTER_JS.contains("iframe[id^=\"aswift_\"]"))
+        assertTrue(com.example.network.WebViewAdBlocker.COSMETIC_FILTER_JS.contains("amp-ad"))
+
+        ContentBlockerEngine.resetToDefaults()
+    }
 }
+

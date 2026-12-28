@@ -21,7 +21,7 @@ import android.os.MessageQueue
 import android.print.PrintAttributes
 import android.print.PrintManager
 import android.provider.MediaStore
-import android.util.Log
+import com.example.debug.BrowsonLog
 import android.view.PixelCopy
 import android.view.View
 import android.view.ViewGroup
@@ -208,7 +208,7 @@ object SystemWebViewEngine {
             )
         }.onFailure {
             serviceWorkerHookInstalled.set(false)
-            Log.d(TAG, "ServiceWorkerControllerCompat setup skipped: ${it.message}")
+            BrowsonLog.d(TAG) { "ServiceWorkerControllerCompat setup skipped: ${it.message}" }
         }
     }
 
@@ -223,7 +223,7 @@ object SystemWebViewEngine {
                 )
             }
         }.onFailure {
-            Log.d(TAG, "addDocumentStartJavaScript setup skipped: ${it.message}")
+            BrowsonLog.d(TAG) { "addDocumentStartJavaScript setup skipped: ${it.message}" }
         }
     }
 
@@ -250,7 +250,7 @@ object SystemWebViewEngine {
                 )
             }
         }.onFailure {
-            Log.d(TAG, "installCoreDocumentStartScripts skipped: ${it.message}")
+            BrowsonLog.d(TAG) { "installCoreDocumentStartScripts skipped: ${it.message}" }
         }
     }
 
@@ -266,7 +266,7 @@ object SystemWebViewEngine {
                 WebViewCompat.setProfile(webView, INCOGNITO_PROFILE_NAME)
             }
         }.onFailure {
-            Log.d(TAG, "WebViewCompat.setProfile skipped: ${it.message}")
+            BrowsonLog.d(TAG) { "WebViewCompat.setProfile skipped: ${it.message}" }
         }
     }
 
@@ -337,7 +337,7 @@ object SystemWebViewEngine {
                 }
             }
         }.onFailure {
-            Log.d(TAG, "Media sniffer WebViewCompat hook skipped: ${it.message}")
+            BrowsonLog.d(TAG) { "Media sniffer WebViewCompat hook skipped: ${it.message}" }
         }
     }
 
@@ -483,7 +483,7 @@ object SystemWebViewEngine {
             )
         }.onFailure {
             webViewStartUpInProgress.set(false)
-            Log.d(TAG, "startUpWebView not supported on host runtime: ${it.message}")
+            BrowsonLog.d(TAG) { "startUpWebView not supported on host runtime: ${it.message}" }
             installServiceWorkerBlocker()
             ensurePersistentCookiesEnabled(pendingPersistentCookiesAccept ?: true)
         }
@@ -972,13 +972,17 @@ object SystemWebViewEngine {
     }
 
     const val PREVIEW_CAPTURE_MIN_PROGRESS: Int = 100
-    const val PREVIEW_CAPTURE_STATIC_DELAY_MS: Long = 0L
-    const val PREVIEW_CAPTURE_DELAY_MS: Long = 3_000L
+    const val PREVIEW_CAPTURE_FIRST_DELAY_MS: Long = 1_000L
+    const val PREVIEW_CAPTURE_SECOND_DELAY_MS: Long = 4_000L
+    const val PREVIEW_CAPTURE_SCROLL_IDLE_MS: Long = 350L
+    const val PREVIEW_CAPTURE_STATIC_DELAY_MS: Long = PREVIEW_CAPTURE_FIRST_DELAY_MS
+    const val PREVIEW_CAPTURE_DELAY_MS: Long = PREVIEW_CAPTURE_SECOND_DELAY_MS
     const val PREVIEW_CAPTURE_RETRY_DELAY_MS: Long = 1_200L
     const val PREVIEW_CAPTURE_MAX_RETRIES: Int = 2
     const val PREVIEW_MAX_WIDTH_PX: Int = 360
     const val PREVIEW_JPEG_QUALITY: Int = 72
     const val DUPLICATE_POPUP_WINDOW_MS: Long = 1500L
+    const val POPUP_BURST_SUPPRESS_WINDOW_MS: Long = 1200L
 
     private val PREVIEW_MULTI_PART_TLDS = setOf(
         "co.uk", "org.uk", "ac.uk", "gov.uk",
@@ -1069,6 +1073,24 @@ object SystemWebViewEngine {
             (nowMs - lastOpenedAtMs) in 0L until windowMs
     }
 
+    fun shouldSuppressBurstPopup(
+        lastOpenedAtMs: Long,
+        nowMs: Long,
+        windowMs: Long = POPUP_BURST_SUPPRESS_WINDOW_MS
+    ): Boolean {
+        return lastOpenedAtMs > 0L && (nowMs - lastOpenedAtMs) in 0L until windowMs
+    }
+
+    fun shouldDeferFirstPreviewSnapshot(
+        isCurrentlyScrolling: Boolean
+    ): Boolean = isCurrentlyScrolling
+
+    fun shouldSkipSecondPreviewSnapshot(
+        scrolledSinceLoad100: Boolean,
+        isCurrentlyScrolling: Boolean,
+        secondSnapshotCancelledByScroll: Boolean
+    ): Boolean = secondSnapshotCancelledByScroll || scrolledSinceLoad100 || isCurrentlyScrolling
+
     fun shouldCapturePreviewAtProgress(
         progressPercent: Int,
         lastCapturedProgress: Int
@@ -1081,9 +1103,9 @@ object SystemWebViewEngine {
         isDynamicOrStillLoading: Boolean
     ): Long {
         return if (isDynamicOrStillLoading) {
-            PREVIEW_CAPTURE_DELAY_MS
+            PREVIEW_CAPTURE_SECOND_DELAY_MS
         } else {
-            PREVIEW_CAPTURE_STATIC_DELAY_MS
+            PREVIEW_CAPTURE_FIRST_DELAY_MS
         }
     }
 
@@ -1245,10 +1267,15 @@ object SystemWebViewEngine {
         jpegQuality: Int = PREVIEW_JPEG_QUALITY,
         backgroundColor: Int = android.graphics.Color.WHITE,
         allowPixelCopy: Boolean = true,
+        requireAtTop: Boolean = false,
         shouldCancel: () -> Boolean = { false },
         onCaptured: (Bitmap?) -> Unit
     ) {
         if (shouldCancel() || webView.width <= 0 || webView.height <= 0) {
+            onCaptured(null)
+            return
+        }
+        if (requireAtTop && webView.scrollY > 4) {
             onCaptured(null)
             return
         }
@@ -1260,7 +1287,7 @@ object SystemWebViewEngine {
             maxWidthPx = maxWidthPx,
             jpegQuality = jpegQuality,
             backgroundColor = backgroundColor,
-            requireAtTop = false
+            requireAtTop = requireAtTop
         )
         val validDirect = directDraw?.takeIf { !isBitmapVisuallyBlank(it) }
         if (validDirect != null) {

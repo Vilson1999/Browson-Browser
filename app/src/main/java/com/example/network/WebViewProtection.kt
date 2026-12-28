@@ -118,20 +118,39 @@ object WebViewAdBlocker {
         "in-page-push.com", "pushame.com", "notifpush.com", "clickadu.com",
         "ad-maven.com", "admaven.com", "adcolony.com", "applovin.com",
         "unityads.unity3d.com", "vungle.com", "inmobi.com", "smaato.net",
-        "chartboost.com", "tapjoy.com"
+        "chartboost.com", "tapjoy.com",
+        // Rotating CPM, push, native & verification networks
+        "pemsrv.com", "highcpmgate.com", "highcpmrevenuenetwork.com", "highrevenuegate.com",
+        "effectivecpmrate.com", "revenuecpmgate.com", "cpmrevenuegate.com",
+        "profitabledisplaynetwork.com", "profitablegatecpm.com", "highperformancecpmgate.com",
+        "profitableratecpmnetwork.com", "gizokraijaw.net", "dolohen.com", "al5sm.com",
+        "nap5k.com", "groleegni.net", "propu.sh", "pushwhy.com", "onclkds.com",
+        "onclickperformance.com", "adoperator.com", "equativ.com", "sascdn.com",
+        "risecodes.com", "cafemedia.com", "izooto.com", "webpushs.com",
+        "adplay.io", "blockthrough.com", "getadmiral.com", "doubleverify.com",
+        "adsafeprotected.com", "iasds01.com", "geoedge.be", "jioads.akamaized.net",
+        "mercury.akamaized.net"
     )
 
     private val FIRST_PARTY_AD_PATHS = listOf(
-        "/pagead/"
+        "/pagead/",
+        "/adsbygoogle",
+        "/gpt/pubads_impl",
+        "/pubads_impl",
+        "/show_ads.js",
+        "/adservice.",
+        "/ads/prebid",
+        "/adserver/",
+        "/banner_ads/"
     )
 
     private val THIRD_PARTY_AD_PATHS = listOf(
-        "/adserver/", "/adsid/", "/ads.js", "/ad.js", "/prebid", "/popunder"
+        "/adserver/", "/adsid/", "/ads.js", "/ad.js", "/prebid", "/pbjs", "/popunder", "/pop_under", "/pop-under", "/aclib"
     )
 
     const val COSMETIC_FILTER_JS = """
         (function() {
-            var AD_SEL = 'ins.adsbygoogle,[id^="div-gpt-ad"],[id^="google_ads_iframe"],.adsbygoogle,.ad-banner,.advertisement,[data-ad-slot],iframe[src*="doubleclick.net"],iframe[src*="googlesyndication.com"],iframe[src*="taboola.com"],iframe[src*="outbrain.com"]';
+            var AD_SEL = 'ins.adsbygoogle,[id^="div-gpt-ad"],[id^="google_ads_iframe"],iframe[id^="aswift_"],.adsbygoogle,.ad-banner,.advertisement,[data-ad-slot],[data-ad-client],[data-ad-unit],[data-google-query-id],[aria-label="Advertisement"],amp-ad,amp-sticky-ad,amp-auto-ads,amp-embed,.OUTBRAIN,.ob-widget,.trc_related_container,.taboola-widget,.mgid-widget,.revcontent-widget,.adskeeper-widget,iframe[src*="doubleclick.net"],iframe[src*="googlesyndication.com"],iframe[src*="safeframe"],iframe[src*="taboola.com"],iframe[src*="outbrain.com"],iframe[src*="adsterra"],iframe[src*="exoclick"],iframe[src*="magsrv"],iframe[src*="realsrv"],iframe[src*="pemsrv"],iframe[src*="effectivegatecpm"],iframe[src*="highperformanceformat"],iframe[src*="profitableratecpm"],iframe[src*="mgid"],iframe[src*="revcontent"]';
             if (!document.getElementById('browson-adblock-css')) {
                 var s = document.createElement('style');
                 s.id = 'browson-adblock-css';

@@ -500,6 +500,15 @@ enum class DuplicateResolutionMode {
     OVERWRITE
 }
 
+data class StreamAudioOption(
+    val id: String,
+    val label: String,
+    val languageCode: String = "",
+    val renditionUrl: String? = null,
+    val trackId: String? = null,
+    val isDefault: Boolean = false
+)
+
 data class StreamQualityOption(
     val id: String,
     val label: String,
@@ -510,7 +519,9 @@ data class StreamQualityOption(
     val variantUrl: String? = null,
     val trackId: String? = null,
     val audioLabel: String = "",
-    val estimatedBytes: Long = -1L
+    val estimatedBytes: Long = -1L,
+    val audioOptions: List<StreamAudioOption> = emptyList(),
+    val selectedAudioOption: StreamAudioOption? = null
 )
 
 data class ExistingDownloadMatch(
@@ -532,6 +543,7 @@ data class PendingDownloadRequest(
     val isStreamConversion: Boolean = false,
     val streamQualityOptions: List<StreamQualityOption> = emptyList(),
     val selectedStreamOptionId: String? = null,
+    val selectedAudioOptionId: String? = null,
     val isProbingStreamQualities: Boolean = false,
     val thumbnailUrl: String? = null,
     val streamDurationSeconds: Double = 0.0,

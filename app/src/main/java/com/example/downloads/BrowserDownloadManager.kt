@@ -1785,9 +1785,15 @@ class BrowserDownloadManager(
                 }
             }
 
+            var winningHeaderProfile = DownloadHeaderProfile(
+                includeReferer = !referer.isNullOrBlank(),
+                includeOrigin = false,
+                includeCookies = true,
+                useBrowserNavigationHeaders = false
+            )
             if (existingBytes == 0L && targetThreads > 1) {
                 debugStage = "multiThreadProbe"
-                val probeResp = openHttpCall(
+                val (probeResp, probeProfile) = openHttpCallWith403Fallback(
                     handle = handle,
                     url = currentItem.url,
                     userAgent = userAgent,
@@ -1795,6 +1801,7 @@ class BrowserDownloadManager(
                     rangeStart = 0L,
                     rangeEnd = 0L
                 )
+                winningHeaderProfile = probeProfile
                 response = probeResp
                 handle.registerResponse(probeResp)
                 if (!isHandleStillValid(handle)) return
@@ -1962,7 +1969,8 @@ class BrowserDownloadManager(
                                     channel = session.channel,
                                     totalBytes = resolvedTotalBytes,
                                     segments = segments,
-                                    initialSegmentProgress = initProgress.toList()
+                                    initialSegmentProgress = initProgress.toList(),
+                                    headerProfile = winningHeaderProfile
                                 )
                                 if (!ok && isHandleStillValid(handle)) {
                                     runCatching { session.channel.truncate(0L) }
@@ -2004,8 +2012,8 @@ class BrowserDownloadManager(
                         handle.unregisterResponse(probeResp)
                         response = null
                     }
-                } else if (probeResp.code in listOf(405, 416, 501, 400)) {
-                    // Server rejected Range probe; retry plain single-thread GET without Range
+                } else if (probeResp.code in listOf(403, 405, 416, 501, 400)) {
+                    // Server rejected Range probe (some WAFs/CDNs block Range: bytes=0-0 with 403); retry plain GET without Range
                     probeResp.close()
                     handle.unregisterResponse(probeResp)
                     response = null
@@ -2018,7 +2026,7 @@ class BrowserDownloadManager(
                 val resumeValidator = if (existingBytes > 0L) {
                     currentItem.etag ?: currentItem.lastModified
                 } else null
-                response = openHttpCall(
+                val (getResp, getProfile) = openHttpCallWith403Fallback(
                     handle = handle,
                     url = currentItem.url,
                     userAgent = userAgent,
@@ -2026,6 +2034,8 @@ class BrowserDownloadManager(
                     rangeStart = existingBytes,
                     ifRange = resumeValidator
                 )
+                winningHeaderProfile = getProfile
+                response = getResp
                 handle.registerResponse(response)
             }
             if (!isHandleStillValid(handle)) return
@@ -2041,7 +2051,15 @@ class BrowserDownloadManager(
                     alreadyCompleteOnDisk = true
                 } else {
                     existingBytes = 0L
-                    response = openHttpCall(handle, currentItem.url, userAgent, referer, 0L)
+                    val (retryResp, retryProfile) = openHttpCallWith403Fallback(
+                        handle = handle,
+                        url = currentItem.url,
+                        userAgent = userAgent,
+                        referer = referer,
+                        rangeStart = 0L
+                    )
+                    winningHeaderProfile = retryProfile
+                    response = retryResp
                     handle.registerResponse(response)
                     if (!isHandleStillValid(handle)) return
                 }
@@ -2460,6 +2478,10 @@ class BrowserDownloadManager(
                     registerCall = { call -> handle.registerCall(call) },
                     unregisterCall = { call -> handle.unregisterCall(call) },
                     preferredVariantUrl = streamChoice?.variantUrl,
+                    preferredAudioRenditionUrl = streamChoice?.selectedAudioOption?.renditionUrl,
+                    preferredAudioLanguage = streamChoice?.selectedAudioOption?.languageCode?.ifBlank {
+                        streamChoice.selectedAudioOption.label
+                    },
                     audioOnly = isAudioOnly,
                     onThrottleBytes = { bytes -> acquireDownloadBandwidth(initialItem.id, bytes) },
                     onProgress = reportProgress
@@ -2476,6 +2498,7 @@ class BrowserDownloadManager(
                     registerCall = { call -> handle.registerCall(call) },
                     unregisterCall = { call -> handle.unregisterCall(call) },
                     preferredVideoTrackId = streamChoice?.trackId,
+                    preferredAudioTrackId = streamChoice?.selectedAudioOption?.trackId,
                     audioOnly = isAudioOnly,
                     onThrottleBytes = { bytes -> acquireDownloadBandwidth(initialItem.id, bytes) },
                     onProgress = reportProgress
@@ -2517,6 +2540,7 @@ class BrowserDownloadManager(
                 registerCall = { call -> handle.registerCall(call) },
                 unregisterCall = { call -> handle.unregisterCall(call) },
                 preferredVideoTrackId = streamChoice?.trackId,
+                preferredAudioTrackId = streamChoice?.selectedAudioOption?.trackId,
                 audioOnly = isAudioOnly,
                 onThrottleBytes = { bytes -> acquireDownloadBandwidth(initialItem.id, bytes) },
                 onProgress = reportProgress
@@ -2535,13 +2559,14 @@ class BrowserDownloadManager(
     ) {
         var streamResp: Response? = null
         try {
-            streamResp = openHttpCall(
+            val (resp, _) = openHttpCallWith403Fallback(
                 handle = handle,
                 url = streamUrlOverride,
                 userAgent = userAgent,
                 referer = referer,
                 rangeStart = 0L
             )
+            streamResp = resp
             handle.registerResponse(streamResp)
             if (!isHandleStillValid(handle)) return
             if (!streamResp.isSuccessful && streamResp.code != 206) {
@@ -2845,7 +2870,13 @@ class BrowserDownloadManager(
         channel: FileChannel,
         totalBytes: Long,
         segments: List<DownloadSegment>,
-        initialSegmentProgress: List<Long>
+        initialSegmentProgress: List<Long>,
+        headerProfile: DownloadHeaderProfile = DownloadHeaderProfile(
+            includeReferer = !referer.isNullOrBlank(),
+            includeOrigin = false,
+            includeCookies = true,
+            useBrowserNavigationHeaders = false
+        )
     ): Boolean {
         val progressArray = AtomicLongArray(segments.size)
         var initialSum = 0L
@@ -2883,7 +2914,8 @@ class BrowserDownloadManager(
                             totalDownloaded = totalDownloaded,
                             lastReportTimeMs = lastReportTimeMs,
                             lastReportedBytes = lastReportedBytes,
-                            lastMetaPersistTimeMs = lastMetaPersistTimeMs
+                            lastMetaPersistTimeMs = lastMetaPersistTimeMs,
+                            headerProfile = headerProfile
                         )
                     }
                 }.awaitAll()
@@ -2928,7 +2960,8 @@ class BrowserDownloadManager(
         totalDownloaded: AtomicLong,
         lastReportTimeMs: AtomicLong,
         lastReportedBytes: AtomicLong,
-        lastMetaPersistTimeMs: AtomicLong
+        lastMetaPersistTimeMs: AtomicLong,
+        headerProfile: DownloadHeaderProfile
     ) {
         val expectedLen = segment.expectedLength
         val segmentValidator = item.etag ?: item.lastModified
@@ -2948,7 +2981,8 @@ class BrowserDownloadManager(
                     referer = referer,
                     rangeStart = reqStart,
                     rangeEnd = reqEnd,
-                    ifRange = if (reqStart > segment.start || segment.index > 0) segmentValidator else null
+                    ifRange = if (reqStart > segment.start || segment.index > 0) segmentValidator else null,
+                    headerProfile = headerProfile
                 )
                 handle.registerResponse(segResp)
                 if (!isHandleStillValid(handle)) {
@@ -3151,7 +3185,7 @@ class BrowserDownloadManager(
         }
     }
 
-    private suspend fun openHttpCall(
+    private suspend fun openHttpCallWith403Fallback(
         handle: ActiveDownloadHandle,
         url: String,
         userAgent: String,
@@ -3159,36 +3193,72 @@ class BrowserDownloadManager(
         rangeStart: Long,
         rangeEnd: Long? = null,
         ifRange: String? = null
-    ): Response {
-        val builder = Request.Builder()
-            .url(url)
-            .header("User-Agent", userAgent.ifBlank { DEFAULT_MOBILE_UA })
-            .header("Accept", "*/*")
-        if (!referer.isNullOrBlank()) {
-            builder.header("Referer", referer)
-            deriveOriginHeader(referer)?.let { origin ->
-                builder.header("Origin", origin)
-            }
-        }
+    ): Pair<Response, DownloadHeaderProfile> {
         val cookies = runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull()
-        if (!cookies.isNullOrBlank()) {
-            builder.header("Cookie", cookies)
-        }
-        if (rangeEnd != null && rangeEnd >= rangeStart) {
-            builder.header("Range", "bytes=$rangeStart-$rangeEnd")
-            builder.header("Accept-Encoding", "identity")
-            if (!ifRange.isNullOrBlank() && rangeStart > 0L) {
-                builder.header("If-Range", ifRange)
+        val profiles = buildDownloadHeaderFallbackOrder(
+            referer = referer,
+            hasCookies = !cookies.isNullOrBlank()
+        )
+        var lastResp: Response? = null
+        var lastProfile = profiles.first()
+        for ((index, profile) in profiles.withIndex()) {
+            val resp = openHttpCall(
+                handle = handle,
+                url = url,
+                userAgent = userAgent,
+                referer = referer,
+                rangeStart = rangeStart,
+                rangeEnd = rangeEnd,
+                ifRange = ifRange,
+                headerProfile = profile,
+                preloadedCookies = cookies
+            )
+            lastResp = resp
+            lastProfile = profile
+            if (resp.code != 403 || index == profiles.lastIndex) {
+                return resp to profile
             }
-        } else if (rangeStart > 0L) {
-            builder.header("Range", "bytes=$rangeStart-")
-            builder.header("Accept-Encoding", "identity")
-            if (!ifRange.isNullOrBlank()) {
-                builder.header("If-Range", ifRange)
+            if (!isHandleStillValid(handle) || !currentCoroutineContext().isActive) {
+                return resp to profile
             }
+            runCatching { resp.close() }
         }
+        return lastResp!! to lastProfile
+    }
+
+    private suspend fun openHttpCall(
+        handle: ActiveDownloadHandle,
+        url: String,
+        userAgent: String,
+        referer: String?,
+        rangeStart: Long,
+        rangeEnd: Long? = null,
+        ifRange: String? = null,
+        headerProfile: DownloadHeaderProfile = DownloadHeaderProfile(
+            includeReferer = !referer.isNullOrBlank(),
+            includeOrigin = false,
+            includeCookies = true,
+            useBrowserNavigationHeaders = false
+        ),
+        preloadedCookies: String? = null
+    ): Response {
+        val cookies = if (headerProfile.includeCookies) {
+            preloadedCookies ?: runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull()
+        } else {
+            null
+        }
+        val request = buildDownloadHttpRequest(
+            url = url,
+            userAgent = userAgent,
+            referer = referer,
+            cookies = cookies,
+            rangeStart = rangeStart,
+            rangeEnd = rangeEnd,
+            ifRange = ifRange,
+            headerProfile = headerProfile
+        )
         val call = com.example.proxy.ProxyManager.getOkHttpClient(httpClient, forDownloads = true)
-            .newCall(builder.build())
+            .newCall(request)
         handle.registerCall(call)
         if (!isHandleStillValid(handle) || !currentCoroutineContext().isActive) {
             runCatching { call.cancel() }
@@ -5048,6 +5118,109 @@ class BrowserDownloadManager(
 
         fun ensureMp4FileName(rawFileName: String): String =
             DownloadMetadataUtils.ensureMp4FileName(rawFileName)
+
+        internal data class DownloadHeaderProfile(
+            val includeReferer: Boolean = true,
+            val includeOrigin: Boolean = false,
+            val includeCookies: Boolean = true,
+            val useBrowserNavigationHeaders: Boolean = false
+        )
+
+        internal fun buildDownloadHeaderFallbackOrder(
+            referer: String?,
+            hasCookies: Boolean
+        ): List<DownloadHeaderProfile> {
+            val hasReferer = !referer.isNullOrBlank()
+            val candidates = buildList {
+                // 1. Standard browser file download GET (no unexpected Origin header)
+                add(DownloadHeaderProfile(includeReferer = hasReferer, includeOrigin = false, includeCookies = hasCookies, useBrowserNavigationHeaders = false))
+                // 2. Full browser navigation headers (matches WebView DownloadListener request)
+                add(DownloadHeaderProfile(includeReferer = hasReferer, includeOrigin = false, includeCookies = hasCookies, useBrowserNavigationHeaders = true))
+                // 3. Drop cross-origin Referer (many signed file hosts block foreign Referers with 403)
+                if (hasReferer) {
+                    add(DownloadHeaderProfile(includeReferer = false, includeOrigin = false, includeCookies = hasCookies, useBrowserNavigationHeaders = false))
+                    add(DownloadHeaderProfile(includeReferer = false, includeOrigin = false, includeCookies = hasCookies, useBrowserNavigationHeaders = true))
+                    // 4. Rare proxies/CDNs that require Origin paired with Referer
+                    add(DownloadHeaderProfile(includeReferer = true, includeOrigin = true, includeCookies = hasCookies, useBrowserNavigationHeaders = false))
+                }
+                // 5. Drop cookies in case unrelated/stale cookies cause 403 on signed CDN URLs
+                if (hasCookies) {
+                    add(DownloadHeaderProfile(includeReferer = hasReferer, includeOrigin = false, includeCookies = false, useBrowserNavigationHeaders = false))
+                    if (hasReferer) {
+                        add(DownloadHeaderProfile(includeReferer = false, includeOrigin = false, includeCookies = false, useBrowserNavigationHeaders = true))
+                    }
+                }
+            }
+            return candidates.distinct()
+        }
+
+        internal fun buildDownloadHttpRequest(
+            url: String,
+            userAgent: String,
+            referer: String?,
+            cookies: String?,
+            rangeStart: Long = 0L,
+            rangeEnd: Long? = null,
+            ifRange: String? = null,
+            headerProfile: DownloadHeaderProfile = DownloadHeaderProfile(
+                includeReferer = !referer.isNullOrBlank(),
+                includeOrigin = false,
+                includeCookies = !cookies.isNullOrBlank(),
+                useBrowserNavigationHeaders = false
+            )
+        ): Request {
+            val cleanReferer = referer?.trim()?.takeIf { it.isNotBlank() }
+            val sendReferer = headerProfile.includeReferer && cleanReferer != null
+            val hasRange = (rangeEnd != null && rangeEnd >= rangeStart) || rangeStart > 0L
+            val builder = Request.Builder()
+                .url(url)
+                .header("User-Agent", userAgent.ifBlank { DEFAULT_MOBILE_UA })
+
+            if (headerProfile.useBrowserNavigationHeaders) {
+                builder.header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8")
+                builder.header("Accept-Language", "en-US,en;q=0.9")
+                val fetchSite = when {
+                    !sendReferer -> "none"
+                    deriveOriginHeader(url).equals(deriveOriginHeader(cleanReferer), ignoreCase = true) -> "same-origin"
+                    else -> "cross-site"
+                }
+                builder.header("Sec-Fetch-Dest", "document")
+                builder.header("Sec-Fetch-Mode", "navigate")
+                builder.header("Sec-Fetch-Site", fetchSite)
+                if (!hasRange) {
+                    builder.header("Sec-Fetch-User", "?1")
+                    builder.header("Upgrade-Insecure-Requests", "1")
+                }
+            } else {
+                builder.header("Accept", "*/*")
+            }
+
+            if (headerProfile.includeReferer && cleanReferer != null) {
+                builder.header("Referer", cleanReferer)
+                if (headerProfile.includeOrigin) {
+                    deriveOriginHeader(cleanReferer)?.let { origin ->
+                        builder.header("Origin", origin)
+                    }
+                }
+            }
+            if (headerProfile.includeCookies && !cookies.isNullOrBlank()) {
+                builder.header("Cookie", cookies)
+            }
+            if (rangeEnd != null && rangeEnd >= rangeStart) {
+                builder.header("Range", "bytes=$rangeStart-$rangeEnd")
+                builder.header("Accept-Encoding", "identity")
+                if (!ifRange.isNullOrBlank() && rangeStart > 0L) {
+                    builder.header("If-Range", ifRange)
+                }
+            } else if (rangeStart > 0L) {
+                builder.header("Range", "bytes=$rangeStart-")
+                builder.header("Accept-Encoding", "identity")
+                if (!ifRange.isNullOrBlank()) {
+                    builder.header("If-Range", ifRange)
+                }
+            }
+            return builder.build()
+        }
 
         private fun deriveOriginHeader(url: String?): String? {
             val trimmed = url?.trim().orEmpty()

@@ -29,11 +29,22 @@ android {
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
+  // ---------------------------------------------------------------------------
+  // Build mode categorization (Debug = fast compile, Release = minimal size)
+  // ---------------------------------------------------------------------------
   val isReleaseTask = gradle.startParameter.taskNames.any { it.contains("Release", ignoreCase = true) }
   val isAbiSplitsEnabled = providers.gradleProperty("enableAbiSplits").orNull?.toBooleanStrictOrNull()
     ?: isReleaseTask
-  val useCompressedPackaging = providers.gradleProperty("enableLegacyPackaging").orNull?.toBooleanStrictOrNull()
+  // Only apply compression where it yields real APK size savings:
+  // - DEX bytecode: compressed in release only (disabled in debug for fast build/install)
+  // - Native libs (.so): uncompressed by default (~35-47KB/ABI; keeps page-aligned mmap & faster builds)
+  // - PNG crunching: off by default (assets are already small/optimized; opt in via -PenablePngCrunch=true)
+  val useCompressedDex = providers.gradleProperty("enableLegacyPackaging").orNull?.toBooleanStrictOrNull()
     ?: isReleaseTask
+  val useCompressedJniLibs = providers.gradleProperty("enableLegacyJniCompression").orNull?.toBooleanStrictOrNull()
+    ?: false
+  val enablePngCrunch = providers.gradleProperty("enablePngCrunch").orNull?.toBooleanStrictOrNull()
+    ?: false
   val debugAbi = providers.gradleProperty("debugAbi").orNull?.trim()?.takeIf { it.isNotEmpty() }
 
   splits {
@@ -65,18 +76,27 @@ android {
 
   buildTypes {
     release {
-      isCrunchPngs = true
+      // Release category: R8 shrinking + necessary DEX compression only
+      isDebuggable = false
+      isJniDebuggable = false
+      isCrunchPngs = enablePngCrunch
       isMinifyEnabled = true
       isShrinkResources = true
+      buildConfigField("boolean", "FAST_DEBUG_BUILD", "false")
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
       signingConfig = signingConfigs.getByName("release")
     }
     debug {
+      // Debug category: zero compression/shrinking overhead for fastest compilation & deploy
+      isDebuggable = true
+      isJniDebuggable = false
       isCrunchPngs = false
       isMinifyEnabled = false
       isShrinkResources = false
+      isPseudoLocalesEnabled = false
+      buildConfigField("boolean", "FAST_DEBUG_BUILD", "true")
       if (debugAbi != null && !isAbiSplitsEnabled) {
         ndk {
           abiFilters += debugAbi
@@ -95,18 +115,24 @@ android {
     compose = true
     buildConfig = true
   }
+  lint {
+    // CI runs lintDebug explicitly; avoid redundant lint passes during release packaging or test sources.
+    checkReleaseBuilds = false
+    ignoreTestSources = true
+  }
   androidResources {
     localeFilters += listOf("en")
-    noCompress += listOf("gzbin")
+    // Skip wasting CPU re-compressing already-compressed assets and media.
+    noCompress += listOf("gzbin", "webp", "png", "jpg", "jpeg")
   }
   packaging {
     dex {
-      // Compress DEX only for release APKs to keep debug packaging and installs fast.
-      useLegacyPackaging = useCompressedPackaging
+      // Compress DEX only for release APKs where bytecode shrinks significantly.
+      useLegacyPackaging = useCompressedDex
     }
     jniLibs {
-      // Compress native libs only for release APKs to keep debug packaging and installs fast.
-      useLegacyPackaging = useCompressedPackaging
+      // Keep tiny native libs uncompressed by default for faster packaging, installs, and page alignment.
+      useLegacyPackaging = useCompressedJniLibs
     }
     resources {
       excludes += setOf(
@@ -128,9 +154,10 @@ android {
       isIncludeAndroidResources = true
       all {
         it.maxHeapSize = "1280m"
-        it.forkEvery = 10L
+        // Fewer JVM restarts across 71 Robolectric test files while keeping memory bounded.
+        it.forkEvery = 25L
         it.maxParallelForks = if (System.getenv("CI").equals("true", ignoreCase = true)) {
-          1
+          2
         } else {
           (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 2)
         }

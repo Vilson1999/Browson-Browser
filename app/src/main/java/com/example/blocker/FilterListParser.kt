@@ -503,7 +503,7 @@ class ParsedFilterBucket {
             } == true
         }
 
-        private val PUBLIC_SECOND_LEVEL_DOMAINS = setOf(
+        internal val PUBLIC_SECOND_LEVEL_DOMAINS = setOf(
             "co.uk", "org.uk", "ac.uk", "gov.uk", "co.in", "org.in", "net.in", "gov.in",
             "nic.in", "ac.in", "edu.in", "com.au", "net.au", "org.au", "gov.au",
             "co.jp", "ne.jp", "or.jp", "ac.jp", "com.br", "com.cn", "org.cn", "net.cn",
@@ -690,6 +690,7 @@ object FilterListParser {
         if (optionsPart.contains("badfilter") || optionsPart.contains("removeparam") || optionsPart.contains("csp=")) return
 
         var isThirdParty = false
+        var isFirstPartyOnly = false
         var isPopup = false
         var hasDocumentOrAll = false
         var hasUnsupportedModifier = false
@@ -709,22 +710,23 @@ object FilterListParser {
                         opt.startsWith("redirect=") || opt.startsWith("redirect-rule=") ||
                         opt.startsWith("rewrite=") || opt.startsWith("header=") ||
                         opt.startsWith("replace=") || opt.startsWith("urltransform=") ||
-                        opt.startsWith("to=") || opt.startsWith("from=") ||
+                        opt.startsWith("to=") ||
                         opt.startsWith("method=") || opt.startsWith("denyallow=") ||
                         opt.startsWith("permissions=") ||
                         opt == "empty" || opt == "mp4" ||
-                        opt == "ping" || opt == "websocket" ||
+                        opt == "websocket" ||
                         opt == "inline-script" || opt == "inline-font" -> {
                         hasUnsupportedModifier = true
                     }
                     opt == "third-party" || opt == "3p" -> isThirdParty = true
+                    opt == "~third-party" || opt == "~3p" || opt == "first-party" || opt == "1p" -> isFirstPartyOnly = true
                     opt == "popup" || opt == "popunder" -> isPopup = true
                     opt == "document" || opt == "doc" || opt == "all" -> hasDocumentOrAll = true
                     opt == "script" -> {
                         hasExplicitType = true
                         typeMask = typeMask or BlockerResourceType.SCRIPT.mask
                     }
-                    opt == "xmlhttprequest" || opt == "xhr" || opt == "fetch" -> {
+                    opt == "xmlhttprequest" || opt == "xhr" || opt == "fetch" || opt == "ping" -> {
                         hasExplicitType = true
                         typeMask = typeMask or BlockerResourceType.XHR.mask
                     }
@@ -740,8 +742,13 @@ object FilterListParser {
                         hasExplicitType = true
                         typeMask = typeMask or BlockerResourceType.SUBDOCUMENT.mask
                     }
-                    opt.startsWith("domain=") -> {
-                        opt.removePrefix("domain=").split('|').forEach { d ->
+                    opt.startsWith("domain=") || opt.startsWith("from=") -> {
+                        val rawDomains = if (opt.startsWith("from=")) {
+                            opt.removePrefix("from=")
+                        } else {
+                            opt.removePrefix("domain=")
+                        }
+                        rawDomains.split('|').forEach { d ->
                             if (d.startsWith("~")) {
                                 ParsedFilterBucket.normalizeDomain(d.removePrefix("~"))?.let { excludeDomains.add(it) }
                             } else {
@@ -819,15 +826,36 @@ object FilterListParser {
             }
         }
 
+        // Single-pipe scheme-anchored rules (e.g. |https://ads.example/script.js or |http://ad.example/)
+        if (patternPart.startsWith("|") && !patternPart.startsWith("||")) {
+            val anchored = patternPart.removePrefix("|").replace("^", "").replace("*", "").trim().lowercase(Locale.US)
+            if ((anchored.startsWith("http://") || anchored.startsWith("https://")) && anchored.length >= 12) {
+                bucket.addStructuredSubstringRule(
+                    SubstringRule(
+                        pattern = anchored,
+                        thirdPartyOnly = isThirdParty,
+                        typeMask = effectiveMask,
+                        includeDomains = includeDomains,
+                        excludeDomains = excludeDomains,
+                        isPopup = isPopup
+                    )
+                )
+            }
+            return
+        }
+
         // Generic URL path/substring rule (e.g. /pagead/*, /adservice., /gtag/js)
         if (!patternPart.startsWith("|")) {
             val clean = patternPart.replace("^", "").replace("*", "").trim().lowercase(Locale.US)
             val minLen = if (clean.startsWith("/")) 7 else 8
             if (clean.length >= minLen && (clean.contains('/') || clean.contains('.'))) {
+                val forceThirdParty = !isFirstPartyOnly &&
+                    clean.startsWith("/") &&
+                    UNAMBIGUOUS_FIRST_PARTY_AD_PATHS.none { clean.startsWith(it) }
                 bucket.addStructuredSubstringRule(
                     SubstringRule(
                         pattern = clean,
-                        thirdPartyOnly = isThirdParty || clean.startsWith("/"),
+                        thirdPartyOnly = isThirdParty || forceThirdParty,
                         typeMask = effectiveMask,
                         includeDomains = includeDomains,
                         excludeDomains = excludeDomains,
@@ -837,6 +865,24 @@ object FilterListParser {
             }
         }
     }
+
+    private val UNAMBIGUOUS_FIRST_PARTY_AD_PATHS = listOf(
+        "/pagead/",
+        "/adsbygoogle",
+        "/gpt/pubads_impl",
+        "/pubads_impl",
+        "/show_ads.js",
+        "/adservice.",
+        "/adserver/",
+        "/banner_ads/",
+        "/ads/prebid",
+        "/partner-taboola-",
+        "/taboola-footer",
+        "/adblock-detect",
+        "/popunder",
+        "/pop_under",
+        "/pop-under"
+    )
 
     private val WHITESPACE_REGEX = Regex("\\s+")
     private val PLAIN_DOMAIN_REGEX = Regex("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$")
@@ -937,7 +983,13 @@ object FilterListParser {
         val lastDot = host.lastIndexOf('.')
         if (lastDot <= 0) return 0
         val prevDot = host.lastIndexOf('.', lastDot - 1)
-        return if (prevDot < 0) 0 else prevDot + 1
+        if (prevDot < 0) return 0
+        val twoLabelSuffix = host.substring(prevDot + 1).lowercase(Locale.US)
+        if (twoLabelSuffix in ParsedFilterBucket.PUBLIC_SECOND_LEVEL_DOMAINS) {
+            val thirdDot = host.lastIndexOf('.', prevDot - 1)
+            return if (thirdDot < 0) 0 else thirdDot + 1
+        }
+        return prevDot + 1
     }
 }
 
@@ -1333,7 +1385,30 @@ object BuiltInBaselineFilters {
                     "improvedigital.com",
                     "adtech.de",
                     "adtechus.com",
-                    "adtrafficquality.google"
+                    "adtrafficquality.google",
+                    // Additional curated EasyList / AdGuard / uBlock core exchanges & verification
+                    "equativ.com",
+                    "sascdn.com",
+                    "doubleverify.com",
+                    "adsafeprotected.com",
+                    "iasds01.com",
+                    "onetag-sys.com",
+                    "nextmillennium.io",
+                    "risecodes.com",
+                    "kueezrtb.com",
+                    "missena.io",
+                    "publift.com",
+                    "fuseplatform.net",
+                    "htlbid.com",
+                    "nitropay.com",
+                    "cafemedia.com",
+                    "refinery89.com",
+                    "yieldlift.com",
+                    "adplay.io",
+                    "andbeyond.media",
+                    "confiant-integrations.net",
+                    "geoedge.be",
+                    "ad-score.com"
                 )
                 // Additional native, content-recommendation, and publisher networks (Normal: 90%–95%)
                 val normalExtraAdDomains = listOf(
@@ -1376,7 +1451,35 @@ object BuiltInBaselineFilters {
                     "chitika.com",
                     "infolinks.com",
                     "kontera.com",
-                    "vibrantmedia.com"
+                    "vibrantmedia.com",
+                    // Additional curated EasyList / AdGuard publisher, native, anti-adblock & regional networks
+                    "ezodn.com",
+                    "aditude.io",
+                    "aditude.cloud",
+                    "dianomi.com",
+                    "playbuzz.com",
+                    "ex.co",
+                    "minute.ly",
+                    "vidazoo.com",
+                    "adtarget.com",
+                    "adsterra.com",
+                    "colombiaonline.com",
+                    "clmbtech.com",
+                    "tilanalytics.com",
+                    "jioads.akamaized.net",
+                    "mercury.akamaized.net",
+                    "izooto.com",
+                    "webpushs.com",
+                    "pushcrew.com",
+                    "pushnami.com",
+                    "blockthrough.com",
+                    "getadmiral.com",
+                    "admiral.com",
+                    "adligature.com",
+                    "clean.gg",
+                    "buysellads.net",
+                    "carbonads.net",
+                    "bsa-optimize.com"
                 )
                 // Aggressive CPM, popunder, streaming & regional networks (High: 95%–99%)
                 val highExtraAdDomains = listOf(
@@ -1441,32 +1544,99 @@ object BuiltInBaselineFilters {
                     "unruly.co",
                     "vdo.ai",
                     "yieldbird.com",
-                    "zemanta.net"
+                    "zemanta.net",
+                    // Rotating Adsterra / Monetag / Propeller / ExoClick / push / streaming ad domains
+                    "highcpmgate.com",
+                    "highcpmrevenuenetwork.com",
+                    "highrevenuegate.com",
+                    "effectivecpmrate.com",
+                    "revenuecpmgate.com",
+                    "cpmrevenuegate.com",
+                    "profitabledisplaynetwork.com",
+                    "profitablegatecpm.com",
+                    "highperformancecpmgate.com",
+                    "profitableratecpmnetwork.com",
+                    "profitablecreativeformat.com",
+                    "effectiveperformanceformat.com",
+                    "topqualitylink.com",
+                    "gizokraijaw.net",
+                    "dolohen.com",
+                    "al5sm.com",
+                    "nap5k.com",
+                    "groleegni.net",
+                    "propu.sh",
+                    "pushwhy.com",
+                    "d3iz6lralvg779.cloudfront.net",
+                    "onclkds.com",
+                    "onclickperformance.com",
+                    "onclickmax.com",
+                    "onclicksuper.com",
+                    "onclickalgo.com",
+                    "pemsrv.com",
+                    "exoclick.com",
+                    "adcash.com",
+                    "adoperator.com",
+                    "clickadu.com",
+                    "hilltopads.net",
+                    "hilltopads.com",
+                    "popads.net",
+                    "popcash.net",
+                    "propellerads.com",
+                    "in-page-push.com",
+                    "pushame.com",
+                    "notifpush.com",
+                    "juicyads.com",
+                    "trafficjunky.net",
+                    "adsterra.net"
                 )
 
                 val liteUrlPatterns = listOf(
                     "/pagead/",
+                    "/pagead/managed/js/",
                     "/ads/prebid",
                     "/adserver/",
                     "/banner_ads/",
                     "/gpt.js",
+                    "/gpt/pubads_impl",
                     "/pubads_impl",
                     "/adsbygoogle",
                     "/show_ads.js",
-                    "/adservice."
+                    "/adservice.",
+                    "/safeframe/",
+                    "/gampad/ads",
+                    "/pcs/activeview",
+                    "s.yimg.com/rq/darla"
                 )
                 val normalExtraUrlPatterns = listOf(
                     "/prebid.js",
+                    "/prebid-",
+                    "/pbjs",
+                    "/openrtb",
+                    "/hbopenbid",
                     "/header-bidding",
+                    "/admanager/",
+                    "/adsense/",
                     "/native-ad",
+                    "/nativeads/",
                     "/sponsor-widget",
+                    "/sponsor_",
+                    "/sponsored_",
                     "/in-article-ad",
                     "/sticky-ad",
                     "/outstream",
-                    "/instream/ad_status.js"
+                    "/instream/ad_status.js",
+                    "/ads_iframe",
+                    "/adframe",
+                    "/dfp/",
+                    "/adunit/",
+                    "/ad-unit/",
+                    "/banner-ad"
                 )
                 val highExtraUrlPatterns = listOf(
                     "/popunder",
+                    "/pop_under",
+                    "/pop-under",
+                    "/aclib",
                     "/adblock-detect",
                     "/anti-adblock",
                     "/blockadblock",
@@ -1476,20 +1646,47 @@ object BuiltInBaselineFilters {
                     "/invoke.js",
                     "/interstitial",
                     "/floating-ad",
-                    "/ad-banner/"
+                    "/ad-banner/",
+                    "/adclick",
+                    "/adserve",
+                    "/adview",
+                    "/adv.js",
+                    "/ads.php",
+                    "/ad.php",
+                    "/ads.json",
+                    "/directlink",
+                    "/smartlink",
+                    "/in-page-push",
+                    "/ad-slot"
                 )
 
                 val liteSelectors = listOf(
                     "ins.adsbygoogle",
                     ".adsbygoogle",
                     "[data-ad-slot]",
+                    "[data-ad-client]",
+                    "[data-ad-unit]",
+                    "[data-google-query-id]",
                     "[id^=\"div-gpt-ad\"]",
+                    "[id^=\"google_ads_iframe\"]",
+                    "iframe[id^=\"aswift_\"]",
+                    "iframe[src*=\"googlesyndication\"]",
+                    "iframe[src*=\"doubleclick\"]",
+                    "iframe[src*=\"safeframe\"]",
+                    "[aria-label=\"Advertisement\"]",
+                    "amp-ad",
+                    "amp-sticky-ad",
+                    "amp-auto-ads",
                     ".ad-banner",
                     ".advertisement",
                     ".ad-container",
                     ".ad-slot",
                     ".ad-unit",
-                    ".sponsored-ad"
+                    ".sponsored-ad",
+                    ".adsbox",
+                    ".ad-placeholder",
+                    ".ad-label",
+                    ".ad-section"
                 )
                 val normalExtraSelectors = listOf(
                     ".ad-wrapper",
@@ -1498,31 +1695,68 @@ object BuiltInBaselineFilters {
                     ".ad-sidebar",
                     ".sticky-ad",
                     ".taboola-widget",
+                    ".taboola-placeholder",
+                    ".trc_related_container",
+                    ".trc_rbox_container",
                     ".mgid-widget",
+                    ".mgid-container",
                     ".outbrain-widget",
+                    ".OUTBRAIN",
+                    ".ob-widget",
                     ".revcontent-widget",
-                    ".native-ad"
+                    ".native-ad",
+                    "amp-embed[type=\"outbrain\"]",
+                    "amp-embed[type=\"taboola\"]",
+                    "amp-embed[type=\"mgid\"]",
+                    "amp-embed[type=\"revcontent\"]",
+                    ".ad-slot-wrapper",
+                    ".ad-leaderboard-wrap",
+                    ".sponsored-post",
+                    ".sponsored-card",
+                    ".dfp-ad",
+                    ".gpt-ad",
+                    ".adhesion-ad",
+                    ".adthrive-ad",
+                    ".mediavine-ad",
+                    ".ezoic-ad"
                 )
                 val highExtraSelectors = listOf(
                     ".interstitial-ad",
+                    ".ad-interstitial",
                     ".floating-ad",
                     ".anchor-ad",
                     ".bottom-ad",
                     ".top-ad-banner",
+                    ".sticky-bottom-ad",
+                    ".sticky-footer-ad",
+                    ".mobile-sticky-ad",
+                    ".in-content-ad",
+                    ".between-post-ad",
+                    ".mid-article-ad",
                     ".sponsored-content",
                     ".adskeeper-widget",
-                    ".video-ad-overlay"
+                    ".video-ad-overlay",
+                    ".pop-under-overlay",
+                    "iframe[src*=\"adsterra\"]",
+                    "iframe[src*=\"exoclick\"]",
+                    "iframe[src*=\"magsrv\"]",
+                    "iframe[src*=\"realsrv\"]",
+                    "iframe[src*=\"pemsrv\"]",
+                    "iframe[src*=\"effectivegatecpm\"]",
+                    "iframe[src*=\"highperformanceformat\"]",
+                    "iframe[src*=\"profitableratecpm\"]",
+                    "iframe[src*=\"mgid\"]",
+                    "iframe[src*=\"revcontent\"]",
+                    "iframe[src*=\"propellerads\"]",
+                    "iframe[src*=\"monetag\"]",
+                    "iframe[src*=\"hilltopads\"]"
                 )
 
                 when (adMode) {
                     AdBlockerMode.LITE -> {
-                        // Diamond Ads Lite (85%–90% ads): Core, SSP, header-bidding & mobile ad networks
+                        // Diamond Ads Lite (85%–90% ads): Core, SSP, header-bidding & mobile ad networks + first-party unambiguous ad endpoints
                         liteAdDomains.forEach { bucket.addDomainRule(it, thirdPartyOnly = true) }
-                        liteUrlPatterns.forEach {
-                            bucket.addStructuredSubstringRule(
-                                SubstringRule(pattern = it, thirdPartyOnly = true)
-                            )
-                        }
+                        liteUrlPatterns.forEach { bucket.addUrlSubstring(it) }
                         liteSelectors.forEach { bucket.addCosmeticSelector(it) }
                     }
 
@@ -1548,7 +1782,7 @@ object BuiltInBaselineFilters {
                             bucket.addUrlSubstring(it)
                         }
                         highExtraUrlPatterns.forEach {
-                            if (it == "/popunder") {
+                            if (it == "/popunder" || it == "/pop_under" || it == "/pop-under" || it == "/aclib") {
                                 bucket.addUrlSubstring(it)
                             } else {
                                 bucket.addStructuredSubstringRule(
@@ -2252,13 +2486,73 @@ object BuiltInBaselineFilters {
                     "my.rtmark.net",
                     "rtmark.net",
                     "vidoomy.com",
-                    "vidverto.io"
+                    "vidverto.io",
+                    // Modern rotating popunder, smartlink, directlink & in-page-push networks
+                    "highperformancecpm.com",
+                    "highperformancecpmgate.com",
+                    "profitableratecpmnetwork.com",
+                    "profitablecpm.com",
+                    "effectivecpm.com",
+                    "revenuecpmgate.com",
+                    "cpmrevenue.com",
+                    "adsterra.biz",
+                    "adsterratech.com",
+                    "socialbar.net",
+                    "pemsrv.com",
+                    "a.pemsrv.com",
+                    "s.pemsrv.com",
+                    "syndication.pemsrv.com",
+                    "onclickrev.com",
+                    "onclk.net",
+                    "onclck.com",
+                    "onclckvd.com",
+                    "propush.me",
+                    "propu.sh",
+                    "pushsdk.net",
+                    "inpagepush.com",
+                    "realpush.media",
+                    "pushnotifications.click",
+                    "push-notifications.net",
+                    "notification-push.com",
+                    "webpush.cc",
+                    "al5sm.com",
+                    "groleegni.net",
+                    "vemtouten.com",
+                    "pertawee.net",
+                    "thaudray.com",
+                    "whoursie.com",
+                    "otieu.com",
+                    "quge5.com",
+                    "pampopholf.com",
+                    "boudja.com",
+                    "clkrev.com",
+                    "clksite.com",
+                    "clkmr.com",
+                    "clkmon.com",
+                    "clickmen.com",
+                    "clicksor.com",
+                    "admaven.net",
+                    "ad-maven.net",
+                    "ad-maven.org",
+                    "go.xlirdr.com",
+                    "go.xlivrdr.com",
+                    "go.xlviiirdr.com",
+                    "go.xlviirdr.com",
+                    "go.mxbtr.com",
+                    "go.rmhfrtnd.com",
+                    "go.bbrdbr.com",
+                    "go.mnaspm.com",
+                    "go.zybrdr.com",
+                    "d3iz6lralvg77g.cloudfront.net"
                 )
                 val highTierAdOnlySubresources = setOf(
                     "effectivegatecpm.com",
                     "highperformanceformat.com",
                     "topcreativeformat.com",
                     "profitableratecpm.com",
+                    "highperformancecpm.com",
+                    "highperformancecpmgate.com",
+                    "profitableratecpmnetwork.com",
                     "monetag.com",
                     "onclickmega.com",
                     "wayfarerorthodox.com"
@@ -2271,18 +2565,48 @@ object BuiltInBaselineFilters {
                 }
                 listOf(
                     "/popunder",
+                    "/pop-under",
+                    "/pop_under",
+                    "/popunder.js",
+                    "/popunder.min.js",
                     "/popup.js",
+                    "/popup.min.js",
                     "/pop.js",
+                    "/pop.min.js",
+                    "/pop.php",
                     "/popads",
                     "/popcash",
+                    "/popclick",
+                    "/popscript",
+                    "/pop-script",
+                    "/pop/invoke.js",
+                    "/script/pop",
+                    "/ad/pop",
+                    "/ads/pop",
+                    "/clickunder",
+                    "/click-under",
                     "/clickadu",
                     "/afu.php",
                     "/jump/next.php",
                     "/click?zoneid=",
+                    "/click?z=",
                     "/r?zoneid=",
+                    "/r?z=",
                     "/serve?zoneid=",
                     "/direct?zoneid=",
-                    "/out?zone="
+                    "/out?zone=",
+                    "/p.php?z=",
+                    "/go.php?z=",
+                    "/smartlink",
+                    "/directlink",
+                    "/inpagepush",
+                    "/in-page-push",
+                    "/push-notification.js",
+                    "/sw-check-permissions",
+                    "?popunder=",
+                    "&popunder=",
+                    "?pop=1",
+                    "&pop=1"
                 ).forEach { bucket.addUrlSubstring(it, isPopup = true) }
                 listOf(
                     ".cookie-banner",

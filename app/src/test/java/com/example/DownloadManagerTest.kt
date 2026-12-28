@@ -613,6 +613,143 @@ class DownloadManagerTest {
         }
     }
 
+    @Test
+    fun `default download request omits Origin and fallback order covers browser nav and referer stripping`() {
+        val req = BrowserDownloadManager.buildDownloadHttpRequest(
+            url = "https://cdn.groovy.monster/download/sample.mp4",
+            userAgent = "TestBrowser/1.0",
+            referer = "https://animetoonhindi.com/cdn/lipt/ep1",
+            cookies = "sid=abc123"
+        )
+        assertEquals("https://animetoonhindi.com/cdn/lipt/ep1", req.header("Referer"))
+        assertEquals(null, req.header("Origin"))
+        assertEquals("sid=abc123", req.header("Cookie"))
+
+        val order = BrowserDownloadManager.buildDownloadHeaderFallbackOrder(
+            referer = "https://animetoonhindi.com/cdn/lipt/ep1",
+            hasCookies = true
+        )
+        assertTrue(order.size >= 4)
+        assertFalse("First attempt must not include Origin", order.first().includeOrigin)
+        assertTrue("First attempt must keep Referer", order.first().includeReferer)
+        assertTrue("Order must include browser navigation headers", order.any { it.useBrowserNavigationHeaders })
+        assertTrue("Order must include dropping Referer", order.any { !it.includeReferer })
+        assertTrue("Order must include pairing Origin as fallback", order.any { it.includeOrigin && it.includeReferer })
+        assertTrue("Order must include dropping cookies as fallback", order.any { !it.includeCookies })
+        assertEquals(order.size, order.distinct().size)
+
+        val navReq = BrowserDownloadManager.buildDownloadHttpRequest(
+            url = "https://cdn.groovy.monster/download/sample.mp4",
+            userAgent = "TestBrowser/1.0",
+            referer = "https://animetoonhindi.com/cdn/lipt/ep1",
+            cookies = "sid=abc123",
+            headerProfile = order.first { it.useBrowserNavigationHeaders && it.includeReferer }
+        )
+        assertEquals("cross-site", navReq.header("Sec-Fetch-Site"))
+        assertEquals("document", navReq.header("Sec-Fetch-Dest"))
+        assertEquals("navigate", navReq.header("Sec-Fetch-Mode"))
+        assertEquals(null, navReq.header("Origin"))
+    }
+
+    @Test
+    fun `download manager recovers from HTTP 403 caused by cross-origin Referer and Range probe`() = runBlocking {
+        val payload = "BlueBoxEpisodePayload-".repeat(64).toByteArray(Charsets.UTF_8)
+        val receivedRequests = java.util.Collections.synchronizedList(mutableListOf<Map<String, String>>())
+        val serverSocket = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
+        val port = serverSocket.localPort
+        val running = java.util.concurrent.atomic.AtomicBoolean(true)
+
+        val serverThread = thread(isDaemon = true) {
+            while (running.get()) {
+                val client = try {
+                    serverSocket.accept()
+                } catch (_: Exception) {
+                    break
+                }
+                thread(isDaemon = true) {
+                    client.use { socket ->
+                        socket.soTimeout = 3000
+                        val reader = socket.getInputStream().bufferedReader(Charsets.US_ASCII)
+                        val headers = mutableMapOf<String, String>()
+                        val requestLine = reader.readLine() ?: return@use
+                        headers["__line"] = requestLine
+                        while (true) {
+                            val line = reader.readLine() ?: break
+                            if (line.isEmpty()) break
+                            val idx = line.indexOf(':')
+                            if (idx > 0) {
+                                headers[line.substring(0, idx).trim().lowercase()] =
+                                    line.substring(idx + 1).trim()
+                            }
+                        }
+                        receivedRequests.add(headers)
+                        val out = socket.getOutputStream()
+                        val hasOrigin = headers.containsKey("origin")
+                        val hasForeignReferer = headers["referer"]?.contains("animetoonhindi.com") == true
+                        val isZeroByteRange = headers["range"] == "bytes=0-0"
+                        if (hasOrigin || hasForeignReferer || isZeroByteRange) {
+                            val body = "Forbidden".toByteArray(Charsets.UTF_8)
+                            out.write(
+                                ("HTTP/1.1 403 Forbidden\r\n" +
+                                    "Content-Type: text/plain\r\n" +
+                                    "Content-Length: ${body.size}\r\n" +
+                                    "Connection: close\r\n\r\n").toByteArray(Charsets.US_ASCII)
+                            )
+                            out.write(body)
+                            out.flush()
+                        } else {
+                            out.write(
+                                ("HTTP/1.1 200 OK\r\n" +
+                                    "Content-Type: video/mp4\r\n" +
+                                    "Content-Length: ${payload.size}\r\n" +
+                                    "Connection: close\r\n\r\n").toByteArray(Charsets.US_ASCII)
+                            )
+                            out.write(payload)
+                            out.flush()
+                        }
+                    }
+                }
+            }
+        }
+
+        val manager = BrowserDownloadManager(context, repository)
+        val fileName = "bluebox_403_recovery.mp4"
+        val dir = BrowserDownloadManager.getDownloadsDirectory(context)
+        try {
+            val queued = manager.enqueueWebDownload(
+                url = "http://127.0.0.1:$port/download/$fileName",
+                userAgent = "TestBrowser/1.0",
+                contentDisposition = null,
+                mimeType = "video/mp4",
+                contentLength = payload.size.toLong(),
+                referer = "https://animetoonhindi.com/cdn/lipt/ep1",
+                overrideFileName = fileName
+            )
+
+            val completed = withTimeout(10_000L) {
+                repository.allDownloads.first { list ->
+                    list.firstOrNull { it.id == queued.id }?.status == DownloadStatus.COMPLETED
+                }.first { it.id == queued.id }
+            }
+
+            val saved = readDownloadedBytes(completed)
+            assertNotNull(saved)
+            assertTrue("Downloaded bytes should match payload after 403 fallback", payload.contentEquals(saved))
+            assertTrue("Server should have seen a rejected attempt before fallback", receivedRequests.size >= 2)
+            assertTrue("No request should have included Origin on default GET fallback before succeeding",
+                receivedRequests.last().containsKey("origin").not()
+            )
+            cleanupDownloadedItem(completed)
+        } finally {
+            running.set(false)
+            manager.release()
+            runCatching { serverSocket.close() }
+            runCatching { serverThread.join(1000L) }
+            File(dir, fileName).delete()
+            File(dir, "$fileName.part").delete()
+        }
+    }
+
     private fun readDownloadedBytes(item: DownloadItem): ByteArray? {
         val parsed = item.localUri?.takeIf { it.isNotBlank() }?.let(Uri::parse)
         if (parsed?.scheme == "content") {

@@ -1949,6 +1949,9 @@ class MainActivity : FragmentActivity() {
                             onSelectStreamOption = { optionId ->
                                 viewModel.selectPendingStreamQuality(optionId)
                             },
+                            onSelectStreamAudio = { audioId ->
+                                viewModel.selectPendingStreamAudio(audioId)
+                            },
                             modifier = Modifier.zIndex(40f)
                         )
                     }

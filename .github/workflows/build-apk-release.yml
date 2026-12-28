@@ -46,6 +46,12 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
 
+      - name: Cache Android SDK 36.1 platform
+        uses: actions/cache@v4
+        with:
+          path: /usr/local/lib/android/sdk/platforms/android-36.1
+          key: android-sdk-platform-36.1-r1
+
       - name: Ensure Android SDK 36 components
         shell: bash
         run: |
@@ -98,8 +104,10 @@ jobs:
           path: ~/.robolectric-deps
           key: robolectric-sdk36-16-robolectric-13921718-i7
 
-      - name: Run unit tests
+      - name: Run unit tests, lint & PR debug build
         timeout-minutes: 15
+        env:
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           ROBO_DIR="$HOME/.robolectric-deps"
           ROBO_REL_DIR="org/robolectric/android-all-instrumented/16-robolectric-13921718-i7"
@@ -118,13 +126,19 @@ jobs:
           fi
           ROBO_ARGS=()
           if [ -s "$ROBO_DIR/$ROBO_JAR" ]; then
-            ln -f "$ROBO_DIR/$ROBO_JAR" "$ROBO_DIR/$ROBO_REL_DIR/$ROBO_JAR" 2>/dev/null || \
-              cp -f "$ROBO_DIR/$ROBO_JAR" "$ROBO_DIR/$ROBO_REL_DIR/$ROBO_JAR"
+            if [ ! -s "$ROBO_DIR/$ROBO_REL_DIR/$ROBO_JAR" ]; then
+              ln -f "$ROBO_DIR/$ROBO_JAR" "$ROBO_DIR/$ROBO_REL_DIR/$ROBO_JAR" 2>/dev/null || \
+                cp -f "$ROBO_DIR/$ROBO_JAR" "$ROBO_DIR/$ROBO_REL_DIR/$ROBO_JAR"
+            fi
             ROBO_ARGS+=("-Drobolectric.offline=true" "-Drobolectric.dependency.dir=$ROBO_DIR")
           fi
+          GRADLE_TASKS=(":app:testDebugUnitTest" ":app:lintDebug")
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            GRADLE_TASKS+=(":app:assembleDebug")
+          fi
           set -o pipefail
-          LOG_FILE="${RUNNER_TEMP:-/tmp}/unit-tests.log"
-          if ! ./gradlew :app:testDebugUnitTest --build-cache --parallel --max-workers=2 --stacktrace --console=plain "${ROBO_ARGS[@]}" 2>&1 | tee "$LOG_FILE"; then
+          LOG_FILE="${RUNNER_TEMP:-/tmp}/verify-build.log"
+          if ! ./gradlew "${GRADLE_TASKS[@]}" --build-cache --parallel --no-daemon --stacktrace --console=plain "${ROBO_ARGS[@]}" 2>&1 | tee "$LOG_FILE"; then
             echo "=== Failed test summary ==="
             if [ -d app/build/test-results/testDebugUnitTest ]; then
               grep -rnE "<failure|<error" app/build/test-results/testDebugUnitTest/ || true
@@ -135,13 +149,6 @@ jobs:
             fi
             exit 1
           fi
-
-      - name: Run Android Lint
-        run: ./gradlew :app:lintDebug --build-cache --parallel --stacktrace --console=plain
-
-      - name: Debug APK build check on Pull Requests
-        if: github.event_name == 'pull_request'
-        run: ./gradlew :app:assembleDebug --build-cache --parallel --stacktrace --console=plain
 
       - name: Upload test reports on failure
         if: failure()
@@ -179,6 +186,12 @@ jobs:
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
+
+      - name: Cache Android SDK 36.1 platform
+        uses: actions/cache@v4
+        with:
+          path: /usr/local/lib/android/sdk/platforms/android-36.1
+          key: android-sdk-platform-36.1-r1
 
       - name: Ensure Android SDK 36 components
         shell: bash
@@ -319,8 +332,8 @@ jobs:
           echo "KEY_PASSWORD=${KEY_PASSWORD}" >> "$GITHUB_ENV"
           echo "signing_mode=github-secret" >> "$GITHUB_OUTPUT"
 
-      - name: Build separate compressed ARMv7, ARMv8 & Universal release APKs
-        run: ./gradlew :app:assembleRelease -PenableAbiSplits=true -PappVersionCode="${APP_VERSION_CODE}" -PappVersionName="${APP_VERSION_NAME}" --build-cache --parallel --max-workers=2 --stacktrace --console=plain
+      - name: Build separate ARMv7, ARMv8 & Universal release APKs (necessary compression only)
+        run: ./gradlew :app:assembleRelease -PenableAbiSplits=true -PappVersionCode="${APP_VERSION_CODE}" -PappVersionName="${APP_VERSION_NAME}" --build-cache --parallel --no-daemon --stacktrace --console=plain
 
       - name: Collect and verify ARMv7, ARMv8 & Universal APKs
         id: collect_apks
@@ -363,6 +376,7 @@ jobs:
           path: |
             release-apks/*.apk
             release-apks/checksums.txt
+          compression-level: 0
           if-no-files-found: error
           retention-days: 30
 

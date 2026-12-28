@@ -1219,4 +1219,324 @@ class FeaturePackAndHomeActionsTest {
         composeRule.onNodeWithTag("page_media_section_main").assertIsDisplayed()
         composeRule.onAllNodesWithTag("page_media_section_other").assertCountEquals(0)
     }
+
+    @Test
+    fun `classifyMediaResource extracts all qualities and languages without English or 720p title poisoning`() {
+        val pageTitle = "Download Avengers: Doomsday 2026 Hindi-Tamil-Telugu-English Line Multi Audio V4 HQ-HDTC 720p - 480p - 1080p"
+        val item = PageMediaSniffer.classifyMediaResource(
+            url = "https://stream.example.org/embed/master.m3u8",
+            mimeType = "application/vnd.apple.mpegurl",
+            titleHint = pageTitle
+        )
+        assertNotNull(item)
+        assertEquals(listOf("1080p", "720p", "480p"), item!!.availableQualities)
+        assertEquals("1080p / 720p / 480p", item.qualityLabel)
+        assertEquals("Hindi, Tamil, Telugu, English", item.audioLanguage)
+
+        // URL-specific quality and language take precedence over multi-value page title
+        val urlSpecific = PageMediaSniffer.classifyMediaResource(
+            url = "https://stream.example.org/video/bengali/1080p/index.m3u8",
+            mimeType = "application/vnd.apple.mpegurl",
+            titleHint = pageTitle
+        )
+        assertNotNull(urlSpecific)
+        assertEquals("1080p", urlSpecific!!.qualityLabel)
+        assertEquals("Bengali", urlSpecific.audioLanguage)
+    }
+
+    @Test
+    fun `mergeMediaLists lets manifest metadata overwrite weak title guesses and dedupes language aliases`() {
+        val titleGuess = SniffedMediaItem(
+            url = "https://cdn.example.org/movie/master.m3u8",
+            title = "Download Movie Hindi-Tamil-English 720p - 1080p",
+            kind = SniffedMediaKind.STREAM,
+            qualityLabel = "720p",
+            audioLanguage = "English",
+            availableQualities = listOf("720p"),
+            hasManifestMetadata = false
+        )
+        val manifestResult = SniffedMediaItem(
+            url = "https://cdn.example.org/movie/master.m3u8",
+            title = "Download Movie Hindi-Tamil-English 720p - 1080p",
+            kind = SniffedMediaKind.STREAM,
+            qualityLabel = "1080p / 720p / 480p / 360p (4.5 Mbps)",
+            audioLanguage = "Hindi, English, Bengali, Tamil, Telugu, hi, hin",
+            availableQualities = listOf("1080p", "720p", "480p", "360p"),
+            hasManifestMetadata = true
+        )
+        val merged = PageMediaSniffer.mergeMediaLists(
+            existing = listOf(titleGuess),
+            incoming = listOf(manifestResult)
+        )
+        assertEquals(1, merged.size)
+        val item = merged.first()
+        assertTrue(item.hasManifestMetadata)
+        assertEquals("1080p / 720p / 480p / 360p (4.5 Mbps)", item.qualityLabel)
+        assertEquals(listOf("1080p", "720p", "480p", "360p"), item.availableQualities)
+        assertEquals("Hindi, English, Bengali, Tamil, Telugu", item.audioLanguage)
+
+        // PageMediaSheet renders all qualities and languages for the upgraded item
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.LIGHT) {
+                PageMediaSheet(
+                    host = "vegamovies34.co.in",
+                    items = listOf(item),
+                    onRescan = {},
+                    onDownloadItem = {},
+                    onOpenInNewTab = {},
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Quality: 1080p / 720p / 480p / 360p (4.5 Mbps)").assertIsDisplayed()
+        composeRule.onNodeWithText("Audio: Hindi, English, Bengali, Tamil, Telugu").assertIsDisplayed()
+    }
+
+    @Test
+    fun `stream download popup shows audio language chips and updates selected audio across qualities`() {
+        val audioOptions = listOf(
+            com.example.model.StreamAudioOption("aud_hi", "Hindi", "hi", "https://cdn.example.org/a_hi.m3u8", isDefault = true),
+            com.example.model.StreamAudioOption("aud_en", "English", "en", "https://cdn.example.org/a_en.m3u8"),
+            com.example.model.StreamAudioOption("aud_bn", "Bengali", "bn", "https://cdn.example.org/a_bn.m3u8")
+        )
+        val qualityOptions = listOf(
+            com.example.model.StreamQualityOption(
+                id = "q_1080",
+                label = "1080p",
+                subtitle = "4.5 Mbps",
+                height = 1080,
+                bandwidth = 4_500_000L,
+                variantUrl = "https://cdn.example.org/1080.m3u8",
+                audioLabel = "Hindi",
+                audioOptions = audioOptions,
+                selectedAudioOption = audioOptions.first()
+            ),
+            com.example.model.StreamQualityOption(
+                id = "q_720",
+                label = "720p",
+                subtitle = "2.2 Mbps",
+                height = 720,
+                bandwidth = 2_200_000L,
+                variantUrl = "https://cdn.example.org/720.m3u8",
+                audioLabel = "Hindi",
+                audioOptions = audioOptions,
+                selectedAudioOption = audioOptions.first()
+            )
+        )
+        var pickedAudioId: String? = null
+        val req = com.example.model.PendingDownloadRequest(
+            id = "stream-multi-lang",
+            url = "https://cdn.example.org/master.m3u8",
+            fileName = "movie.mp4",
+            mimeType = "video/mp4",
+            isStreamConversion = true,
+            streamQualityOptions = qualityOptions,
+            selectedStreamOptionId = "q_1080",
+            selectedAudioOptionId = "aud_hi"
+        )
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.LIGHT) {
+                com.example.ui.components.AskForDownloadSheet(
+                    request = req,
+                    selectedLocationLabel = "Downloads",
+                    selectedDirectoryType = android.os.Environment.DIRECTORY_DOWNLOADS,
+                    isCustomTreeSelected = false,
+                    onSelectPresetLocation = {},
+                    onChooseCustomFolder = {},
+                    onCancel = {},
+                    onDownload = {},
+                    onSelectStreamAudio = { pickedAudioId = it }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("ask_download_audio_row").assertIsDisplayed()
+        composeRule.onNodeWithTag("ask_download_audio_aud_bn").performClick()
+        composeRule.waitForIdle()
+        assertEquals("aud_bn", pickedAudioId)
+        composeRule.onAllNodesWithText("Bengali").assertCountEquals(3) // chip + 2 quality rows
+    }
+
+    @Test
+    fun `anikototv megaplay preserves multi quality list and dedupes variant playlists`() {
+        val domItems = PageMediaSniffer.parseDomMediaJson(
+            """
+            [
+              {
+                "url": "https://megaplay.example/videos/197257/master.m3u8",
+                "kind": "stream",
+                "title": "File 197257 - MegaPlay",
+                "mime": "application/vnd.apple.mpegurl",
+                "refererUrl": "https://megaplay.example/embed/197257",
+                "quality": "1080p / 720p / 360p",
+                "availableQualities": ["1080p", "720p", "360p"],
+                "hasManifestMetadata": true,
+                "durationSeconds": 1420.5,
+                "isVariantPlaylist": false
+              }
+            ]
+            """.trimIndent()
+        )
+        assertEquals(1, domItems.size)
+        assertEquals("1080p / 720p / 360p", domItems.first().qualityLabel)
+        assertEquals(listOf("1080p", "720p", "360p"), domItems.first().availableQualities)
+        assertTrue(domItems.first().hasManifestMetadata)
+        assertEquals(1420.5, domItems.first().durationSeconds, 0.01)
+
+        // Vague "720p (HD)" must be replaced by real resolutions like "1080p" or multi-quality manifest labels
+        val vagueItem = SniffedMediaItem(
+            url = "https://megaplay.example/videos/197257/master.m3u8",
+            title = "File 197257 - MegaPlay",
+            kind = SniffedMediaKind.STREAM,
+            refererUrl = "https://megaplay.example/embed/197257",
+            qualityLabel = "720p (HD)",
+            isVariantPlaylist = false
+        )
+        val realSingle = SniffedMediaItem(
+            url = "https://megaplay.example/videos/197257/master.m3u8",
+            title = "File 197257 - MegaPlay",
+            kind = SniffedMediaKind.STREAM,
+            refererUrl = "https://megaplay.example/embed/197257",
+            qualityLabel = "1080p",
+            isVariantPlaylist = false
+        )
+        val upgradedSingle = PageMediaSniffer.mergeMediaLists(listOf(vagueItem), listOf(realSingle))
+        assertEquals("1080p", upgradedSingle.first().qualityLabel)
+
+        val masterWithManifest = domItems.first()
+        val subDirVariant = SniffedMediaItem(
+            url = "https://megaplay.example/videos/197257/720p/index.m3u8",
+            title = "File 197257 - MegaPlay",
+            kind = SniffedMediaKind.STREAM,
+            refererUrl = "https://megaplay.example/embed/197257",
+            qualityLabel = "720p (HD)",
+            isVariantPlaylist = true
+        )
+        val differentHostSameEmbedVariant = SniffedMediaItem(
+            url = "https://mirror-cdn.example/edge/720/playlist.m3u8",
+            title = "File 197257 - MegaPlay",
+            kind = SniffedMediaKind.STREAM,
+            refererUrl = "https://megaplay.example/embed/197257",
+            qualityLabel = "720p (HD)",
+            isVariantPlaylist = true
+        )
+        val differentVideoSameHostVariant = SniffedMediaItem(
+            url = "https://megaplay.example/videos/197258/720p/index.m3u8",
+            title = "File 197258 - MegaPlay",
+            kind = SniffedMediaKind.STREAM,
+            refererUrl = "https://megaplay.example/embed/197258",
+            qualityLabel = "720p",
+            isVariantPlaylist = true
+        )
+
+        val deduped = PageMediaSniffer.mergeMediaLists(
+            existing = listOf(vagueItem),
+            incoming = listOf(masterWithManifest, subDirVariant, differentHostSameEmbedVariant, differentVideoSameHostVariant)
+        )
+        val urls = deduped.map { it.url }
+        assertTrue(masterWithManifest.url in urls)
+        assertFalse("Subdirectory variant must dedupe against master", subDirVariant.url in urls)
+        assertFalse("Same-embed variant sharing referer and title must dedupe against master", differentHostSameEmbedVariant.url in urls)
+        assertTrue("Different episode/title variant must be kept", differentVideoSameHostVariant.url in urls)
+        assertEquals("1080p / 720p / 360p", deduped.first { it.url == masterWithManifest.url }.qualityLabel)
+
+        val mediaOnlyPlaylist = """
+            #EXTM3U
+            #EXT-X-TARGETDURATION:6
+            #EXTINF:6.0,
+            seg_001.ts
+            #EXTINF:6.0,
+            seg_002.ts
+            #EXT-X-ENDLIST
+        """.trimIndent()
+        assertTrue(PageMediaSniffer.parseHlsMasterManifest(mediaOnlyPlaylist).isMediaPlaylistOnly)
+
+        val masterPlaylist = """
+            #EXTM3U
+            #EXT-X-STREAM-INF:BANDWIDTH=3200000,RESOLUTION=1920x1080
+            1080p/index.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=1500000,RESOLUTION=1280x720
+            720p/index.m3u8
+        """.trimIndent()
+        assertFalse(PageMediaSniffer.parseHlsMasterManifest(masterPlaylist).isMediaPlaylistOnly)
+    }
+
+    @Test
+    fun `toono blue box menu regex parses FHD SD Auto and mergeMediaLists collapses 3 duplicate embed streams`() {
+        val js = PageMediaSniffer.buildDomMediaExtractJs()
+        // Verify the JS quality menu regex matches FHD, HD, SD, and "• Auto 360P SD"
+        val regexMatch = Regex("""var qualRe = /(.+?)/i;""").find(js)
+        assertNotNull("Expected qualRe inside buildDomMediaExtractJs()", regexMatch)
+        val qualRegex = Regex(regexMatch!!.groupValues[1], RegexOption.IGNORE_CASE)
+        listOf("• Auto 360P SD", "1080P FHD", "720P HD", "360P SD").forEach { label ->
+            val m = qualRegex.find(label)
+            assertNotNull("qualRe must match player menu label '$label'", m)
+        }
+
+        // Case 1: 3 HLS playlists from same embed where isVariantPlaylist=false and hasManifestMetadata=false
+        val master = SniffedMediaItem(
+            url = "https://stream.rareanimes.example/ep/blue-box-2x1/master.m3u8",
+            title = "Embed Blue Box S02E01 [RareToonsIndia] | RareAnimes",
+            kind = SniffedMediaKind.STREAM,
+            refererUrl = "https://toono.app/episode/blue-box-2x1/",
+            qualityLabel = "1080p / 720p / 360p",
+            availableQualities = listOf("1080p", "720p", "360p"),
+            isLiveStream = true,
+            isVariantPlaylist = false,
+            hasManifestMetadata = false
+        )
+        val variantIndex = SniffedMediaItem(
+            url = "https://stream.rareanimes.example/ep/blue-box-2x1/index-v1-a1.m3u8",
+            title = "Embed Blue Box S02E01 [RareToonsIndia] | RareAnimes",
+            kind = SniffedMediaKind.STREAM,
+            refererUrl = "https://toono.app/episode/blue-box-2x1/",
+            isLiveStream = true,
+            isVariantPlaylist = false,
+            hasManifestMetadata = false
+        )
+        val variant360 = SniffedMediaItem(
+            url = "https://stream.rareanimes.example/ep/blue-box-2x1/360p/index.m3u8",
+            title = "Embed Blue Box S02E01 [RareToonsIndia] | RareAnimes",
+            kind = SniffedMediaKind.STREAM,
+            refererUrl = "https://toono.app/episode/blue-box-2x1/",
+            isLiveStream = true,
+            isVariantPlaylist = false,
+            hasManifestMetadata = false
+        )
+        val otherEpisode = SniffedMediaItem(
+            url = "https://stream.rareanimes.example/ep/blue-box-2x2/master.m3u8",
+            title = "Embed Blue Box S02E02 [RareToonsIndia] | RareAnimes",
+            kind = SniffedMediaKind.STREAM,
+            refererUrl = "https://toono.app/episode/blue-box-2x2/",
+            isLiveStream = true,
+            isVariantPlaylist = false,
+            hasManifestMetadata = false
+        )
+        val collapsed = PageMediaSniffer.mergeMediaLists(
+            existing = emptyList(),
+            incoming = listOf(master, variantIndex, variant360, otherEpisode)
+        )
+        assertEquals(2, collapsed.size)
+        assertEquals(master.url, collapsed.first().url)
+        assertEquals("1080p / 720p / 360p", collapsed.first().qualityLabel)
+        assertTrue(collapsed.any { it.url == otherEpisode.url })
+
+        // Case 2: 3 unverified streams in the exact same embed folder with blank/Auto quality collapse to 1
+        val dup1 = SniffedMediaItem(
+            url = "https://cdn.toono.example/s2e1/a.m3u8",
+            title = "Embed Blue Box S02E01 [RareToonsIndia] | RareAnimes",
+            kind = SniffedMediaKind.STREAM,
+            refererUrl = "https://toono.app/episode/blue-box-2x1/",
+            isLiveStream = true,
+            detectedAtMs = 100L
+        )
+        val dup2 = dup1.copy(url = "https://cdn.toono.example/s2e1/b.m3u8", detectedAtMs = 200L)
+        val dup3 = dup1.copy(url = "https://cdn.toono.example/s2e1/c.m3u8", detectedAtMs = 300L)
+        val dedupedAuto = PageMediaSniffer.mergeMediaLists(emptyList(), listOf(dup1, dup2, dup3))
+        assertEquals(1, dedupedAuto.size)
+        assertEquals(dup3.url, dedupedAuto.first().url)
+    }
 }
+
+

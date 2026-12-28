@@ -409,6 +409,59 @@ class DesktopAndTabPreviewTest {
     }
 
     @Test
+    @Config(qualifiers = "w360dp-h800dp-mdpi")
+    fun `closed tabs list panel height is reduced by 30 percent from above`() {
+        val manyClosed = (1..25).map { idx ->
+            ClosedTabEntry(
+                tab = BrowserTab(
+                    id = "closed-$idx",
+                    title = "Site $idx",
+                    url = "https://site$idx.example.com",
+                    isHome = false
+                ),
+                closedAtMillis = 1000L + idx
+            )
+        }
+
+        composeTestRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.DARK) {
+                Box(modifier = Modifier.width(360.dp).height(800.dp)) {
+                    TabsBottomSheet(
+                        tabs = listOf(BrowserTab(id = "home", title = "Home", url = "", isHome = true)),
+                        incognitoTabs = emptyList(),
+                        isIncognitoMode = false,
+                        activeTabId = "home",
+                        onSelectTab = {},
+                        onCloseTab = {},
+                        onNewTab = {},
+                        onToggleIncognito = {},
+                        onUndoCloseTab = {},
+                        onDismiss = {},
+                        closedTabs = manyClosed
+                    )
+                }
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("tab_menu_undo_btn").performClick()
+        composeTestRule.waitForIdle()
+
+        val panelBounds = composeTestRule.onNodeWithTag("closed_tabs_list_panel").getUnclippedBoundsInRoot()
+        val panelHeight = (panelBounds.bottom - panelBounds.top).value
+        val expectedMaxHeight = (800f - 88f) * 0.7f
+        assertTrue(
+            "Expected closed tabs panel height ($panelHeight dp) to match ~${expectedMaxHeight} dp (30% shorter from above)",
+            panelHeight in (expectedMaxHeight - 4f)..(expectedMaxHeight + 2f)
+        )
+        assertTrue(
+            "Expected closed tabs panel bottom anchored near toolbar (got ${panelBounds.bottom.value} dp)",
+            panelBounds.bottom.value in 730f..740f
+        )
+    }
+
+
+    @Test
     fun `bottom toolbar shows closed tab undo pill for 3 seconds only and handles undo click`() {
         var undoClicked = false
         var dismissed = false
@@ -562,10 +615,13 @@ class DesktopAndTabPreviewTest {
     }
 
     @Test
-    fun `shouldCapturePreviewAtProgress triggers only at 100 percent with static immediate and dynamic 3s delay`() {
+    fun `shouldCapturePreviewAtProgress triggers only at 100 percent with 1s first and 4s second snapshot rule`() {
         assertEquals(100, SystemWebViewEngine.PREVIEW_CAPTURE_MIN_PROGRESS)
-        assertEquals(0L, SystemWebViewEngine.PREVIEW_CAPTURE_STATIC_DELAY_MS)
-        assertEquals(3_000L, SystemWebViewEngine.PREVIEW_CAPTURE_DELAY_MS)
+        assertEquals(1_000L, SystemWebViewEngine.PREVIEW_CAPTURE_FIRST_DELAY_MS)
+        assertEquals(4_000L, SystemWebViewEngine.PREVIEW_CAPTURE_SECOND_DELAY_MS)
+        assertEquals(350L, SystemWebViewEngine.PREVIEW_CAPTURE_SCROLL_IDLE_MS)
+        assertEquals(1_000L, SystemWebViewEngine.PREVIEW_CAPTURE_STATIC_DELAY_MS)
+        assertEquals(4_000L, SystemWebViewEngine.PREVIEW_CAPTURE_DELAY_MS)
         assertEquals(360, SystemWebViewEngine.PREVIEW_MAX_WIDTH_PX)
         assertEquals(72, SystemWebViewEngine.PREVIEW_JPEG_QUALITY)
 
@@ -577,9 +633,48 @@ class DesktopAndTabPreviewTest {
         assertTrue(SystemWebViewEngine.shouldCapturePreviewAtProgress(100, 99))
         assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(100, 100))
 
-        assertEquals(0L, SystemWebViewEngine.resolvePreviewCaptureDelayMs(isDynamicOrStillLoading = false))
-        assertEquals(3_000L, SystemWebViewEngine.resolvePreviewCaptureDelayMs(isDynamicOrStillLoading = true))
+        assertEquals(1_000L, SystemWebViewEngine.resolvePreviewCaptureDelayMs(isDynamicOrStillLoading = false))
+        assertEquals(4_000L, SystemWebViewEngine.resolvePreviewCaptureDelayMs(isDynamicOrStillLoading = true))
         assertTrue(SystemWebViewEngine.buildPreviewDynamicPageProbeJs().contains("readyState"))
+
+        // 1st snapshot defers only while actively scrolling
+        assertFalse(SystemWebViewEngine.shouldDeferFirstPreviewSnapshot(isCurrentlyScrolling = false))
+        assertTrue(SystemWebViewEngine.shouldDeferFirstPreviewSnapshot(isCurrentlyScrolling = true))
+
+        // 2nd snapshot is skipped if user scrolled before it runs
+        assertFalse(
+            SystemWebViewEngine.shouldSkipSecondPreviewSnapshot(
+                scrolledSinceLoad100 = false,
+                isCurrentlyScrolling = false,
+                secondSnapshotCancelledByScroll = false
+            )
+        )
+        assertTrue(
+            SystemWebViewEngine.shouldSkipSecondPreviewSnapshot(
+                scrolledSinceLoad100 = true,
+                isCurrentlyScrolling = false,
+                secondSnapshotCancelledByScroll = false
+            )
+        )
+        assertTrue(
+            SystemWebViewEngine.shouldSkipSecondPreviewSnapshot(
+                scrolledSinceLoad100 = false,
+                isCurrentlyScrolling = true,
+                secondSnapshotCancelledByScroll = false
+            )
+        )
+        assertTrue(
+            SystemWebViewEngine.shouldSkipSecondPreviewSnapshot(
+                scrolledSinceLoad100 = false,
+                isCurrentlyScrolling = false,
+                secondSnapshotCancelledByScroll = true
+            )
+        )
+
+        // Popup burst suppression blocks rapid consecutive popups even across different URLs
+        assertFalse(SystemWebViewEngine.shouldSuppressBurstPopup(lastOpenedAtMs = 0L, nowMs = 500L))
+        assertTrue(SystemWebViewEngine.shouldSuppressBurstPopup(lastOpenedAtMs = 1_000L, nowMs = 1_800L))
+        assertFalse(SystemWebViewEngine.shouldSuppressBurstPopup(lastOpenedAtMs = 1_000L, nowMs = 2_500L))
     }
 
     @Test

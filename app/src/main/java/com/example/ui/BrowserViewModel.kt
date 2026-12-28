@@ -2556,9 +2556,21 @@ class BrowserViewModel(
                 _uiState.update { state ->
                     val current = state.pendingDownloadRequest
                     if (current?.id == reqId) {
+                        val defaultAudioId = current.selectedAudioOptionId
+                            ?: options.firstOrNull { !it.isAudioOnly }?.let { opt ->
+                                opt.selectedAudioOption?.id
+                                    ?: opt.audioOptions.firstOrNull { it.isDefault }?.id
+                                    ?: opt.audioOptions.firstOrNull()?.id
+                            }
+                            ?: options.firstOrNull()?.let { opt ->
+                                opt.selectedAudioOption?.id
+                                    ?: opt.audioOptions.firstOrNull { it.isDefault }?.id
+                                    ?: opt.audioOptions.firstOrNull()?.id
+                            }
                         state.copy(
                             pendingDownloadRequest = current.copy(
                                 streamQualityOptions = options,
+                                selectedAudioOptionId = defaultAudioId,
                                 isProbingStreamQualities = false
                             )
                         )
@@ -2612,13 +2624,72 @@ class BrowserViewModel(
                 current.isStreamConversion -> DownloadMetadataUtils.ensureMp4FileName(current.fileName)
                 else -> current.fileName
             }
+            val currentAudioLabel = current.selectedAudioOptionId?.let { selId ->
+                current.streamQualityOptions.asSequence()
+                    .flatMap { it.audioOptions.asSequence() }
+                    .firstOrNull { it.id == selId }
+                    ?.label
+            }
+            val nextAudioId = when {
+                option == null -> current.selectedAudioOptionId
+                option.audioOptions.any { it.id == current.selectedAudioOptionId } -> current.selectedAudioOptionId
+                currentAudioLabel != null -> option.audioOptions.firstOrNull {
+                    it.label.equals(currentAudioLabel, ignoreCase = true)
+                }?.id ?: option.selectedAudioOption?.id ?: option.audioOptions.firstOrNull()?.id
+                else -> option.selectedAudioOption?.id ?: option.audioOptions.firstOrNull()?.id
+            }
             state.copy(
                 pendingDownloadRequest = current.copy(
                     selectedStreamOptionId = option?.id,
+                    selectedAudioOptionId = nextAudioId,
                     mimeType = nextMime,
                     fileName = nextFileName
                 )
             )
+        }
+    }
+
+    fun selectPendingStreamAudio(audioOptionId: String?) {
+        _uiState.update { state ->
+            val current = state.pendingDownloadRequest ?: return@update state
+            state.copy(
+                pendingDownloadRequest = current.copy(
+                    selectedAudioOptionId = audioOptionId
+                )
+            )
+        }
+    }
+
+    private fun resolveSelectedStreamOption(req: PendingDownloadRequest): com.example.model.StreamQualityOption? {
+        val explicitQuality = req.streamQualityOptions.firstOrNull { it.id == req.selectedStreamOptionId }
+        val baseOption = explicitQuality ?: if (req.selectedAudioOptionId != null) {
+            req.streamQualityOptions.filterNot { it.isAudioOnly }
+                .maxWithOrNull(compareBy({ it.height }, { it.bandwidth }))
+                ?: req.streamQualityOptions.firstOrNull()
+        } else {
+            null
+        } ?: return null
+
+        val chosenAudioId = req.selectedAudioOptionId
+        if (chosenAudioId.isNullOrBlank()) return baseOption
+        val chosenAudioLabel = req.streamQualityOptions.asSequence()
+            .flatMap { it.audioOptions.asSequence() }
+            .firstOrNull { it.id == chosenAudioId }
+            ?.label
+        val matchedAudio = baseOption.audioOptions.firstOrNull { it.id == chosenAudioId }
+            ?: chosenAudioLabel?.let { label ->
+                baseOption.audioOptions.firstOrNull { it.label.equals(label, ignoreCase = true) }
+            }
+            ?: baseOption.selectedAudioOption
+            ?: baseOption.audioOptions.firstOrNull { it.isDefault }
+            ?: baseOption.audioOptions.firstOrNull()
+        return if (matchedAudio != null) {
+            baseOption.copy(
+                selectedAudioOption = matchedAudio,
+                audioLabel = matchedAudio.label
+            )
+        } else {
+            baseOption
         }
     }
 
@@ -2692,7 +2763,7 @@ class BrowserViewModel(
         val state = _uiState.value
         val req = state.pendingDownloadRequest ?: return
         _uiState.update { it.copy(pendingDownloadRequest = null) }
-        val selectedOption = req.streamQualityOptions.firstOrNull { it.id == req.selectedStreamOptionId }
+        val selectedOption = resolveSelectedStreamOption(req)
         val baseName = editedFileName.trim().ifBlank { req.fileName }
         val finalName = when {
             selectedOption?.isAudioOnly == true -> DownloadMetadataUtils.ensureM4aFileName(baseName)
@@ -2809,7 +2880,7 @@ class BrowserViewModel(
             )
             return
         }
-        val selectedOption = req.streamQualityOptions.firstOrNull { it.id == req.selectedStreamOptionId }
+        val selectedOption = resolveSelectedStreamOption(req)
         enqueueWebDownload(
             url = req.url,
             userAgent = req.userAgent,

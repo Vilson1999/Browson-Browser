@@ -1220,18 +1220,18 @@ object ContentBlockerEngine {
         val snap = snapshot
 
         val maxTotal = when (current.adBlockerMode) {
-            AdBlockerMode.LITE -> 180
-            AdBlockerMode.NORMAL -> 300
-            AdBlockerMode.HIGH -> 420
+            AdBlockerMode.LITE -> 260
+            AdBlockerMode.NORMAL -> 460
+            AdBlockerMode.HIGH -> 680
         }
         val selectors = ArrayList<String>(maxTotal)
         val seen = HashSet<String>()
 
         if (current.popupBlockerEnabled) {
             val popupLimit = when (current.adBlockerMode) {
-                AdBlockerMode.LITE -> 80
-                AdBlockerMode.NORMAL -> 160
-                AdBlockerMode.HIGH -> 220
+                AdBlockerMode.LITE -> 100
+                AdBlockerMode.NORMAL -> 180
+                AdBlockerMode.HIGH -> 240
             }
             snap.popupBucket.cosmeticSelectorsForHost(pageHost, limit = popupLimit).forEach { sel ->
                 if (selectors.size < maxTotal && seen.add(sel)) {
@@ -1241,9 +1241,9 @@ object ContentBlockerEngine {
         }
         if (current.adBlockerEnabled) {
             val adsLimit = when (current.adBlockerMode) {
-                AdBlockerMode.LITE -> 90
-                AdBlockerMode.NORMAL -> 140
-                AdBlockerMode.HIGH -> 220
+                AdBlockerMode.LITE -> 160
+                AdBlockerMode.NORMAL -> 280
+                AdBlockerMode.HIGH -> 440
             }
             snap.adsBucket.cosmeticSelectorsForHost(pageHost, limit = adsLimit).forEach { sel ->
                 if (selectors.size < maxTotal && seen.add(sel)) {
@@ -1357,14 +1357,15 @@ object ContentBlockerEngine {
 
         // 2. Pop-ups filter main-frame / redirect protection
         if (current.popupBlockerEnabled && isThirdParty && !isUnsafeHostAllowedForSession(reqHost)) {
-            snap.popupBucket.matches(
+            val matchedPopupRule = snap.popupBucket.matches(
                 requestHost = reqHost,
                 requestUrlLower = lowerUrl,
                 pageHost = pageHost,
                 isThirdParty = true,
                 resourceType = BlockerResourceType.OTHER,
                 isPopupContext = true
-            )?.let { rule ->
+            ) ?: matchSuspiciousPopupPattern(reqHost, lowerUrl)
+            matchedPopupRule?.let { rule ->
                 val event = buildEvent(reqHost, pageHost, "Pop-up", BlockerCategory.POPUPS, rule)
                 _state.update {
                     it.copy(
@@ -1412,6 +1413,23 @@ object ContentBlockerEngine {
             }
         }
 
+        return null
+    }
+
+    private val SUSPICIOUS_POPUP_PATH_REGEX = Regex(
+        """(?i)/(?:pop[-_]?under|click[-_]?under|afu\.php|jump/next\.php|in[-_]?page[-_]?push|smartlink|directlink|sw-check-permissions)(?:$|[/?#])"""
+    )
+    private val SUSPICIOUS_POPUP_QUERY_REGEX = Regex(
+        """(?i)[?&](?:zoneid|popunder|clickunder)=[^&\s]+|[?&]zone=\d{4,}"""
+    )
+    private val SUSPICIOUS_POPUP_HOST_REGEX = Regex(
+        """(?i)(?:^|\.)(?:popunder|clickunder|popads|popcash|onclick(?:algo|mega|rev|super|max|top|predictiv|performance)|inpagepush|pushsdk)\."""
+    )
+
+    internal fun matchSuspiciousPopupPattern(requestHost: String, requestUrlLower: String): String? {
+        if (SUSPICIOUS_POPUP_HOST_REGEX.containsMatchIn(requestHost)) return "popup-heuristic:host"
+        if (SUSPICIOUS_POPUP_PATH_REGEX.containsMatchIn(requestUrlLower)) return "popup-heuristic:path"
+        if (SUSPICIOUS_POPUP_QUERY_REGEX.containsMatchIn(requestUrlLower)) return "popup-heuristic:query"
         return null
     }
 

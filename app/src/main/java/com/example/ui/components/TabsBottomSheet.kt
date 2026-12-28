@@ -1139,7 +1139,7 @@ fun TabsBottomSheet(
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = (maxHeight - 88.dp).coerceAtLeast(220.dp))
+                    .heightIn(max = ((maxHeight - 88.dp) * 0.7f).coerceAtLeast(154.dp))
                     .testTag("closed_tabs_list_panel"),
                 shape = RoundedCornerShape(16.dp),
                 color = panelBgColor,

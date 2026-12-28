@@ -107,6 +107,7 @@ fun AskForDownloadSheet(
     modifier: Modifier = Modifier,
     appSecurityEnabled: Boolean = true,
     onSelectStreamOption: (String?) -> Unit = {},
+    onSelectStreamAudio: (String?) -> Unit = {},
     selectedTreeUri: String? = null
 ) {
     val context = LocalContext.current
@@ -115,6 +116,7 @@ fun AskForDownloadSheet(
     var lastAutoName by remember(request.id) { mutableStateOf(request.fileName) }
     var isEditingName by remember(request.id) { mutableStateOf(false) }
     var selectedQualityId by remember(request.id) { mutableStateOf(request.selectedStreamOptionId) }
+    var selectedAudioId by remember(request.id) { mutableStateOf(request.selectedAudioOptionId) }
 
     LaunchedEffect(request.fileName) {
         if (!isEditingName && editedFileName == lastAutoName) {
@@ -124,6 +126,9 @@ fun AskForDownloadSheet(
     }
     LaunchedEffect(request.selectedStreamOptionId) {
         selectedQualityId = request.selectedStreamOptionId
+    }
+    LaunchedEffect(request.selectedAudioOptionId) {
+        selectedAudioId = request.selectedAudioOptionId
     }
 
     BackHandler { onCancel() }
@@ -251,6 +256,7 @@ fun AskForDownloadSheet(
                         editedFileName = editedFileName,
                         isEditingName = isEditingName,
                         selectedQualityId = selectedQualityId,
+                        selectedAudioOptionId = selectedAudioId,
                         isAudioOnlySelected = isAudioOnlySelected,
                         resolvedLocationDisplay = resolvedLocationDisplay,
                         availableBytes = availableBytes,
@@ -274,6 +280,10 @@ fun AskForDownloadSheet(
                             }
                             selectedQualityId = option?.id
                             onSelectStreamOption(option?.id)
+                        },
+                        onSelectAudio = { audioId ->
+                            selectedAudioId = audioId
+                            onSelectStreamAudio(audioId)
                         },
                         onChooseCustomFolder = onChooseCustomFolder,
                         onClose = onCancel,

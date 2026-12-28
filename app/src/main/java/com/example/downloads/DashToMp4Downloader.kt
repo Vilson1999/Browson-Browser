@@ -12,6 +12,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import com.example.model.StreamAudioOption
 import com.example.model.StreamQualityOption
 import okhttp3.Call
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -107,6 +108,7 @@ class DashToMp4Downloader(
         registerCall: (Call) -> Unit,
         unregisterCall: (Call) -> Unit,
         preferredVideoTrackId: String? = null,
+        preferredAudioTrackId: String? = null,
         audioOnly: Boolean = false,
         onThrottleBytes: (suspend (Int) -> Unit)? = null,
         onProgress: suspend (downloadedBytes: Long, estimatedTotalBytes: Long) -> Unit
@@ -138,7 +140,9 @@ class DashToMp4Downloader(
                 parsed.videoTracks.firstOrNull { !it.isDrmProtected && it.id == targetId }
             } ?: pickBestVideoTrack(parsed.videoTracks)
         }
-        val bestAudio = pickBestAudioTrack(parsed.audioTracks)
+        val bestAudio = preferredAudioTrackId?.takeIf { it.isNotBlank() }?.let { targetId ->
+            parsed.audioTracks.firstOrNull { !it.isDrmProtected && it.id == targetId }
+        } ?: pickBestAudioTrack(parsed.audioTracks)
 
         if (bestVideo == null && bestAudio == null) {
             val hasDrm = (parsed.videoTracks + parsed.audioTracks).any { it.isDrmProtected }
@@ -1187,17 +1191,68 @@ class DashToMp4Downloader(
                 "ar", "ara" -> "Arabic"
                 "ta", "tam" -> "Tamil"
                 "te", "tel" -> "Telugu"
-                "bn", "ben" -> "Bengali"
+                "bn", "ben", "bangla" -> "Bengali"
                 "ml", "mal" -> "Malayalam"
+                "mr", "mar" -> "Marathi"
+                "gu", "guj" -> "Gujarati"
+                "pa", "pan" -> "Punjabi"
+                "kn", "kan" -> "Kannada"
+                "ur", "urd" -> "Urdu"
+                "bho" -> "Bhojpuri"
+                "or", "ori", "oriya", "odia" -> "Odia"
+                "as", "asm" -> "Assamese"
+                "th", "tha" -> "Thai"
+                "vi", "vie" -> "Vietnamese"
+                "id", "ind" -> "Indonesian"
+                "tr", "tur" -> "Turkish"
+                "pl", "pol" -> "Polish"
+                "nl", "nld", "dut" -> "Dutch"
+                "sv", "swe" -> "Swedish"
+                "fa", "fas", "per" -> "Persian"
+                "uk", "ukr" -> "Ukrainian"
                 "und", "mul" -> "Default"
                 else -> clean.replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.US) else it.toString() }
             }
         }
 
+        fun collectAudioOptions(parsed: ParsedDashMpd): List<StreamAudioOption> {
+            val unencrypted = parsed.audioTracks.filterNot { it.isDrmProtected }
+            if (unencrypted.isEmpty()) return emptyList()
+            val bestAudioId = pickBestAudioTrack(unencrypted)?.id
+            val sorted = unencrypted.sortedWith(
+                compareByDescending<DashRepresentationTrack> { isMp4CompatibleAudio(it.mimeType, it.codecs) }
+                    .thenByDescending { it.id == bestAudioId }
+                    .thenByDescending { it.bandwidth }
+            )
+            val bestByLabel = linkedMapOf<String, DashRepresentationTrack>()
+            sorted.forEach { track ->
+                val label = formatStreamLanguageLabel(track.language)
+                val key = label.lowercase(Locale.US)
+                if (!bestByLabel.containsKey(key)) {
+                    bestByLabel[key] = track
+                }
+            }
+            val entries = bestByLabel.values.toList()
+            val defaultTrackId = entries.firstOrNull { it.id == bestAudioId }?.id ?: entries.firstOrNull()?.id
+            return entries.mapIndexed { idx, track ->
+                val label = formatStreamLanguageLabel(track.language)
+                val slug = label.lowercase(Locale.US).replace(Regex("[^a-z0-9]+"), "_").trim('_').ifBlank { "track" }
+                StreamAudioOption(
+                    id = "dash_aud_${slug}_${track.id.ifBlank { idx.toString() }}",
+                    label = label,
+                    languageCode = track.language?.trim().orEmpty(),
+                    trackId = track.id,
+                    isDefault = track.id == defaultTrackId
+                )
+            }
+        }
+
         fun extractDashQualityOptions(parsed: ParsedDashMpd): List<StreamQualityOption> {
             val options = mutableListOf<StreamQualityOption>()
+            val audioOptions = collectAudioOptions(parsed)
+            val defaultAudioOpt = audioOptions.firstOrNull { it.isDefault } ?: audioOptions.firstOrNull()
             val bestAudio = pickBestAudioTrack(parsed.audioTracks)?.takeUnless { it.isDrmProtected }
-            val audioLabel = formatStreamLanguageLabel(bestAudio?.language)
+            val audioLabel = defaultAudioOpt?.label ?: formatStreamLanguageLabel(bestAudio?.language)
             val audioBw = bestAudio?.bandwidth ?: 0L
             val durSec = parsed.durationSeconds
             val unencryptedVideos = parsed.videoTracks.filterNot { it.isDrmProtected }
@@ -1233,7 +1288,9 @@ class DashToMp4Downloader(
                         isAudioOnly = false,
                         trackId = track.id,
                         audioLabel = audioLabel,
-                        estimatedBytes = estBytes
+                        estimatedBytes = estBytes,
+                        audioOptions = audioOptions,
+                        selectedAudioOption = defaultAudioOpt
                     )
                 }
             }
@@ -1249,7 +1306,9 @@ class DashToMp4Downloader(
                     bandwidth = audioBw,
                     isAudioOnly = true,
                     audioLabel = audioLabel,
-                    estimatedBytes = audioEstBytes
+                    estimatedBytes = audioEstBytes,
+                    audioOptions = audioOptions,
+                    selectedAudioOption = defaultAudioOpt
                 )
             }
             return options

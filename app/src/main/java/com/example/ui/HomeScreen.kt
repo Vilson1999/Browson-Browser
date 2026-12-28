@@ -360,40 +360,51 @@ fun HomeScreen(
             ) {
                 Spacer(modifier = Modifier.height(12.dp))
 
-                TopAddressBar(
-                    query = searchQuery,
-                    onQueryChange = {
-                        onSearchQueryChange(it)
-                        if (it.isBlank()) onClearSuggestions()
-                    },
-                    onSubmit = {
-                        isAddressBarFocused = false
-                        focusManager.clearFocus()
-                        onClearSuggestions()
-                        onSearchSubmit(it)
-                    },
-                    onFocusChange = { focused ->
-                        isAddressBarFocused = focused
-                        clipboardUrlHint = if (focused) {
-                            extractClipboardNavigableUrl(clipboardManager.getText()?.text)
-                        } else {
-                            null
-                        }
-                    },
-                    onQrScanClick = onQrScanClick,
-                    onVoiceSearchClick = onVoiceSearchClick,
-                    backgroundAlpha = if (isAddressBarFocused) 1f else wallpaperOverlayAlpha,
+                val addressBarShape = RoundedCornerShape(999.dp)
+                Box(
                     modifier = Modifier
+                        .fillMaxWidth()
                         .graphicsLayer {
                             val p = addressBarMorphOutProgress.coerceIn(0f, 1f)
                             alpha = (1f - p * 2.4f).coerceIn(0f, 1f)
                         }
-                        .onGloballyPositioned { coords ->
-                            homeAddressBarBounds = coords.boundsInWindow()
-                            homeAddressBarBottomRootY = coords.boundsInRoot().bottom
-                        }
-                        .testTag("home_top_address_bar")
-                )
+                ) {
+                    HomePillBlurBackdrop(
+                        color = appTheme.searchBarBg.copy(alpha = 1f),
+                        shape = addressBarShape,
+                        modifier = Modifier.matchParentSize()
+                    )
+                    TopAddressBar(
+                        query = searchQuery,
+                        onQueryChange = {
+                            onSearchQueryChange(it)
+                            if (it.isBlank()) onClearSuggestions()
+                        },
+                        onSubmit = {
+                            isAddressBarFocused = false
+                            focusManager.clearFocus()
+                            onClearSuggestions()
+                            onSearchSubmit(it)
+                        },
+                        onFocusChange = { focused ->
+                            isAddressBarFocused = focused
+                            clipboardUrlHint = if (focused) {
+                                extractClipboardNavigableUrl(clipboardManager.getText()?.text)
+                            } else {
+                                null
+                            }
+                        },
+                        onQrScanClick = onQrScanClick,
+                        onVoiceSearchClick = onVoiceSearchClick,
+                        backgroundAlpha = 1f,
+                        modifier = Modifier
+                            .onGloballyPositioned { coords ->
+                                homeAddressBarBounds = coords.boundsInWindow()
+                                homeAddressBarBottomRootY = coords.boundsInRoot().bottom
+                            }
+                            .testTag("home_top_address_bar")
+                    )
+                }
 
                 val clipHint = clipboardUrlHint
                 if (isAddressBarFocused && !clipHint.isNullOrBlank()) {
@@ -886,9 +897,34 @@ fun HomeScreen(
     }
 }
 
-internal const val HOME_PILL_UNSELECTED_ALPHA = 0.30f
-internal const val HOME_PILL_SELECTED_ALPHA = 0.70f
+internal const val HOME_PILL_UNSELECTED_ALPHA = 1f
+internal const val HOME_PILL_SELECTED_ALPHA = 1f
 internal const val HOME_PILL_ICON_ALPHA = 0.30f
+internal const val HOME_ELEMENT_BLUR_ALPHA = 0.50f
+internal const val HOME_ELEMENT_BLUR_RADIUS_DP = 12f
+
+@Composable
+private fun HomePillBlurBackdrop(
+    color: Color,
+    shape: RoundedCornerShape,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .graphicsLayer { alpha = HOME_ELEMENT_BLUR_ALPHA }
+            .then(
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    Modifier.blur(
+                        radius = HOME_ELEMENT_BLUR_RADIUS_DP.dp,
+                        edgeTreatment = BlurredEdgeTreatment.Unbounded
+                    )
+                } else {
+                    Modifier
+                }
+            )
+            .background(color, shape)
+    )
+}
 
 @Composable
 private fun HomeThreePillMenuBar(
@@ -986,7 +1022,7 @@ private fun NarrowPillItem(
     val borderColor = if (isSelected) selectedBorderColor else unselectedBorder
     val pillShape = RoundedCornerShape(18.dp)
 
-    Row(
+    Box(
         modifier = modifier
             .graphicsLayer {
                 val combinedScale = pillScale * bounce.scale
@@ -994,34 +1030,44 @@ private fun NarrowPillItem(
                 scaleY = combinedScale
             }
             .height(38.dp)
-            .clip(pillShape)
-            .background(bgColor)
-            .border(1.dp, borderColor, pillShape)
-            .clickable(
-                interactionSource = bounce.interactionSource,
-                indication = LocalIndication.current,
-                onClick = bounce.wrap(onClick)
-            )
-            .padding(horizontal = 8.dp)
-            .testTag(testTag),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center
     ) {
-        Icon(
-            icon,
-            contentDescription = title,
-            tint = textColor.copy(alpha = HOME_PILL_ICON_ALPHA),
-            modifier = Modifier.size(16.dp)
+        HomePillBlurBackdrop(
+            color = bgColor,
+            shape = pillShape,
+            modifier = Modifier.matchParentSize()
         )
-        Spacer(modifier = Modifier.width(6.dp))
-        Text(
-            text = title,
-            fontSize = 12.sp,
-            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-            color = textColor,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(pillShape)
+                .background(bgColor)
+                .border(1.dp, borderColor, pillShape)
+                .clickable(
+                    interactionSource = bounce.interactionSource,
+                    indication = LocalIndication.current,
+                    onClick = bounce.wrap(onClick)
+                )
+                .padding(horizontal = 8.dp)
+                .testTag(testTag),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                icon,
+                contentDescription = title,
+                tint = textColor.copy(alpha = HOME_PILL_ICON_ALPHA),
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = title,
+                fontSize = 12.sp,
+                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                color = textColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 

@@ -539,12 +539,14 @@ private fun PageMediaItemCard(
         SniffedMediaKind.AUDIO -> Icons.Filled.AudioFile to Color(0xFF059669)
         SniffedMediaKind.STREAM -> Icons.Filled.LiveTv to Color(0xFFD97706)
     }
-    val qualityText = item.qualityLabel?.takeIf { it.isNotBlank() }
-        ?: when {
-            item.isMetadataLoading -> "Checking..."
-            item.isLiveStream -> "Auto"
-            else -> null
-        }
+    val qualityText = when {
+        item.availableQualities.size > 1 && item.qualityLabel?.contains('/') != true ->
+            item.availableQualities.joinToString(" / ")
+        !item.qualityLabel.isNullOrBlank() -> item.qualityLabel
+        item.isMetadataLoading -> "Checking..."
+        item.isLiveStream -> "Auto"
+        else -> null
+    }
     val audioLangText = item.audioLanguage?.takeIf { it.isNotBlank() }
         ?: if (item.isMetadataLoading) "Checking..." else null
     val sizeBadgeText = when {
@@ -699,6 +701,7 @@ private fun PageMediaItemCard(
                         MediaMetadataBadge(
                             label = "Quality: $qualityText",
                             accent = Color(0xFF7C3AED),
+                            maxLines = 2,
                             modifier = Modifier.testTag("page_media_quality_$idx")
                         )
                     }
@@ -714,6 +717,7 @@ private fun PageMediaItemCard(
                                 MediaMetadataBadge(
                                     label = "Audio: $audioLangText",
                                     accent = Color(0xFF059669),
+                                    maxLines = 2,
                                     modifier = Modifier
                                         .weight(1f, fill = false)
                                         .testTag("page_media_audio_lang_$idx")
@@ -850,7 +854,8 @@ private fun PageMediaItemCard(
 private fun MediaMetadataBadge(
     label: String,
     accent: Color,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    maxLines: Int = 1
 ) {
     Surface(
         shape = RoundedCornerShape(8.dp),
@@ -863,7 +868,7 @@ private fun MediaMetadataBadge(
             fontSize = 11.sp,
             fontWeight = FontWeight.Medium,
             color = accent,
-            maxLines = 1,
+            maxLines = maxLines,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
         )

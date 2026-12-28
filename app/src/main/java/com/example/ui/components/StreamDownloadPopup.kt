@@ -3,6 +3,7 @@ package com.example.ui.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,11 +17,13 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
@@ -34,11 +37,14 @@ import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -62,6 +68,7 @@ import coil.request.ImageRequest
 import com.example.R
 import com.example.downloads.BrowserDownloadManager
 import com.example.model.PendingDownloadRequest
+import com.example.model.StreamAudioOption
 import com.example.model.StreamQualityOption
 import com.example.security.DownloadSecurityVerdict
 import com.example.ui.theme.LocalAppTheme
@@ -86,7 +93,9 @@ internal fun StreamDownloadSheetContent(
     onSelectOption: (StreamQualityOption?) -> Unit,
     onChooseCustomFolder: () -> Unit,
     onClose: () -> Unit,
-    onDownload: () -> Unit
+    onDownload: () -> Unit,
+    selectedAudioOptionId: String? = null,
+    onSelectAudio: (String?) -> Unit = {}
 ) {
     val appTheme = LocalAppTheme.current
     val context = LocalContext.current
@@ -97,6 +106,31 @@ internal fun StreamDownloadSheetContent(
             .sortedWith(compareBy<StreamQualityOption>({ it.height.takeIf { h -> h > 0 } ?: Int.MAX_VALUE }, { it.bandwidth }))
         val audios = request.streamQualityOptions.filter { it.isAudioOnly }
         videos + audios
+    }
+    val activeQualityOption = remember(orderedOptions, selectedQualityId) {
+        orderedOptions.firstOrNull { it.id == selectedQualityId }
+            ?: orderedOptions.lastOrNull { !it.isAudioOnly }
+            ?: orderedOptions.firstOrNull()
+    }
+    val availableAudioOptions = remember(activeQualityOption, orderedOptions) {
+        val fromActive = activeQualityOption?.audioOptions.orEmpty()
+        if (fromActive.isNotEmpty()) {
+            fromActive
+        } else {
+            val dedup = linkedMapOf<String, StreamAudioOption>()
+            orderedOptions.forEach { opt ->
+                opt.audioOptions.forEach { aud ->
+                    dedup.putIfAbsent(aud.label.lowercase(Locale.US), aud)
+                }
+            }
+            dedup.values.toList()
+        }
+    }
+    val effectiveSelectedAudio = remember(availableAudioOptions, selectedAudioOptionId, activeQualityOption) {
+        availableAudioOptions.firstOrNull { it.id == selectedAudioOptionId }
+            ?: activeQualityOption?.selectedAudioOption
+            ?: availableAudioOptions.firstOrNull { it.isDefault }
+            ?: availableAudioOptions.firstOrNull()
     }
 
     // Drag handle
@@ -245,7 +279,86 @@ internal fun StreamDownloadSheetContent(
         }
     }
 
-    // 2. Quality / Audio / Size list table
+    // 2. Audio language selector (shown when stream exposes multiple languages)
+    if (availableAudioOptions.size > 1) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("ask_download_audio_row"),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(horizontal = 2.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Audiotrack,
+                    contentDescription = "Audio language",
+                    tint = appTheme.primary,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = "AUDIO LANGUAGE",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.5.sp,
+                    color = appTheme.onSurfaceVariant
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                availableAudioOptions.forEach { audioOpt ->
+                    val isAudioSelected = effectiveSelectedAudio?.id == audioOpt.id
+                    FilterChip(
+                        selected = isAudioSelected,
+                        onClick = { onSelectAudio(audioOpt.id) },
+                        leadingIcon = if (isAudioSelected) {
+                            {
+                                Icon(
+                                    imageVector = Icons.Filled.Check,
+                                    contentDescription = "Selected audio language",
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        } else {
+                            null
+                        },
+                        label = {
+                            Text(
+                                text = audioOpt.label,
+                                fontSize = 12.5.sp,
+                                fontWeight = if (isAudioSelected) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = appTheme.primary.copy(alpha = 0.16f),
+                            selectedLabelColor = appTheme.primary,
+                            selectedLeadingIconColor = appTheme.primary
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = isAudioSelected,
+                            borderColor = appTheme.cardBorder,
+                            selectedBorderColor = appTheme.primary.copy(alpha = 0.6f)
+                        ),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .heightIn(min = 48.dp)
+                            .testTag("ask_download_audio_${audioOpt.id}")
+                    )
+                }
+            }
+        }
+    }
+
+    // 3. Quality / Audio / Size list table
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -333,7 +446,14 @@ internal fun StreamDownloadSheetContent(
                         option.isAudioOnly -> "M4A"
                         else -> "—"
                     }
-                    val audioText = option.audioLabel.ifBlank { if (option.isAudioOnly) "M4A" else "Default" }
+                    val rowAudioLabel = when {
+                        effectiveSelectedAudio != null && option.audioOptions.any {
+                            it.id == effectiveSelectedAudio.id ||
+                                it.label.equals(effectiveSelectedAudio.label, ignoreCase = true)
+                        } -> effectiveSelectedAudio.label
+                        else -> option.audioLabel
+                    }
+                    val audioText = rowAudioLabel.ifBlank { if (option.isAudioOnly) "M4A" else "Default" }
                     val qualityText = if (option.isAudioOnly) "Audio" else option.label
 
                     StreamOptionListRow(

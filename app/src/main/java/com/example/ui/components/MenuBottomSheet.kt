@@ -253,21 +253,11 @@ fun MenuBottomSheet(
     val containerColor = appTheme.surface
     val tileBorder = appTheme.cardBorder
     val statPillAlpha = MENU_STAT_PILL_ALPHA
-    val adsBaseColor = if (appTheme.isDark) Color(0xFFEF4444) else Color(0xFFDC2626)
-    val trackerBaseColor = if (appTheme.isDark) Color(0xFFF97316) else Color(0xFFEA580C)
-    val popupBaseColor = if (appTheme.isDark) Color(0xFF3B82F6) else Color(0xFF2563EB)
-    val privacyBaseColor = if (appTheme.isDark) Color(0xFF22C55E) else Color(0xFF16A34A)
-    val adsStatColors = remember(adsBaseColor, containerColor, statPillAlpha) {
-        resolveMenuStatPillColors(adsBaseColor, containerColor, statPillAlpha)
+    val topStatColors = remember(appTheme.primary, containerColor, statPillAlpha) {
+        resolveMenuStatPillColors(appTheme.primary, containerColor, statPillAlpha)
     }
-    val trackerStatColors = remember(trackerBaseColor, containerColor, statPillAlpha) {
-        resolveMenuStatPillColors(trackerBaseColor, containerColor, statPillAlpha)
-    }
-    val popupStatColors = remember(popupBaseColor, containerColor, statPillAlpha) {
-        resolveMenuStatPillColors(popupBaseColor, containerColor, statPillAlpha)
-    }
-    val privacyStatColors = remember(privacyBaseColor, containerColor, statPillAlpha) {
-        resolveMenuStatPillColors(privacyBaseColor, containerColor, statPillAlpha)
+    val statIconColors = remember(appTheme.isDark) {
+        resolveMenuStatIconColors(isDark = appTheme.isDark)
     }
     val closeAppColor = if (appTheme.isDark) ClearDataRedDark else ClearDataRedLight
     val closeAppBg = when {
@@ -378,10 +368,9 @@ fun MenuBottomSheet(
                         icon = Icons.Filled.Block,
                         label = "Ads",
                         count = blockedAdsCount,
-                        accentColor = adsStatColors.foreground,
-                        backgroundColor = adsStatColors.background,
-                        borderColor = adsStatColors.border,
-                        textColor = adsStatColors.foreground,
+                        accentColor = statIconColors.adBlocker,
+                        backgroundColor = topStatColors.background,
+                        textColor = topStatColors.foreground,
                         testTag = "menu_stat_ad_blocker",
                         modifier = Modifier.weight(1f),
                         onClick = {
@@ -393,10 +382,9 @@ fun MenuBottomSheet(
                         icon = Icons.Filled.VisibilityOff,
                         label = "Tracker",
                         count = blockedTrackersCount,
-                        accentColor = trackerStatColors.foreground,
-                        backgroundColor = trackerStatColors.background,
-                        borderColor = trackerStatColors.border,
-                        textColor = trackerStatColors.foreground,
+                        accentColor = statIconColors.trackerBlocker,
+                        backgroundColor = topStatColors.background,
+                        textColor = topStatColors.foreground,
                         testTag = "menu_stat_tracker_blocker",
                         modifier = Modifier.weight(1f),
                         onClick = {
@@ -408,10 +396,9 @@ fun MenuBottomSheet(
                         icon = Icons.Filled.WebAssetOff,
                         label = "Popups",
                         count = blockedPopupsCount,
-                        accentColor = popupStatColors.foreground,
-                        backgroundColor = popupStatColors.background,
-                        borderColor = popupStatColors.border,
-                        textColor = popupStatColors.foreground,
+                        accentColor = statIconColors.popupBlocker,
+                        backgroundColor = topStatColors.background,
+                        textColor = topStatColors.foreground,
                         testTag = "menu_stat_popup_blocker",
                         modifier = Modifier.weight(1f),
                         onClick = {
@@ -423,10 +410,9 @@ fun MenuBottomSheet(
                         icon = Icons.Filled.Security,
                         label = "Privacy",
                         count = blockedPrivacyCount,
-                        accentColor = privacyStatColors.foreground,
-                        backgroundColor = privacyStatColors.background,
-                        borderColor = privacyStatColors.border,
-                        textColor = privacyStatColors.foreground,
+                        accentColor = statIconColors.security,
+                        backgroundColor = topStatColors.background,
+                        textColor = topStatColors.foreground,
                         testTag = "menu_stat_privacy_blocker",
                         modifier = Modifier.weight(1f),
                         onClick = {
@@ -660,7 +646,6 @@ private fun HeaderBlockerStatChip(
     count: Int,
     accentColor: Color,
     backgroundColor: Color,
-    borderColor: Color,
     textColor: Color,
     testTag: String,
     modifier: Modifier = Modifier,
@@ -670,7 +655,7 @@ private fun HeaderBlockerStatChip(
     val shape = RoundedCornerShape(10.dp)
     val bounce = rememberBouncyClickAnimation(pressedScale = 0.90f, pulseDurationMs = 140L)
     val animatedTint = rememberThemeAwareColor(
-        targetValue = if (bounce.isPressedOrPulsing) appTheme.primary else accentColor,
+        targetValue = accentColor,
         animationSpec = appTheme.colorMotionSpec(140),
         label = "stat_chip_icon_tint"
     )
@@ -680,7 +665,6 @@ private fun HeaderBlockerStatChip(
             .height(40.dp)
             .clip(shape)
             .background(backgroundColor)
-            .border(1.dp, borderColor, shape)
             .clickable(
                 interactionSource = bounce.interactionSource,
                 indication = LocalIndication.current,
@@ -720,7 +704,7 @@ private fun formatCompactStat(count: Int): String {
 
 internal const val MENU_STAT_PILL_ALPHA = 0.30f
 internal const val TOOL_MENU_PILL_UNSELECTED_ALPHA = 0.10f
-internal const val TOOL_MENU_PILL_SELECTED_ALPHA = 0.30f
+internal const val TOOL_MENU_PILL_SELECTED_ALPHA = 0.80f
 
 internal data class MenuStatPillColors(
     val background: Color,
@@ -740,9 +724,34 @@ internal fun resolveMenuStatPillColors(
     val fg = if (whiteContrast >= darkContrast) Color.White else Color(0xFF0F172A)
     return MenuStatPillColors(
         background = bg,
-        border = baseColor,
+        border = Color.Transparent,
         foreground = fg
     )
+}
+
+internal data class MenuStatIconColors(
+    val adBlocker: Color,
+    val trackerBlocker: Color,
+    val popupBlocker: Color,
+    val security: Color
+)
+
+internal fun resolveMenuStatIconColors(isDark: Boolean): MenuStatIconColors {
+    return if (isDark) {
+        MenuStatIconColors(
+            adBlocker = Color(0xFFEF4444),
+            trackerBlocker = Color(0xFF3B82F6),
+            popupBlocker = Color(0xFFFACC15),
+            security = Color(0xFF22C55E)
+        )
+    } else {
+        MenuStatIconColors(
+            adBlocker = Color(0xFFDC2626),
+            trackerBlocker = Color(0xFF2563EB),
+            popupBlocker = Color(0xFFEAB308),
+            security = Color(0xFF16A34A)
+        )
+    }
 }
 
 internal data class ToolMenuPillColors(
@@ -763,18 +772,20 @@ internal fun resolveToolMenuPillColors(
     val rawBackground = accentColor.copy(alpha = bgAlpha)
     val compositedBg = rawBackground.compositeOver(sheetSurface)
     val resolvedBackground = if (allowTransparency) rawBackground else compositedBg
-    val rawBorder = if (isSelected) accentColor else accentColor.copy(alpha = 0.42f)
-    val resolvedBorder = if (allowTransparency) rawBorder else rawBorder.compositeOver(sheetSurface)
     val whiteContrast = ColorUtils.calculateContrast(Color.White.toArgb(), compositedBg.toArgb())
     val darkContrast = ColorUtils.calculateContrast(Color(0xFF0F172A).toArgb(), compositedBg.toArgb())
     val bestContrastColor = if (darkContrast >= whiteContrast) Color(0xFF0F172A) else Color.White
     val onSurfaceContrast = ColorUtils.calculateContrast(onSurface.toArgb(), compositedBg.toArgb())
     val resolvedTextColor = if (onSurfaceContrast >= 4.5) onSurface else bestContrastColor
-    val accentContrast = ColorUtils.calculateContrast(accentColor.toArgb(), compositedBg.toArgb())
-    val resolvedIconTint = if (accentContrast >= 3.0) accentColor else resolvedTextColor
+    val resolvedIconTint = if (isSelected) {
+        resolvedTextColor
+    } else {
+        val accentContrast = ColorUtils.calculateContrast(accentColor.toArgb(), compositedBg.toArgb())
+        if (accentContrast >= 3.0) accentColor else resolvedTextColor
+    }
     return ToolMenuPillColors(
         background = resolvedBackground,
-        border = resolvedBorder,
+        border = Color.Transparent,
         iconTint = resolvedIconTint,
         textColor = resolvedTextColor
     )
@@ -800,7 +811,6 @@ private fun ToolMenuPill(
     val bounce = rememberBouncyClickAnimation(pressedScale = 0.90f, pulseDurationMs = 150L)
 
     val isSelected = isToggleFeature && isActive
-    val clickOnlyHighlight = !isToggleFeature && bounce.isPressedOrPulsing
     val pillColors = remember(
         activeAccentColor,
         sheetSurfaceColor,
@@ -817,7 +827,6 @@ private fun ToolMenuPill(
         )
     }
     val targetBg = pillColors.background
-    val targetBorder = if (clickOnlyHighlight) activeAccentColor else pillColors.border
     val targetIconTint = pillColors.iconTint
     val targetTextColor = pillColors.textColor
 
@@ -825,11 +834,6 @@ private fun ToolMenuPill(
         targetValue = targetBg,
         animationSpec = appTheme.colorMotionSpec(150),
         label = "tool_pill_bg"
-    )
-    val animatedBorder = rememberThemeAwareColor(
-        targetValue = targetBorder,
-        animationSpec = appTheme.colorMotionSpec(150),
-        label = "tool_pill_border"
     )
     val animatedIconTint = rememberThemeAwareColor(
         targetValue = targetIconTint,
@@ -848,7 +852,6 @@ private fun ToolMenuPill(
             .height(48.dp)
             .clip(shape)
             .background(animatedBg)
-            .border(1.dp, animatedBorder, shape)
             .combinedClickable(
                 interactionSource = bounce.interactionSource,
                 indication = LocalIndication.current,

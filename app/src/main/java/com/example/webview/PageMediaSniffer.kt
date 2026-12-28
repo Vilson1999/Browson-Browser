@@ -41,7 +41,8 @@ data class SniffedMediaItem(
     val durationSeconds: Double = 0.0,
     val availableQualities: List<String> = emptyList(),
     val detectedAtMs: Long = 0L,
-    val isPlaying: Boolean = false
+    val isPlaying: Boolean = false,
+    val hasManifestMetadata: Boolean = false
 )
 
 data class ParsedStreamManifestMetadata(
@@ -51,7 +52,8 @@ data class ParsedStreamManifestMetadata(
     val isDrmProtected: Boolean = false,
     val isLive: Boolean = false,
     val durationSeconds: Double = 0.0,
-    val availableQualities: List<String> = emptyList()
+    val availableQualities: List<String> = emptyList(),
+    val isMediaPlaylistOnly: Boolean = false
 )
 
 object PageMediaSniffer {
@@ -143,12 +145,28 @@ object PageMediaSniffer {
         "bn" to "Bengali",
         "ben" to "Bengali",
         "bengali" to "Bengali",
+        "bangla" to "Bengali",
         "pa" to "Punjabi",
         "pan" to "Punjabi",
         "punjabi" to "Punjabi",
         "mr" to "Marathi",
         "mar" to "Marathi",
         "marathi" to "Marathi",
+        "gu" to "Gujarati",
+        "guj" to "Gujarati",
+        "gujarati" to "Gujarati",
+        "ur" to "Urdu",
+        "urd" to "Urdu",
+        "urdu" to "Urdu",
+        "bho" to "Bhojpuri",
+        "bhojpuri" to "Bhojpuri",
+        "or" to "Odia",
+        "ori" to "Odia",
+        "odia" to "Odia",
+        "oriya" to "Odia",
+        "as" to "Assamese",
+        "asm" to "Assamese",
+        "assamese" to "Assamese",
         "ar" to "Arabic",
         "ara" to "Arabic",
         "arabic" to "Arabic",
@@ -167,6 +185,22 @@ object PageMediaSniffer {
         "id" to "Indonesian",
         "ind" to "Indonesian",
         "indonesian" to "Indonesian",
+        "th" to "Thai",
+        "tha" to "Thai",
+        "thai" to "Thai",
+        "vi" to "Vietnamese",
+        "vie" to "Vietnamese",
+        "vietnamese" to "Vietnamese",
+        "pl" to "Polish",
+        "pol" to "Polish",
+        "polish" to "Polish",
+        "nl" to "Dutch",
+        "nld" to "Dutch",
+        "dut" to "Dutch",
+        "dutch" to "Dutch",
+        "sv" to "Swedish",
+        "swe" to "Swedish",
+        "swedish" to "Swedish",
         "zh" to "Chinese",
         "zho" to "Chinese",
         "chi" to "Chinese",
@@ -185,9 +219,17 @@ object PageMediaSniffer {
         "dual audio", "dual-audio", "multi audio", "multi-audio",
         "english", "hindi", "japanese", "korean", "spanish", "french",
         "german", "tamil", "telugu", "malayalam", "kannada", "bengali",
-        "punjabi", "marathi", "arabic", "russian", "portuguese", "italian",
-        "turkish", "indonesian", "chinese", "mandarin", "cantonese"
+        "bangla", "punjabi", "marathi", "gujarati", "urdu", "bhojpuri",
+        "odia", "oriya", "assamese", "arabic", "russian", "portuguese",
+        "italian", "turkish", "indonesian", "thai", "vietnamese", "polish",
+        "dutch", "swedish", "chinese", "mandarin", "cantonese"
     )
+
+    private val LANGUAGE_WORD_REGEXES = LONG_LANGUAGE_WORDS.map { word ->
+        word to Regex("""(?:^|[^a-z])${Regex.escape(word)}(?:[^a-z]|$)""")
+    }
+
+    private val GENERIC_AUDIO_LABELS = setOf("Dual Audio", "Multi Audio")
 
     private val metadataCache: MutableMap<String, SniffedMediaItem> = Collections.synchronizedMap(
         object : LinkedHashMap<String, SniffedMediaItem>(64, 0.75f, true) {
@@ -303,6 +345,32 @@ object PageMediaSniffer {
         val parentDir = if (lastSlash > 0) path.substring(0, lastSlash) else ""
         return "$host|$parentDir"
     }
+
+    private fun isSameOrChildParentKey(candidateKey: String?, masterKey: String): Boolean {
+        if (candidateKey == null) return false
+        if (candidateKey == masterKey) return true
+        val candHost = candidateKey.substringBefore('|')
+        val masterHost = masterKey.substringBefore('|')
+        if (candHost != masterHost) return false
+        val candDir = candidateKey.substringAfter('|', "")
+        val masterDir = masterKey.substringAfter('|', "")
+        // Only treat subdirectories as variants when master is inside a non-root directory
+        return masterDir.length > 1 && candDir.startsWith("$masterDir/")
+    }
+
+    private val MASTER_PLAYLIST_URL_REGEX = Regex(
+        """(?i)(?:^|[/_-])(?:master|playlist|manifest)\.(?:m3u8?|txt|ico)(?:$|[?#])"""
+    )
+
+    private val VARIANT_PLAYLIST_URL_REGEX = Regex(
+        """(?i)(?:(?:^|[/_-])(?:index[-_]?[vf]\d+|chunklist|prog_index|media[-_]?\d+|audio[-_a-z0-9]*|video[-_a-z0-9]*|(?:4320|2160|1440|1080|720|540|480|360|240|144)p)(?:[-_][a-z0-9]+)*\.(?:m3u8?|txt|ico|bin|png|jpg)(?:$|[?#])|/(?:4320|2160|1440|1080|720|540|480|360|240|144)p/[^?#]+\.(?:m3u8?|txt|ico)(?:$|[?#]))"""
+    )
+
+    private fun isLikelyMasterPlaylistUrl(rawUrl: String): Boolean =
+        MASTER_PLAYLIST_URL_REGEX.containsMatchIn(rawUrl)
+
+    private fun isLikelyVariantPlaylistUrl(rawUrl: String): Boolean =
+        !isLikelyMasterPlaylistUrl(rawUrl) && VARIANT_PLAYLIST_URL_REGEX.containsMatchIn(rawUrl)
 
     private val EPHEMERAL_QUERY_PARAMS = setOf(
         "range", "bytestart", "byteend", "rn", "rbuf", "sq", "segment", "seg",
@@ -536,6 +604,150 @@ object PageMediaSniffer {
         return null
     }
 
+    private fun qualitySortHeight(label: String): Int {
+        val clean = label.trim().lowercase(Locale.ROOT)
+        P_RES_REGEX.find(clean)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { return it }
+        return when {
+            clean.contains("8k") || clean.contains("4320") -> 4320
+            clean.contains("4k") || clean.contains("uhd") || clean.contains("2160") -> 2160
+            clean.contains("2k") || clean.contains("qhd") || clean.contains("1440") -> 1440
+            clean.contains("fhd") || clean.contains("full hd") || clean.contains("1080") -> 1080
+            clean.contains("720") || clean == "hd" -> 720
+            clean.contains("540") -> 540
+            clean.contains("480") || clean == "sd" -> 480
+            clean.contains("360") -> 360
+            clean.contains("240") -> 240
+            clean.contains("144") -> 144
+            else -> 0
+        }
+    }
+
+    private fun normalizeCompactQualityToken(raw: String): String? {
+        val text = raw.trim()
+        if (text.isEmpty()) return null
+        P_RES_REGEX.find(text)?.groupValues?.getOrNull(1)?.let { res ->
+            return when (res) {
+                "4320" -> "4320p (8K)"
+                "2160" -> "4K"
+                "1440" -> "1440p"
+                else -> "${res}p"
+            }
+        }
+        DIMENSIONS_REGEX.find(text)?.let { match ->
+            val w = match.groupValues[1].toIntOrNull() ?: 0
+            val h = match.groupValues[2].toIntOrNull() ?: 0
+            if (w >= 120 && h >= 120) {
+                val eff = if (widthIsPortrait(w, h)) minOf(w, h) else h
+                return when {
+                    eff >= 4320 -> "4320p (8K)"
+                    eff >= 2160 -> "4K"
+                    eff >= 1440 -> "1440p"
+                    eff >= 1000 -> "1080p"
+                    eff >= 680 -> "720p"
+                    eff >= 520 -> "540p"
+                    eff >= 440 -> "480p"
+                    eff >= 320 -> "360p"
+                    eff >= 210 -> "240p"
+                    eff >= 120 -> "144p"
+                    else -> null
+                }
+            }
+        }
+        KEYWORD_RES_REGEX.find(text)?.groupValues?.getOrNull(1)?.lowercase(Locale.ROOT)?.let { kw ->
+            return when (kw.replace(" ", "")) {
+                "8k" -> "4320p (8K)"
+                "4k", "uhd" -> "4K"
+                "2k", "qhd" -> "1440p"
+                "fullhd", "fhd" -> "1080p"
+                "hd" -> "720p"
+                "sd" -> "480p"
+                else -> kw.uppercase(Locale.ROOT)
+            }
+        }
+        return null
+    }
+
+    private fun widthIsPortrait(width: Int, height: Int): Boolean = width in 1 until height
+
+    fun extractAllQualitiesFromText(vararg hints: String?): List<String> {
+        val foundHeights = linkedMapOf<Int, String>()
+        for (raw in hints) {
+            val text = raw?.trim().orEmpty()
+            if (text.isEmpty()) continue
+
+            for (match in P_RES_REGEX.findAll(text)) {
+                val res = match.groupValues.getOrNull(1) ?: continue
+                val h = res.toIntOrNull() ?: continue
+                val label = when (h) {
+                    4320 -> "4320p (8K)"
+                    2160 -> "4K"
+                    else -> "${h}p"
+                }
+                foundHeights.putIfAbsent(h, label)
+            }
+
+            for (match in DIMENSIONS_REGEX.findAll(text)) {
+                val w = match.groupValues[1].toIntOrNull() ?: 0
+                val h = match.groupValues[2].toIntOrNull() ?: 0
+                if (w >= 120 && h >= 120) {
+                    val eff = if (widthIsPortrait(w, h)) minOf(w, h) else h
+                    val bucket = when {
+                        eff >= 4320 -> 4320 to "4320p (8K)"
+                        eff >= 2160 -> 2160 to "4K"
+                        eff >= 1440 -> 1440 to "1440p"
+                        eff >= 1000 -> 1080 to "1080p"
+                        eff >= 680 -> 720 to "720p"
+                        eff >= 520 -> 540 to "540p"
+                        eff >= 440 -> 480 to "480p"
+                        eff >= 320 -> 360 to "360p"
+                        eff >= 210 -> 240 to "240p"
+                        eff >= 120 -> 144 to "144p"
+                        else -> null
+                    }
+                    if (bucket != null) {
+                        foundHeights.putIfAbsent(bucket.first, bucket.second)
+                    }
+                }
+            }
+
+            if (foundHeights.isEmpty()) {
+                for (match in KEYWORD_RES_REGEX.findAll(text)) {
+                    val kw = match.groupValues.getOrNull(1)?.lowercase(Locale.ROOT)?.replace(" ", "") ?: continue
+                    val bucket = when (kw) {
+                        "8k" -> 4320 to "4320p (8K)"
+                        "4k", "uhd" -> 2160 to "4K"
+                        "2k", "qhd" -> 1440 to "1440p"
+                        "fullhd", "fhd" -> 1080 to "1080p"
+                        "hd" -> 720 to "720p"
+                        "sd" -> 480 to "480p"
+                        else -> null
+                    }
+                    if (bucket != null) {
+                        foundHeights.putIfAbsent(bucket.first, bucket.second)
+                    }
+                }
+            }
+        }
+        return foundHeights.entries
+            .sortedByDescending { it.key }
+            .map { it.value }
+            .distinct()
+    }
+
+    private fun mergeSortedQualities(vararg lists: List<String>): List<String> {
+        val byKey = linkedMapOf<String, String>()
+        for (list in lists) {
+            for (raw in list) {
+                val clean = raw.trim()
+                if (clean.isEmpty()) continue
+                val norm = normalizeCompactQualityToken(clean) ?: clean
+                val dedupKey = norm.lowercase(Locale.ROOT)
+                byKey.putIfAbsent(dedupKey, norm)
+            }
+        }
+        return byKey.values.sortedByDescending { qualitySortHeight(it) }
+    }
+
     private fun extractQualityFromUri(uri: Uri?): String? {
         if (uri == null) return null
         val paramNames = listOf("quality", "res", "resolution", "height", "q")
@@ -565,10 +777,12 @@ object PageMediaSniffer {
     fun normalizeAudioLanguage(raw: String?): String? {
         val cleaned = raw?.trim().orEmpty()
         if (cleaned.isEmpty()) return null
-        val parts = cleaned.split(',', ';', '/')
+        val parts = cleaned.split(',', ';', '/', '|')
             .mapNotNull { token -> normalizeSingleLanguageToken(token) }
             .distinct()
-        return parts.takeIf { it.isNotEmpty() }?.joinToString(", ")
+        val specific = parts.filterNot { it in GENERIC_AUDIO_LABELS }
+        val finalParts = specific.ifEmpty { parts }
+        return finalParts.takeIf { it.isNotEmpty() }?.joinToString(", ")
     }
 
     private fun normalizeSingleLanguageToken(rawToken: String?): String? {
@@ -576,7 +790,7 @@ object PageMediaSniffer {
             ?.trim('"', '\'', '[', ']', '(', ')')
             ?.lowercase(Locale.ROOT)
             .orEmpty()
-        if (token.isEmpty() || token == "und" || token == "unknown" || token == "none" || token == "null") {
+        if (token.isEmpty() || token == "und" || token == "unknown" || token == "none" || token == "null" || token == "default") {
             return null
         }
         LANGUAGE_CODE_MAP[token]?.let { return it }
@@ -589,22 +803,56 @@ object PageMediaSniffer {
                 return display.replaceFirstChar { it.titlecase(Locale.ENGLISH) }
             }
         }
+        // Handle composite names like "Hindi Audio", "Tamil (Dub)", "English Track"
+        val extracted = extractAudioLanguageFromHints(token)
+        if (!extracted.isNullOrBlank()) return extracted
         return null
     }
 
+    private fun dedupeLanguages(vararg rawValues: String?): String? {
+        val ordered = linkedSetOf<String>()
+        for (raw in rawValues) {
+            val cleaned = raw?.trim().orEmpty()
+            if (cleaned.isEmpty()) continue
+            for (token in cleaned.split(',', ';', '/', '|')) {
+                val trimmed = token.trim()
+                if (trimmed.isEmpty()) continue
+                val norm = normalizeSingleLanguageToken(trimmed)
+                    ?: trimmed.takeIf {
+                        it.lowercase(Locale.ROOT) !in setOf("und", "unknown", "none", "null") &&
+                            !it.equals("Audio", ignoreCase = true)
+                    }
+                if (!norm.isNullOrBlank()) {
+                    val alreadyPresent = ordered.any { it.equals(norm, ignoreCase = true) }
+                    if (!alreadyPresent) ordered.add(norm)
+                }
+            }
+        }
+        val specific = ordered.filterNot { it in GENERIC_AUDIO_LABELS }
+        val finalList = specific.ifEmpty { ordered.toList() }
+        return finalList.takeIf { it.isNotEmpty() }?.joinToString(", ")
+    }
+
     fun extractAudioLanguageFromHints(vararg hints: String?): String? {
+        val collected = linkedSetOf<String>()
         for (raw in hints) {
             val text = raw?.trim().orEmpty()
             if (text.isEmpty()) continue
             val lower = text.lowercase(Locale.ROOT)
-            for (word in LONG_LANGUAGE_WORDS) {
-                val pattern = Regex("""(?:^|[^a-z])${Regex.escape(word)}(?:[^a-z]|$)""")
-                if (pattern.containsMatchIn(lower)) {
-                    normalizeSingleLanguageToken(word)?.let { return it }
+            val hits = mutableListOf<Pair<Int, String>>()
+            for ((word, regex) in LANGUAGE_WORD_REGEXES) {
+                for (match in regex.findAll(lower)) {
+                    val lang = LANGUAGE_CODE_MAP[word] ?: continue
+                    hits.add(match.range.first to lang)
                 }
             }
+            hits.sortedBy { it.first }.forEach { (_, lang) ->
+                collected.add(lang)
+            }
         }
-        return null
+        if (collected.isEmpty()) return null
+        val specific = collected.filterNot { it in GENERIC_AUDIO_LABELS }
+        return specific.ifEmpty { collected.toList() }.joinToString(", ")
     }
 
     private fun extractAudioLanguageFromUri(uri: Uri?): String? {
@@ -683,7 +931,10 @@ object PageMediaSniffer {
         isMseBlob: Boolean = false,
         isVariantPlaylist: Boolean = false,
         thumbnailUrl: String? = null,
-        isPlaying: Boolean = false
+        availableQualities: List<String> = emptyList(),
+        isPlaying: Boolean = false,
+        hasManifestMetadata: Boolean = false,
+        durationSeconds: Double = 0.0
     ): SniffedMediaItem? {
         val cleanUrl = url.trim()
         if (cleanUrl.isBlank()) return null
@@ -799,11 +1050,31 @@ object PageMediaSniffer {
         }
 
         val resolvedSize = sizeBytes?.takeIf { it > 0L } ?: extractSizeFromUri(uri)
-        val resolvedQuality = qualityLabel?.trim()?.takeIf { it.isNotBlank() }
-            ?: extractQualityFromUri(uri)
-            ?: extractQualityFromText(titleHint, lastSegment, cleanUrl)
-        val resolvedLanguage = normalizeAudioLanguage(audioLanguage)
+        val urlQualities = extractAllQualitiesFromText(lastSegment, cleanUrl)
+        val titleQualities = extractAllQualitiesFromText(titleHint)
+        val explicitQualities = mergeSortedQualities(availableQualities)
+        val resolvedAvailableQualities = when {
+            explicitQualities.isNotEmpty() -> explicitQualities
+            urlQualities.isNotEmpty() -> urlQualities
+            else -> titleQualities
+        }
+        val explicitQuality = qualityLabel?.trim()?.takeIf { it.isNotBlank() }
+        val resolvedQuality = when {
+            explicitQuality != null && resolvedAvailableQualities.size > 1 &&
+                !explicitQuality.contains('/') -> resolvedAvailableQualities.take(6).joinToString(" / ")
+            explicitQuality != null -> explicitQuality
+            extractQualityFromUri(uri) != null -> extractQualityFromUri(uri)
+            urlQualities.size > 1 -> urlQualities.take(6).joinToString(" / ")
+            urlQualities.size == 1 -> urlQualities.first()
+            titleQualities.size > 1 -> titleQualities.take(6).joinToString(" / ")
+            titleQualities.size == 1 -> titleQualities.first()
+            else -> extractQualityFromText(lastSegment, cleanUrl, titleHint)
+        }
+        // Prefer URL/source-specific audio languages over the shared page title so individual
+        // language variants do not all get stamped with the same title text.
+        val resolvedLanguage = dedupeLanguages(audioLanguage)
             ?: extractAudioLanguageFromUri(uri)
+            ?: extractAudioLanguageFromHints(lastSegment, cleanUrl)
             ?: extractAudioLanguageFromHints(titleHint)
 
         return SniffedMediaItem(
@@ -819,8 +1090,11 @@ object PageMediaSniffer {
             isMseBlob = isMseBlob,
             isVariantPlaylist = isVariantPlaylist,
             thumbnailUrl = resolvedThumbnail,
+            availableQualities = resolvedAvailableQualities,
+            durationSeconds = durationSeconds.coerceAtLeast(0.0),
             detectedAtMs = System.currentTimeMillis(),
-            isPlaying = isPlaying
+            isPlaying = isPlaying,
+            hasManifestMetadata = hasManifestMetadata
         )
     }
 
@@ -884,18 +1158,43 @@ object PageMediaSniffer {
                 isPartialSegmentUrl(prev.url) && !isPartialSegmentUrl(item.url) -> item.url
                 else -> prev.url
             }
-            val mergedLangs = listOfNotNull(prev.audioLanguage, item.audioLanguage)
-                .flatMap { it.split(',') }
-                .map { it.trim() }
-                .filter { it.isNotEmpty() }
-                .distinct()
-                .joinToString(", ")
-                .ifBlank { null }
+            val mergedLangs = when {
+                item.hasManifestMetadata && !prev.hasManifestMetadata && !item.audioLanguage.isNullOrBlank() ->
+                    dedupeLanguages(item.audioLanguage)
+                prev.hasManifestMetadata && !item.hasManifestMetadata && !prev.audioLanguage.isNullOrBlank() ->
+                    dedupeLanguages(prev.audioLanguage)
+                else -> dedupeLanguages(prev.audioLanguage, item.audioLanguage)
+            }
+            val mergedAvailableQualities = when {
+                item.hasManifestMetadata && !prev.hasManifestMetadata && item.availableQualities.isNotEmpty() ->
+                    mergeSortedQualities(item.availableQualities)
+                prev.hasManifestMetadata && !item.hasManifestMetadata && prev.availableQualities.isNotEmpty() ->
+                    mergeSortedQualities(prev.availableQualities)
+                else -> mergeSortedQualities(prev.availableQualities, item.availableQualities)
+            }
+            val prevIsVagueKw = prev.qualityLabel?.let { it.endsWith("(HD)") || it.endsWith("(SD)") } == true
+            val itemIsVagueKw = item.qualityLabel?.let { it.endsWith("(HD)") || it.endsWith("(SD)") } == true
             val mergedQuality = when {
+                item.hasManifestMetadata && !prev.hasManifestMetadata && !item.qualityLabel.isNullOrBlank() ->
+                    item.qualityLabel
+                prev.hasManifestMetadata && !item.hasManifestMetadata && !prev.qualityLabel.isNullOrBlank() ->
+                    prev.qualityLabel
                 !prev.qualityLabel.isNullOrBlank() && item.qualityLabel.isNullOrBlank() -> prev.qualityLabel
                 prev.qualityLabel.isNullOrBlank() && !item.qualityLabel.isNullOrBlank() -> item.qualityLabel
+                item.availableQualities.size > prev.availableQualities.size && !item.qualityLabel.isNullOrBlank() ->
+                    item.qualityLabel
+                prev.availableQualities.size > item.availableQualities.size && !prev.qualityLabel.isNullOrBlank() ->
+                    prev.qualityLabel
+                prevIsVagueKw && !itemIsVagueKw && !item.qualityLabel.isNullOrBlank() -> item.qualityLabel
+                itemIsVagueKw && !prevIsVagueKw && !prev.qualityLabel.isNullOrBlank() -> prev.qualityLabel
                 (item.qualityLabel?.length ?: 0) > (prev.qualityLabel?.length ?: 0) -> item.qualityLabel
                 else -> prev.qualityLabel
+            }
+            val mergedHasManifest = prev.hasManifestMetadata || item.hasManifestMetadata
+            val mergedIsVariant = when {
+                item.hasManifestMetadata && !prev.hasManifestMetadata -> item.isVariantPlaylist
+                prev.hasManifestMetadata && !item.hasManifestMetadata -> prev.isVariantPlaylist
+                else -> prev.isVariantPlaylist && item.isVariantPlaylist
             }
             return prev.copy(
                 url = mergedUrl,
@@ -912,16 +1211,18 @@ object PageMediaSniffer {
                 audioLanguage = mergedLangs,
                 refererUrl = item.refererUrl ?: prev.refererUrl,
                 isMseBlob = prev.isMseBlob || item.isMseBlob,
-                isVariantPlaylist = prev.isVariantPlaylist && item.isVariantPlaylist,
+                isVariantPlaylist = mergedIsVariant,
                 thumbnailUrl = item.thumbnailUrl ?: prev.thumbnailUrl,
                 isDrmProtected = prev.isDrmProtected || item.isDrmProtected,
                 estimatedSizeBytes = mergedEstimated,
                 durationSeconds = if (item.durationSeconds > 0.0) item.durationSeconds else prev.durationSeconds,
-                availableQualities = (prev.availableQualities + item.availableQualities).distinct(),
+                availableQualities = mergedAvailableQualities,
                 isMetadataLoading = item.isMetadataLoading &&
-                    (mergedSize == null || mergedQuality == null || mergedLangs == null),
+                    (mergedSize == null || mergedQuality == null || mergedLangs == null ||
+                        (item.kind == SniffedMediaKind.STREAM && !mergedHasManifest)),
                 detectedAtMs = maxOf(prev.detectedAtMs, item.detectedAtMs),
-                isPlaying = prev.isPlaying || item.isPlaying
+                isPlaying = prev.isPlaying || item.isPlaying,
+                hasManifestMetadata = mergedHasManifest
             )
         }
 
@@ -944,24 +1245,75 @@ object PageMediaSniffer {
             !it.url.startsWith("blob:", ignoreCase = true) &&
                 (it.kind == SniffedMediaKind.VIDEO || it.kind == SniffedMediaKind.STREAM)
         }
-        val masterParentKeys = mergedValues
-            .filter { it.kind == SniffedMediaKind.STREAM && !it.isVariantPlaylist }
+        val masterStreams = mergedValues.filter {
+            it.kind == SniffedMediaKind.STREAM &&
+                !it.isVariantPlaylist &&
+                (it.hasManifestMetadata || it.availableQualities.size >= 2 ||
+                    isLikelyMasterPlaylistUrl(it.url) || !isLikelyVariantPlaylistUrl(it.url))
+        }
+        val strongMasterStreams = masterStreams.filter {
+            it.hasManifestMetadata || it.availableQualities.size >= 2 || isLikelyMasterPlaylistUrl(it.url)
+        }
+        val masterParentKeys = masterStreams
             .mapNotNull { extractParentPathKey(it.url) }
             .toSet()
 
         val filtered = mergedValues.filter { item ->
             if (item.isMseBlob && hasHttpVideoOrStream) return@filter false
-            if (item.isVariantPlaylist) {
+            if (item.kind == SniffedMediaKind.STREAM) {
                 val itemParentKey = extractParentPathKey(item.url)
-                if (itemParentKey != null && itemParentKey in masterParentKeys) return@filter false
+                val looksLikeVariant = item.isVariantPlaylist ||
+                    (!item.hasManifestMetadata && isLikelyVariantPlaylistUrl(item.url))
+                if (looksLikeVariant) {
+                    if (masterParentKeys.any { masterKey ->
+                            isSameOrChildParentKey(itemParentKey, masterKey) &&
+                                masterStreams.any { m -> m.url != item.url && extractParentPathKey(m.url) == masterKey }
+                        }
+                    ) {
+                        return@filter false
+                    }
+                    val ref = item.refererUrl?.trim().orEmpty()
+                    val title = item.title.trim()
+                    if (ref.isNotEmpty() && title.length >= 6 &&
+                        strongMasterStreams.any { master ->
+                            master.url != item.url &&
+                                master.refererUrl?.trim().equals(ref, ignoreCase = true) &&
+                                master.title.trim().equals(title, ignoreCase = true)
+                        }
+                    ) {
+                        return@filter false
+                    }
+                }
             }
             true
         }
-        val sorted = filtered.sortedWith(
+        // Final pass: if multiple unverified streams share the exact same embed referer, title, host,
+        // parent directory, and identical quality summary, keep only the highest-ranked representative.
+        val seenSameEmbedStreamKeys = HashSet<String>()
+        val deduped = filtered.sortedWith(
             compareBy<SniffedMediaItem> { mediaPriorityRank(it) }
+                .thenByDescending { it.hasManifestMetadata }
+                .thenByDescending { isLikelyMasterPlaylistUrl(it.url) }
+                .thenByDescending { it.availableQualities.size }
                 .thenByDescending { it.detectedAtMs }
-        )
-        return sorted.take(maxItems)
+        ).filter { item ->
+            if (item.kind != SniffedMediaKind.STREAM || item.isMseBlob) return@filter true
+            val ref = item.refererUrl?.trim().orEmpty()
+            val title = item.title.trim()
+            val parentKey = extractParentPathKey(item.url)
+            if (ref.isEmpty() || title.length < 6 || parentKey == null) return@filter true
+            if (item.hasManifestMetadata && !item.isVariantPlaylist && isLikelyMasterPlaylistUrl(item.url)) {
+                return@filter true
+            }
+            val qualSig = if (item.availableQualities.isNotEmpty()) {
+                item.availableQualities.joinToString(",")
+            } else {
+                item.qualityLabel.orEmpty()
+            }
+            val groupKey = "${ref.lowercase(Locale.ROOT)}|${title.lowercase(Locale.ROOT)}|$parentKey|${qualSig.lowercase(Locale.ROOT)}|${item.audioLanguage.orEmpty().lowercase(Locale.ROOT)}"
+            seenSameEmbedStreamKeys.add(groupKey)
+        }
+        return deduped.take(maxItems)
     }
 
     fun isMainVideoItem(item: SniffedMediaItem): Boolean = mediaPriorityRank(item) <= 2
@@ -1059,14 +1411,16 @@ object PageMediaSniffer {
                 return false;
             }
 
-            function reportItem(url, kind, mime, quality, sizeBytes, audioLang, isMseBlob, isVariantPlaylist, isPlaying) {
+            function reportItem(url, kind, mime, quality, sizeBytes, audioLang, isMseBlob, isVariantPlaylist, isPlaying, availableQualities, hasManifestMetadata, durationSec) {
                 var u = (url || '').trim();
                 if (!u || u.indexOf('data:') === 0) return;
                 if (u.indexOf('blob:') === 0 && mseBlobMap[u]) {
                     isMseBlob = true;
                 }
                 var playingFlag = !!isPlaying;
-                var key = u + '|' + (mime || '') + '|' + (quality || '') + '|' + (playingFlag ? '1' : '0');
+                var quals = Array.isArray(availableQualities) ? availableQualities.filter(Boolean) : [];
+                var manifestFlag = !!hasManifestMetadata;
+                var key = u + '|' + (mime || '') + '|' + (quality || '') + '|' + (audioLang || '') + '|' + quals.join(',') + '|' + (playingFlag ? '1' : '0') + '|' + (manifestFlag ? '1' : '0') + '|' + (isVariantPlaylist ? 'v' : 'm');
                 if (reportedUrls[key]) return;
                 if (reportedCount >= 500) {
                     reportedUrls = Object.create(null);
@@ -1089,8 +1443,95 @@ object PageMediaSniffer {
                     refererUrl: ref,
                     isMseBlob: !!isMseBlob,
                     isVariantPlaylist: !!isVariantPlaylist,
-                    isPlaying: playingFlag
+                    isPlaying: playingFlag,
+                    availableQualities: quals,
+                    hasManifestMetadata: manifestFlag,
+                    durationSeconds: durationSec > 0 ? durationSec : 0
                 }]);
+            }
+
+            function parseHlsManifestInJs(bodyText) {
+                var lines = String(bodyText || '').split(/\r?\n/);
+                var heights = [];
+                var seenH = {};
+                var bestBw = 0;
+                var langs = [];
+                var seenL = {};
+                var hasStreamInf = false;
+                var hasMedia = false;
+                var hasExtInf = false;
+                var dur = 0;
+                for (var i = 0; i < lines.length; i++) {
+                    var ln = lines[i].trim();
+                    if (!ln) continue;
+                    if (/^#EXT-X-STREAM-INF:/i.test(ln)) {
+                        hasStreamInf = true;
+                        var mr = ln.match(/RESOLUTION=(\d+)x(\d+)/i);
+                        if (mr) {
+                            var h = parseInt(mr[2], 10) || 0;
+                            if (h >= 120 && !seenH[h]) { seenH[h] = true; heights.push(h); }
+                        }
+                        var mb = ln.match(/(?:AVERAGE-)?BANDWIDTH=(\d+)/i);
+                        if (mb) {
+                            var bw = parseInt(mb[1], 10) || 0;
+                            if (bw > bestBw) bestBw = bw;
+                        }
+                    } else if (/^#EXT-X-MEDIA:/i.test(ln) && /TYPE=AUDIO/i.test(ln)) {
+                        hasMedia = true;
+                        var ml = ln.match(/LANGUAGE="([^"]+)"/i) || ln.match(/NAME="([^"]+)"/i);
+                        if (ml && ml[1]) {
+                            var lv = ml[1].trim();
+                            var lk = lv.toLowerCase();
+                            if (lv && !seenL[lk]) { seenL[lk] = true; langs.push(lv); }
+                        }
+                    } else if (/^#EXTINF:/i.test(ln)) {
+                        hasExtInf = true;
+                        var md = ln.match(/^#EXTINF:([0-9]+(?:\.[0-9]+)?)/i);
+                        if (md) dur += parseFloat(md[1]) || 0;
+                    }
+                }
+                heights.sort(function(a, b) { return b - a; });
+                var quals = heights.map(function(hv) {
+                    if (hv >= 2160) return '4K';
+                    if (hv >= 1440) return '1440p';
+                    return hv + 'p';
+                });
+                var qLabel = '';
+                if (quals.length > 1) {
+                    qLabel = quals.slice(0, 6).join(' / ');
+                    if (bestBw >= 1000000) qLabel += ' (' + (bestBw / 1000000).toFixed(1) + ' Mbps)';
+                    else if (bestBw > 0) qLabel += ' (' + Math.max(1, Math.round(bestBw / 1000)) + ' kbps)';
+                } else if (quals.length === 1) {
+                    qLabel = quals[0];
+                    if (bestBw >= 1000000) qLabel += ' • ' + (bestBw / 1000000).toFixed(1) + ' Mbps';
+                    else if (bestBw > 0) qLabel += ' • ' + Math.max(1, Math.round(bestBw / 1000)) + ' kbps';
+                }
+                var isMaster = hasStreamInf || hasMedia;
+                var isVariantOnly = hasExtInf && !isMaster;
+                return {
+                    isMaster: isMaster,
+                    isVariantOnly: isVariantOnly,
+                    quality: qLabel,
+                    quals: quals,
+                    audioLang: langs.join(', '),
+                    durationSec: dur,
+                    hasMetadata: isMaster || hasExtInf
+                };
+            }
+
+            function extractNearbyObjectHints(text, startIdx, endIdx) {
+                var q = '';
+                var lang = '';
+                try {
+                    var lo = Math.max(0, startIdx - 120);
+                    var hi = Math.min(text.length, endIdx + 180);
+                    var ctx = text.slice(lo, hi);
+                    var mq = ctx.match(/(?:"|'|)(?:label|quality|res|resolution|height)(?:"|'|)\s*[:=]\s*(?:"([^"]{1,24})"|'([^']{1,24})'|(\d{3,4}))/i);
+                    if (mq) q = (mq[1] || mq[2] || mq[3] || '').trim();
+                    var ml = ctx.match(/(?:"|'|)(?:lang|language|audio|audiolang|alang|srclang)(?:"|'|)\s*[:=]\s*(?:"([^"]{2,32})"|'([^']{2,32})')/i);
+                    if (ml) lang = (ml[1] || ml[2] || '').trim();
+                } catch (_) {}
+                return { quality: q, audioLang: lang };
             }
 
             function scanTextForMediaUrls(text) {
@@ -1104,7 +1545,8 @@ object PageMediaSniffer {
                     if (looksLikeMediaUrl(candidate)) {
                         count++;
                         var isStream = /\.m3u8?|\.mpd/i.test(candidate);
-                        reportItem(candidate, isStream ? 'stream' : '', '', '', 0, '', false, false);
+                        var hints = extractNearbyObjectHints(slice, m.index, m.index + m[0].length);
+                        reportItem(candidate, isStream ? 'stream' : '', '', hints.quality, 0, hints.audioLang, false, false, false);
                     }
                 }
             }
@@ -1113,8 +1555,21 @@ object PageMediaSniffer {
                 if (!bodyText || typeof bodyText !== 'string') return;
                 var trimmed = bodyText.replace(/^\uFEFF/, '').trimStart();
                 if (trimmed.indexOf('#EXTM3U') === 0) {
-                    var isMaster = trimmed.indexOf('#EXT-X-STREAM-INF') !== -1 || trimmed.indexOf('#EXT-X-MEDIA:') !== -1;
-                    reportItem(reqUrl, 'stream', 'application/vnd.apple.mpegurl', '', 0, '', false, !isMaster);
+                    var hls = parseHlsManifestInJs(trimmed);
+                    reportItem(
+                        reqUrl,
+                        'stream',
+                        'application/vnd.apple.mpegurl',
+                        hls.quality,
+                        0,
+                        hls.audioLang,
+                        false,
+                        hls.isVariantOnly,
+                        false,
+                        hls.quals,
+                        hls.hasMetadata,
+                        hls.durationSec
+                    );
                     return;
                 }
                 var head = trimmed.length > 4096 ? trimmed.slice(0, 4096) : trimmed;
@@ -1630,7 +2085,67 @@ object PageMediaSniffer {
                     return '';
                 }
                 var topPoster = extractPagePoster(document, pageRef);
-                function pushItem(url, kind, title, mime, quality, sizeBytes, audioLang, referer, thumbnailUrl, isPlaying) {
+                function extractPlayerMenuHints(el, docRoot) {
+                    var langs = [];
+                    var seenL = {};
+                    var quals = [];
+                    var seenQ = {};
+                    var langRe = /^(?:hindi|english|bengali|bangla|tamil|telugu|malayalam|kannada|punjabi|marathi|gujarati|urdu|bhojpuri|odia|oriya|assamese|japanese|korean|chinese|mandarin|cantonese|spanish|french|german|italian|portuguese|russian|arabic|turkish|indonesian|thai|vietnamese|polish|dutch|swedish)$/i;
+                    var qualRe = /^(?:[•·✓✔*\-\s]*)(?:auto[\s•·\-]+)?((?:4320|2160|1440|1080|720|540|480|360|240|144)p|4k|2k|uhd|fhd)(?:[\s•·\-]*(?:full\s*hd|fhd|uhd|qhd|hd|sd|hq|ld))?$/i;
+                    function pushLang(v) {
+                        var t = String(v || '').trim().replace(/\s+/g, ' ');
+                        if (!t || !langRe.test(t)) return;
+                        var k = t.toLowerCase();
+                        if (!seenL[k]) { seenL[k] = true; langs.push(t); }
+                    }
+                    function pushQual(v) {
+                        var raw = String(v || '').trim().replace(/\s+/g, ' ');
+                        var m = raw.match(qualRe);
+                        if (!m || !m[1]) return;
+                        var token = m[1].toLowerCase();
+                        var norm = (token === '4k' || token === 'uhd') ? '4K'
+                            : (token === '2k' || token === 'qhd') ? '1440p'
+                            : (token === 'fhd') ? '1080p'
+                            : token;
+                        if (!seenQ[norm]) { seenQ[norm] = true; quals.push(norm); }
+                    }
+                    function scanContainer(container, selector) {
+                        if (!container || !container.querySelectorAll) return;
+                        var items = container.querySelectorAll(selector);
+                        var maxItems = Math.min(items.length, 160);
+                        for (var i = 0; i < maxItems; i++) {
+                            var node = items[i];
+                            pushQual(node.getAttribute && (node.getAttribute('data-quality') || node.getAttribute('data-res') || ''));
+                            pushLang(node.getAttribute && (node.getAttribute('data-lang') || node.getAttribute('data-language') || ''));
+                            var txt = (node.textContent || '').trim();
+                            if (txt.length >= 2 && txt.length <= 36) {
+                                pushQual(txt);
+                                pushLang(txt);
+                            }
+                        }
+                    }
+                    try {
+                        var itemSel = 'option, button, li, [role="option"], [role="menuitem"], [role="menuitemradio"], [data-quality], [data-res], [data-lang], [data-language]';
+                        if (el) {
+                            var container = el;
+                            for (var step = 0; step < 6 && container && container.parentElement; step++) {
+                                var p = container.parentElement;
+                                var pTag = (p.tagName || '').toUpperCase();
+                                if (pTag === 'BODY' || pTag === 'HTML' || pTag === 'MAIN' || pTag === 'ARTICLE') break;
+                                container = p;
+                            }
+                            scanContainer(container, itemSel);
+                        }
+                        if (docRoot && docRoot.querySelectorAll) {
+                            var panels = docRoot.querySelectorAll('.jw-settings-menu, .jw-settings-submenu-items, .art-setting-panel, .art-controls, .plyr__menu, .plyr__controls, .vjs-menu-content, [role="menu"], [role="listbox"], [class*="quality"], [class*="resolution"]');
+                            for (var pi = 0; pi < panels.length && pi < 24; pi++) {
+                                scanContainer(panels[pi], itemSel);
+                            }
+                        }
+                    } catch (_) {}
+                    return { langs: langs, quals: quals };
+                }
+                function pushItem(url, kind, title, mime, quality, sizeBytes, audioLang, referer, thumbnailUrl, isPlaying, availableQualities) {
                     if (!url || typeof url !== 'string') return;
                     var u = url.trim()
                         .replace(/\\u0026/gi, '&')
@@ -1638,10 +2153,32 @@ object PageMediaSniffer {
                         .replace(/&amp;/gi, '&');
                     if (!u || u.indexOf('data:') === 0) return;
                     var playingFlag = !!isPlaying;
+                    var quals = Array.isArray(availableQualities) ? availableQualities.filter(Boolean) : [];
                     if (seen[u]) {
                         if (playingFlag) seen[u].isPlaying = true;
                         if (quality && !seen[u].quality) seen[u].quality = String(quality).trim();
-                        if (audioLang && !seen[u].audioLanguage) seen[u].audioLanguage = String(audioLang).trim();
+                        if (audioLang) {
+                            var existingL = seen[u].audioLanguage ? seen[u].audioLanguage.split(',') : [];
+                            var incomingL = String(audioLang).split(',');
+                            var mergedL = [];
+                            var lMap = {};
+                            existingL.concat(incomingL).forEach(function(tok) {
+                                var ct = String(tok || '').trim();
+                                var lk = ct.toLowerCase();
+                                if (ct && !lMap[lk]) { lMap[lk] = true; mergedL.push(ct); }
+                            });
+                            seen[u].audioLanguage = mergedL.join(', ');
+                        }
+                        if (quals.length) {
+                            var qMap = {};
+                            var mergedQ = [];
+                            (seen[u].availableQualities || []).concat(quals).forEach(function(qv) {
+                                var cq = String(qv || '').trim();
+                                var qk = cq.toLowerCase();
+                                if (cq && !qMap[qk]) { qMap[qk] = true; mergedQ.push(cq); }
+                            });
+                            seen[u].availableQualities = mergedQ;
+                        }
                         return;
                     }
                     var itemObj = {
@@ -1655,15 +2192,33 @@ object PageMediaSniffer {
                         refererUrl: (referer || pageRef || '').trim(),
                         thumbnailUrl: resolveAbsUrl(thumbnailUrl || '', referer || pageRef),
                         isMseBlob: !!(u.indexOf('blob:') === 0 && mseMap[u]),
-                        isPlaying: playingFlag
+                        isPlaying: playingFlag,
+                        availableQualities: quals
                     };
                     seen[u] = itemObj;
                     results.push(itemObj);
+                }
+                function extractScriptNearbyHints(text, startIdx, endIdx) {
+                    var q = '';
+                    var lang = '';
+                    try {
+                        var lo = Math.max(0, startIdx - 120);
+                        var hi = Math.min(text.length, endIdx + 180);
+                        var ctx = text.slice(lo, hi);
+                        var mq = ctx.match(/(?:"|'|)(?:label|quality|res|resolution|height)(?:"|'|)\s*[:=]\s*(?:"([^"]{1,24})"|'([^']{1,24})'|(\d{3,4}))/i);
+                        if (mq) q = (mq[1] || mq[2] || mq[3] || '').trim();
+                        var ml = ctx.match(/(?:"|'|)(?:lang|language|audio|audiolang|alang|srclang)(?:"|'|)\s*[:=]\s*(?:"([^"]{2,32})"|'([^']{2,32})')/i);
+                        if (ml) lang = (ml[1] || ml[2] || '').trim();
+                    } catch (_) {}
+                    return { quality: q, audioLang: lang };
                 }
                 function scanRoot(root, docRef, docTitle, fallbackPoster) {
                     if (!root) return;
                     var docPoster = extractPagePoster(root, docRef) || fallbackPoster || '';
                     var els = root.querySelectorAll('video, audio');
+                    var docMenuHints = extractPlayerMenuHints(els.length > 0 ? els[0] : null, root);
+                    var docQualLabel = docMenuHints.quals.length > 1 ? docMenuHints.quals.join(' / ') : '';
+                    var docLangLabel = docMenuHints.langs.join(', ');
                     for (var i = 0; i < els.length; i++) {
                         var el = els[i];
                         var tagKind = el.tagName.toLowerCase();
@@ -1673,15 +2228,27 @@ object PageMediaSniffer {
                                 el.getAttribute('data-thumb') || el.getAttribute('data-thumbnail') || '',
                             docRef
                         ) || docPoster;
+                        var menuHints = extractPlayerMenuHints(el, root);
                         var vw = el.videoWidth || 0;
                         var vh = el.videoHeight || 0;
-                        var domQuality = (vw > 0 && vh > 0)
-                            ? (vw + 'x' + vh)
-                            : (el.getAttribute('data-quality') || el.getAttribute('data-res') || '');
-                        var domSize = parseInt(el.getAttribute('data-size') || el.getAttribute('data-bytes') || '0', 10) || 0;
+                        var domQuality = (menuHints.quals.length > 1)
+                            ? menuHints.quals.join(' / ')
+                            : ((vw > 0 && vh > 0)
+                                ? (vw + 'x' + vh)
+                                : (el.getAttribute('data-quality') || el.getAttribute('data-res') || ''));
                         var elLang = el.getAttribute('data-audio-lang') || el.getAttribute('data-lang') ||
                             (tagKind === 'audio' ? (el.getAttribute('lang') || '') : '');
                         var audioLang = extractAudioLangs(el, elLang);
+                        if (menuHints.langs.length > 0) {
+                            var combinedL = [];
+                            var seenCL = {};
+                            (audioLang ? audioLang.split(',') : []).concat(menuHints.langs).forEach(function(lv) {
+                                var cl = String(lv || '').trim();
+                                var ck = cl.toLowerCase();
+                                if (cl && !seenCL[ck]) { seenCL[ck] = true; combinedL.push(cl); }
+                            });
+                            audioLang = combinedL.join(', ');
+                        }
                         var elPlaying = false;
                         try {
                             elPlaying = !!el.__browsonWasPlayed ||
@@ -1689,14 +2256,16 @@ object PageMediaSniffer {
                                 (el.currentTime > 0 && !el.ended);
                         } catch (_) {}
                         var currentSrcUrl = el.currentSrc || '';
-                        var attrQuality = el.getAttribute('data-quality') || el.getAttribute('data-res') || '';
+                        var attrQuality = (menuHints.quals.length > 1)
+                            ? menuHints.quals.join(' / ')
+                            : (el.getAttribute('data-quality') || el.getAttribute('data-res') || '');
                         var attrSize = parseInt(el.getAttribute('data-size') || el.getAttribute('data-bytes') || '0', 10) || 0;
-                        if (currentSrcUrl) pushItem(currentSrcUrl, tagKind, title, '', domQuality, attrSize, audioLang, docRef, elPoster, elPlaying);
-                        if (el.src && el.src !== currentSrcUrl) pushItem(el.src, tagKind, title, '', attrQuality, attrSize, audioLang, docRef, elPoster, elPlaying);
+                        if (currentSrcUrl) pushItem(currentSrcUrl, tagKind, title, '', domQuality, attrSize, audioLang, docRef, elPoster, elPlaying, menuHints.quals);
+                        if (el.src && el.src !== currentSrcUrl) pushItem(el.src, tagKind, title, '', attrQuality, attrSize, audioLang, docRef, elPoster, elPlaying, menuHints.quals);
                         var attrCandidates = ['data-src', 'data-video', 'data-stream', 'data-file', 'data-hls', 'data-dash', 'data-m3u8', 'data-mpd', 'data-source', 'data-playlist', 'data-url'];
                         for (var a = 0; a < attrCandidates.length; a++) {
                             var dv = el.getAttribute(attrCandidates[a]);
-                            if (dv && dv !== currentSrcUrl) pushItem(dv, tagKind, title, '', attrQuality, 0, audioLang, docRef, elPoster, elPlaying);
+                            if (dv && dv !== currentSrcUrl) pushItem(dv, tagKind, title, '', attrQuality, 0, audioLang, docRef, elPoster, elPlaying, menuHints.quals);
                         }
                         var sources = el.querySelectorAll('source');
                         for (var j = 0; j < sources.length; j++) {
@@ -1707,7 +2276,7 @@ object PageMediaSniffer {
                             var srcSize = parseInt(s.getAttribute('data-size') || s.getAttribute('data-bytes') || s.getAttribute('size') || '0', 10) || 0;
                             var srcLang = s.getAttribute('data-audio-lang') || s.getAttribute('data-lang') ||
                                 s.getAttribute('srclang') || s.getAttribute('lang') || audioLang;
-                            pushItem(s.src, tagKind, title, s.type || '', srcQuality, srcSize, srcLang, docRef, elPoster, elPlaying && matchesCurrent);
+                            pushItem(s.src, tagKind, title, s.type || '', srcQuality, srcSize, srcLang, docRef, elPoster, elPlaying && matchesCurrent, matchesCurrent ? menuHints.quals : []);
                         }
                     }
                     var links = root.querySelectorAll('a[href*=".mp4"], a[href*=".m3u8"], a[href*=".mpd"], a[href*=".webm"], a[href*=".mkv"], a[href*=".mp3"], a[href*=".m4a"]');
@@ -1735,7 +2304,19 @@ object PageMediaSniffer {
                                 var isPerfMedia = isPerfStream || /\.(?:mp4|webm|mkv|m4v|mov|mp3|m4a|aac|opus|flac)(?:$|[?#])/i.test(rl) ||
                                     /[?&]mime=(?:video|audio)/i.test(rl);
                                 if (isPerfMedia) {
-                                    pushItem(ru, isPerfStream ? 'stream' : '', docTitle || '', '', '', 0, '', docRef, docPoster);
+                                    pushItem(
+                                        ru,
+                                        isPerfStream ? 'stream' : '',
+                                        docTitle || '',
+                                        '',
+                                        isPerfStream ? docQualLabel : '',
+                                        0,
+                                        isPerfStream ? docLangLabel : '',
+                                        docRef,
+                                        docPoster,
+                                        false,
+                                        isPerfStream ? docMenuHints.quals : []
+                                    );
                                 }
                             }
                         }
@@ -1760,7 +2341,10 @@ object PageMediaSniffer {
                             if (!/\.(?:ts|m4s|vtt|srt)(?:$|[?#])/i.test(cand)) {
                                 scriptFound++;
                                 var kindHint = /\.m3u8?|\.mpd/i.test(cand) ? 'stream' : 'video';
-                                pushItem(cand, kindHint, docTitle || '', '', '', 0, '', docRef, docPoster);
+                                var sHints = extractScriptNearbyHints(slice, match.index, match.index + match[0].length);
+                                var scriptQual = sHints.quality || (kindHint === 'stream' ? docQualLabel : '');
+                                var scriptLang = sHints.audioLang || (kindHint === 'stream' ? docLangLabel : '');
+                                pushItem(cand, kindHint, docTitle || '', '', scriptQual, 0, scriptLang, docRef, docPoster, false, kindHint === 'stream' ? docMenuHints.quals : []);
                             }
                         }
                     }
@@ -1851,10 +2435,15 @@ object PageMediaSniffer {
                     }
                 }
                 val rawQuality = obj.optString("quality").trim().ifBlank { null }
+                val rawQualMulti = rawQuality?.let { extractAllQualitiesFromText(it) }.orEmpty()
                 val normalizedQuality = rawQuality?.let {
-                    it.toIntOrNull()?.takeIf { h -> h >= 120 }?.let { h -> formatQualityFromDimensions(0, h) }
-                        ?: extractQualityFromText(it)
-                        ?: it
+                    when {
+                        it.contains('/') && rawQualMulti.size > 1 -> it
+                        rawQualMulti.size > 1 -> rawQualMulti.take(6).joinToString(" / ")
+                        it.toIntOrNull()?.takeIf { h -> h >= 120 } != null ->
+                            formatQualityFromDimensions(0, it.toInt())
+                        else -> extractQualityFromText(it) ?: it
+                    }
                 }
                 val sizeBytes = obj.optLong("sizeBytes", 0L).takeIf { it > 0L }
                 val rawAudioLang = obj.optString("audioLanguage").trim().ifBlank { null }
@@ -1862,6 +2451,17 @@ object PageMediaSniffer {
                 val isMseBlob = obj.optBoolean("isMseBlob", false)
                 val isVariantPlaylist = obj.optBoolean("isVariantPlaylist", false)
                 val isPlaying = obj.optBoolean("isPlaying", false)
+                val hasManifestMetadata = obj.optBoolean("hasManifestMetadata", false)
+                val durationSec = obj.optDouble("durationSeconds", 0.0).takeIf { it.isFinite() && it > 0.0 } ?: 0.0
+                val availQualsArr = obj.optJSONArray("availableQualities")
+                val availQuals = buildList {
+                    if (availQualsArr != null) {
+                        for (qIdx in 0 until availQualsArr.length()) {
+                            val qv = availQualsArr.optString(qIdx).trim()
+                            if (qv.isNotEmpty()) add(qv)
+                        }
+                    }
+                }.ifEmpty { rawQualMulti }
                 val thumbnailUrl = obj.optString("thumbnailUrl").trim().takeIf {
                     it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
                 }
@@ -1877,7 +2477,10 @@ object PageMediaSniffer {
                     isMseBlob = isMseBlob,
                     isVariantPlaylist = isVariantPlaylist,
                     thumbnailUrl = thumbnailUrl,
-                    isPlaying = isPlaying
+                    availableQualities = availQuals,
+                    isPlaying = isPlaying,
+                    hasManifestMetadata = hasManifestMetadata,
+                    durationSeconds = durationSec
                 )?.let { add(it) }
             }
         }
@@ -1963,10 +2566,15 @@ object PageMediaSniffer {
             }
         }
 
-        val audioLanguages = linkedSetOf<String>().apply {
-            addAll(defaultAudioLanguages)
-            addAll(otherAudioLanguages)
+        val audioLanguages = linkedSetOf<String>()
+        (defaultAudioLanguages + otherAudioLanguages).forEach { rawLang ->
+            val norm = normalizeSingleLanguageToken(rawLang) ?: rawLang.trim()
+            if (norm.isNotEmpty() && audioLanguages.none { it.equals(norm, ignoreCase = true) }) {
+                audioLanguages.add(norm)
+            }
         }
+        val specificAudioLangs = audioLanguages.filterNot { it in GENERIC_AUDIO_LABELS }
+        val finalAudioLangs = specificAudioLangs.ifEmpty { audioLanguages.toList() }
         val isLive = hasExtInf && !hasEndList
         val availableQualities = allHeights.sortedDescending().map { h ->
             when {
@@ -1984,7 +2592,7 @@ object PageMediaSniffer {
 
         val qualityLabel = when {
             availableQualities.size > 1 -> {
-                val sorted = availableQualities.take(3).joinToString(" / ")
+                val sorted = availableQualities.take(6).joinToString(" / ")
                 val bitrate = formatBitrateLabel(bestBandwidth.takeIf { it > 0L })
                 if (bitrate != null) "$sorted ($bitrate)" else sorted
             }
@@ -1997,14 +2605,16 @@ object PageMediaSniffer {
             else -> null
         }
 
+        val isMediaPlaylistOnly = hasExtInf && allHeights.isEmpty() && audioLanguages.isEmpty()
         return ParsedStreamManifestMetadata(
             qualityLabel = qualityLabel,
-            audioLanguage = audioLanguages.takeIf { it.isNotEmpty() }?.joinToString(", "),
+            audioLanguage = finalAudioLangs.takeIf { it.isNotEmpty() }?.joinToString(", "),
             sizeBytes = estimatedSize,
             isDrmProtected = isDrmProtected,
             isLive = isLive,
             durationSeconds = totalDurationSec,
-            availableQualities = availableQualities
+            availableQualities = availableQualities,
+            isMediaPlaylistOnly = isMediaPlaylistOnly
         )
     }
 
@@ -2073,9 +2683,19 @@ object PageMediaSniffer {
             null
         }
 
+        val dedupedDashLangs = linkedSetOf<String>()
+        audioLanguages.forEach { rawLang ->
+            val norm = normalizeSingleLanguageToken(rawLang) ?: rawLang.trim()
+            if (norm.isNotEmpty() && dedupedDashLangs.none { it.equals(norm, ignoreCase = true) }) {
+                dedupedDashLangs.add(norm)
+            }
+        }
+        val specificDashLangs = dedupedDashLangs.filterNot { it in GENERIC_AUDIO_LABELS }
+        val finalDashLangs = specificDashLangs.ifEmpty { dedupedDashLangs.toList() }
+
         val qualityLabel = when {
             availableQualities.size > 1 -> {
-                val sorted = availableQualities.take(3).joinToString(" / ")
+                val sorted = availableQualities.take(6).joinToString(" / ")
                 val bitrate = formatBitrateLabel(bestBandwidth.takeIf { it > 0L })
                 if (bitrate != null) "$sorted ($bitrate)" else sorted
             }
@@ -2089,7 +2709,7 @@ object PageMediaSniffer {
 
         return ParsedStreamManifestMetadata(
             qualityLabel = qualityLabel,
-            audioLanguage = audioLanguages.takeIf { it.isNotEmpty() }?.joinToString(", "),
+            audioLanguage = finalDashLangs.takeIf { it.isNotEmpty() }?.joinToString(", "),
             sizeBytes = estimatedSize,
             isDrmProtected = isDrmProtected,
             isLive = isLive,
@@ -2120,15 +2740,28 @@ object PageMediaSniffer {
                 sizeBytes = item.sizeBytes ?: cached.sizeBytes,
                 estimatedSizeBytes = item.estimatedSizeBytes ?: cached.estimatedSizeBytes,
                 durationSeconds = if (item.durationSeconds > 0.0) item.durationSeconds else cached.durationSeconds,
-                availableQualities = cached.availableQualities.ifEmpty { item.availableQualities },
+                availableQualities = if (cached.hasManifestMetadata && cached.availableQualities.isNotEmpty()) {
+                    cached.availableQualities
+                } else {
+                    mergeSortedQualities(item.availableQualities, cached.availableQualities)
+                },
                 isDrmProtected = item.isDrmProtected || cached.isDrmProtected,
-                qualityLabel = item.qualityLabel ?: cached.qualityLabel,
-                audioLanguage = item.audioLanguage ?: cached.audioLanguage,
+                qualityLabel = if (cached.hasManifestMetadata && !cached.qualityLabel.isNullOrBlank()) {
+                    cached.qualityLabel
+                } else {
+                    item.qualityLabel ?: cached.qualityLabel
+                },
+                audioLanguage = if (cached.hasManifestMetadata && !cached.audioLanguage.isNullOrBlank()) {
+                    cached.audioLanguage
+                } else {
+                    dedupeLanguages(item.audioLanguage, cached.audioLanguage)
+                },
                 mimeHint = item.mimeHint ?: cached.mimeHint,
                 refererUrl = item.refererUrl ?: cached.refererUrl,
-                isMetadataLoading = false
+                isMetadataLoading = false,
+                hasManifestMetadata = item.hasManifestMetadata || cached.hasManifestMetadata
             )
-            if (cleanUrl in completedProbeUrls || mergedCached.sizeBytes != null || mergedCached.kind == SniffedMediaKind.STREAM) {
+            if (cleanUrl in completedProbeUrls || mergedCached.sizeBytes != null || mergedCached.hasManifestMetadata) {
                 return mergedCached
             }
         }
@@ -2162,6 +2795,8 @@ object PageMediaSniffer {
         var foundQuality = item.qualityLabel
         var foundLanguage = item.audioLanguage
         var foundMime = item.mimeHint
+        var foundHasManifest = item.hasManifestMetadata
+        var foundIsVariant = item.isVariantPlaylist
         var probeSucceeded = false
 
         if (item.kind == SniffedMediaKind.STREAM) {
@@ -2186,15 +2821,18 @@ object PageMediaSniffer {
                         } else {
                             parseHlsMasterManifest(bodyText)
                         }
-                        if (foundQuality == null) foundQuality = parsed.qualityLabel
-                        if (foundLanguage == null) foundLanguage = parsed.audioLanguage
-                        if (foundEstimatedSize == null) foundEstimatedSize = parsed.sizeBytes
-                        if (foundDurationSec <= 0.0 && parsed.durationSeconds > 0.0) foundDurationSec = parsed.durationSeconds
-                        if (foundAvailableQualities.isEmpty() && parsed.availableQualities.isNotEmpty()) {
+                        // Manifest metadata is ground truth — overwrite weak title/URL guesses.
+                        if (!parsed.qualityLabel.isNullOrBlank()) foundQuality = parsed.qualityLabel
+                        if (!parsed.audioLanguage.isNullOrBlank()) foundLanguage = parsed.audioLanguage
+                        if (parsed.sizeBytes != null) foundEstimatedSize = parsed.sizeBytes
+                        if (parsed.durationSeconds > 0.0) foundDurationSec = parsed.durationSeconds
+                        if (parsed.availableQualities.isNotEmpty()) {
                             foundAvailableQualities = parsed.availableQualities
                         }
                         if (parsed.isDrmProtected) foundIsDrm = true
                         foundIsLive = parsed.isLive
+                        foundIsVariant = parsed.isMediaPlaylistOnly
+                        foundHasManifest = true
                     }
                 }
             }
@@ -2248,15 +2886,17 @@ object PageMediaSniffer {
                             } else {
                                 parseHlsMasterManifest(bodyText)
                             }
-                            if (foundQuality == null) foundQuality = parsed.qualityLabel
-                            if (foundLanguage == null) foundLanguage = parsed.audioLanguage
-                            if (foundEstimatedSize == null) foundEstimatedSize = parsed.sizeBytes
-                            if (foundDurationSec <= 0.0 && parsed.durationSeconds > 0.0) foundDurationSec = parsed.durationSeconds
-                            if (foundAvailableQualities.isEmpty() && parsed.availableQualities.isNotEmpty()) {
+                            if (!parsed.qualityLabel.isNullOrBlank()) foundQuality = parsed.qualityLabel
+                            if (!parsed.audioLanguage.isNullOrBlank()) foundLanguage = parsed.audioLanguage
+                            if (parsed.sizeBytes != null) foundEstimatedSize = parsed.sizeBytes
+                            if (parsed.durationSeconds > 0.0) foundDurationSec = parsed.durationSeconds
+                            if (parsed.availableQualities.isNotEmpty()) {
                                 foundAvailableQualities = parsed.availableQualities
                             }
                             if (parsed.isDrmProtected) foundIsDrm = true
                             foundIsLive = parsed.isLive
+                            foundIsVariant = parsed.isMediaPlaylistOnly
+                            foundHasManifest = true
                         }
                     }
                 }
@@ -2315,7 +2955,9 @@ object PageMediaSniffer {
             qualityLabel = foundQuality,
             audioLanguage = foundLanguage,
             refererUrl = effectiveReferer,
-            isMetadataLoading = false
+            isVariantPlaylist = foundIsVariant,
+            isMetadataLoading = false,
+            hasManifestMetadata = foundHasManifest
         )
         if (probeSucceeded || foundSize != null || foundEstimatedSize != null || foundQuality != null || foundLanguage != null) {
             metadataCache[cleanUrl] = updated

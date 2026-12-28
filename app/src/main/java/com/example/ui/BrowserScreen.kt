@@ -1736,6 +1736,7 @@ fun BrowserScreen(
                 lastPreviewProgressCaptured = 0
                 previewPendingProgress = 0
                 previewRetryCount = 0
+                resetPreviewSnapshotCycle()
                 previewCaptureGeneration++
                 lastCommittedUrlRef.set(null)
                 pageUrlRef.set(targetUrl)
@@ -3390,14 +3391,43 @@ fun BrowserScreen(
             pageMediaSheetItems.forEach { item ->
                 val cached = PageMediaSniffer.getCachedMetadata(item.url)
                 if (cached != null) {
+                    val useCachedManifest = cached.hasManifestMetadata && !item.hasManifestMetadata
+                    val mergedQuals = if (useCachedManifest && cached.availableQualities.isNotEmpty()) {
+                        cached.availableQualities
+                    } else {
+                        (item.availableQualities + cached.availableQualities).distinct()
+                    }
                     cachedUpdates[item.url] = item.copy(
                         kind = cached.kind,
                         isLiveStream = cached.isLiveStream,
+                        isDrmProtected = item.isDrmProtected || cached.isDrmProtected,
                         sizeBytes = item.sizeBytes ?: cached.sizeBytes,
-                        qualityLabel = item.qualityLabel ?: cached.qualityLabel,
-                        audioLanguage = item.audioLanguage ?: cached.audioLanguage,
+                        estimatedSizeBytes = if (useCachedManifest && cached.estimatedSizeBytes != null) {
+                            cached.estimatedSizeBytes
+                        } else {
+                            item.estimatedSizeBytes ?: cached.estimatedSizeBytes
+                        },
+                        durationSeconds = if (useCachedManifest && cached.durationSeconds > 0.0) {
+                            cached.durationSeconds
+                        } else if (item.durationSeconds > 0.0) {
+                            item.durationSeconds
+                        } else {
+                            cached.durationSeconds
+                        },
+                        availableQualities = mergedQuals,
+                        qualityLabel = if (useCachedManifest && !cached.qualityLabel.isNullOrBlank()) {
+                            cached.qualityLabel
+                        } else {
+                            item.qualityLabel ?: cached.qualityLabel
+                        },
+                        audioLanguage = if (useCachedManifest && !cached.audioLanguage.isNullOrBlank()) {
+                            cached.audioLanguage
+                        } else {
+                            item.audioLanguage ?: cached.audioLanguage
+                        },
                         mimeHint = item.mimeHint ?: cached.mimeHint,
                         refererUrl = item.refererUrl ?: cached.refererUrl,
+                        hasManifestMetadata = item.hasManifestMetadata || cached.hasManifestMetadata,
                         isMetadataLoading = false
                     )
                 }
@@ -3406,11 +3436,16 @@ fun BrowserScreen(
                 pageMediaSheetItems = pageMediaSheetItems.map { cachedUpdates[it.url] ?: it }
             }
             val itemsToProbe = pageMediaSheetItems.filter { item ->
+                val cached = PageMediaSniffer.getCachedMetadata(item.url)
+                val needsStreamManifest = item.kind == SniffedMediaKind.STREAM && !item.hasManifestMetadata
                 (item.url.startsWith("http://", ignoreCase = true) ||
                     item.url.startsWith("https://", ignoreCase = true)) &&
-                    PageMediaSniffer.getCachedMetadata(item.url) == null &&
+                    cached == null &&
                     !PageMediaSniffer.isProbeRecentlyFailed(item.url) &&
-                    (item.sizeBytes == null || item.qualityLabel == null || item.audioLanguage == null)
+                    (item.sizeBytes == null ||
+                        item.qualityLabel == null ||
+                        item.audioLanguage == null ||
+                        needsStreamManifest)
             }
             if (itemsToProbe.isEmpty()) return@LaunchedEffect
             val remainingLoading = itemsToProbe.map { it.url }.toMutableSet()
@@ -3457,10 +3492,45 @@ fun BrowserScreen(
                     }.orEmpty()
                     pageMediaSheetItems = merged.map { current ->
                         when {
-                            current.url == enriched.url -> enriched.copy(
-                                isPlaying = current.isPlaying || enriched.isPlaying,
-                                isMetadataLoading = false
-                            )
+                            current.url == enriched.url -> {
+                                val useEnrichedManifest = enriched.hasManifestMetadata
+                                current.copy(
+                                    kind = enriched.kind,
+                                    isLiveStream = enriched.isLiveStream,
+                                    isDrmProtected = current.isDrmProtected || enriched.isDrmProtected,
+                                    sizeBytes = enriched.sizeBytes ?: current.sizeBytes,
+                                    estimatedSizeBytes = if (useEnrichedManifest && enriched.estimatedSizeBytes != null) {
+                                        enriched.estimatedSizeBytes
+                                    } else {
+                                        current.estimatedSizeBytes ?: enriched.estimatedSizeBytes
+                                    },
+                                    durationSeconds = if (useEnrichedManifest && enriched.durationSeconds > 0.0) {
+                                        enriched.durationSeconds
+                                    } else if (enriched.durationSeconds > 0.0) {
+                                        enriched.durationSeconds
+                                    } else {
+                                        current.durationSeconds
+                                    },
+                                    availableQualities = if (useEnrichedManifest && enriched.availableQualities.isNotEmpty()) {
+                                        enriched.availableQualities
+                                    } else {
+                                        (enriched.availableQualities + current.availableQualities).distinct()
+                                    },
+                                    qualityLabel = if (useEnrichedManifest && !enriched.qualityLabel.isNullOrBlank()) {
+                                        enriched.qualityLabel
+                                    } else {
+                                        current.qualityLabel ?: enriched.qualityLabel
+                                    },
+                                    audioLanguage = if (useEnrichedManifest && !enriched.audioLanguage.isNullOrBlank()) {
+                                        enriched.audioLanguage
+                                    } else {
+                                        current.audioLanguage ?: enriched.audioLanguage
+                                    },
+                                    hasManifestMetadata = current.hasManifestMetadata || enriched.hasManifestMetadata,
+                                    isPlaying = current.isPlaying || enriched.isPlaying,
+                                    isMetadataLoading = false
+                                )
+                            }
                             current.url in remainingLoading -> current.copy(isMetadataLoading = true)
                             else -> current
                         }
