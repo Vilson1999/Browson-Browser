@@ -190,5 +190,51 @@ class BlobDownloadHelperTest {
         assertTrue(dlJs.contains("toBlob"))
         assertTrue(dlJs.contains("googleusercontent"))
         assertTrue(dlJs.contains("blob_fallback_url"))
+        assertTrue(dlJs.contains("tryVideoFallback"))
+        assertTrue(dlJs.contains("performance.getEntriesByType"))
+        assertTrue(dlJs.contains("isMse"))
+    }
+
+    @Test
+    fun selectBestFallbackMedia_prefersMasterNonDrmStreamOverVariantAndVideo() {
+        assertEquals(256L * 1024L * 1024L, BlobDownloadHelper.MAX_CHUNKED_BLOB_BYTES)
+        val drmStream = com.example.webview.SniffedMediaItem(
+            url = "https://cdn.example.com/drm/master.m3u8",
+            title = "DRM",
+            kind = com.example.webview.SniffedMediaKind.STREAM,
+            isDrmProtected = true
+        )
+        val variantStream = com.example.webview.SniffedMediaItem(
+            url = "https://cdn.example.com/ep1/360p/index.m3u8",
+            title = "360p",
+            kind = com.example.webview.SniffedMediaKind.STREAM,
+            isVariantPlaylist = true
+        )
+        val masterStream = com.example.webview.SniffedMediaItem(
+            url = "https://cdn.example.com/ep1/master.m3u8",
+            title = "Master",
+            kind = com.example.webview.SniffedMediaKind.STREAM,
+            isVariantPlaylist = false
+        )
+        val directVideo = com.example.webview.SniffedMediaItem(
+            url = "https://cdn.example.com/ep1.mp4",
+            title = "MP4",
+            kind = com.example.webview.SniffedMediaKind.VIDEO,
+            sizeBytes = 50_000_000L
+        )
+        val blobOnly = com.example.webview.SniffedMediaItem(
+            url = "blob:https://example.com/123",
+            title = "Blob",
+            kind = com.example.webview.SniffedMediaKind.VIDEO
+        )
+        assertEquals(
+            masterStream.url,
+            BlobDownloadHelper.selectBestFallbackMedia(listOf(blobOnly, drmStream, variantStream, directVideo, masterStream))?.url
+        )
+        assertEquals(
+            directVideo.url,
+            BlobDownloadHelper.selectBestFallbackMedia(listOf(blobOnly, drmStream, directVideo))?.url
+        )
+        assertNull(BlobDownloadHelper.selectBestFallbackMedia(listOf(blobOnly, drmStream)))
     }
 }

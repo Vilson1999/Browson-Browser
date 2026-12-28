@@ -324,7 +324,7 @@ class ContentBlockerTest {
         )
         assertNull(ContentBlockerEngine.shouldInterceptWebResource(mainFrameReq, "https://news.example.com"))
 
-        // Tracking script returns application/javascript with CORS header
+        // Tracking script returns network-error blocked response (403 + IOException on read)
         val scriptReq = fakeWebResourceRequest(
             url = "https://connect.facebook.net/en_US/fbevents.js",
             headers = mapOf("Sec-Fetch-Dest" to "script", "Referer" to "https://shop.example.com/")
@@ -332,10 +332,16 @@ class ContentBlockerTest {
         val scriptResp = ContentBlockerEngine.shouldInterceptWebResource(scriptReq, "")
         assertNotNull(scriptResp)
         assertEquals("application/javascript", scriptResp?.mimeType)
-        assertEquals(200, scriptResp?.statusCode)
-        assertEquals("*", scriptResp?.responseHeaders?.get("Access-Control-Allow-Origin"))
+        assertEquals(403, scriptResp?.statusCode)
+        var scriptReadThrew = false
+        try {
+            scriptResp?.data?.read()
+        } catch (_: java.io.IOException) {
+            scriptReadThrew = true
+        }
+        assertTrue("Blocked script stream must throw IOException so fetch/script onerror triggers", scriptReadThrew)
 
-        // Ad tracking pixel image returns 1x1 transparent GIF
+        // Ad tracking pixel image returns network-error blocked response (403 + IOException on read)
         val imgReq = fakeWebResourceRequest(
             url = "https://pixel.facebook.com/tr?id=12345",
             headers = mapOf("Sec-Fetch-Dest" to "image")
@@ -343,6 +349,7 @@ class ContentBlockerTest {
         val imgResp = ContentBlockerEngine.shouldInterceptWebResource(imgReq, "https://shop.example.com/")
         assertNotNull(imgResp)
         assertEquals("image/gif", imgResp?.mimeType)
+        assertEquals(403, imgResp?.statusCode)
 
         // Legitimate first-party script is allowed through
         val cleanReq = fakeWebResourceRequest(
@@ -778,6 +785,111 @@ class ContentBlockerTest {
         assertTrue(com.example.network.WebViewAdBlocker.COSMETIC_FILTER_JS.contains("iframe[id^=\"aswift_\"]"))
         assertTrue(com.example.network.WebViewAdBlocker.COSMETIC_FILTER_JS.contains("amp-ad"))
 
+        ContentBlockerEngine.resetToDefaults()
+    }
+
+    @Test
+    fun `ad block modes meet EasyList uBlock AdGuard minimum block rates and keep scoped exceptions isolated`() {
+        // Scoped ~third-party exception must NOT globally whitelist third-party requests
+        val parsed = FilterListParser.parseText(
+            """
+            ||analytics.amplitude.com^
+            @@||analytics.amplitude.com^$~third-party
+            @@://googleadservices.com^|
+            """.trimIndent()
+        )
+        assertNotNull(
+            parsed.matches(
+                requestHost = "analytics.amplitude.com",
+                requestUrlLower = "https://analytics.amplitude.com/v2/httpapi",
+                pageHost = "news.example.com",
+                isThirdParty = true,
+                resourceType = BlockerResourceType.XHR
+            )
+        )
+        assertTrue(parsed.exceptionDomains.isEmpty())
+
+        val adBlockBenchmarkHosts = listOf(
+            // superadblocktest.com screenshot domains
+            "stats.g.doubleclick.net", "static.doubleclick.net", "m.doubleclick.net",
+            "mediavisor.doubleclick.net", "pubads.g.doubleclick.net", "securepubads.g.doubleclick.net",
+            "pagead.l.doubleclick.net", "media.net", "static.media.net", "contextual.media.net",
+            "adservetx.media.net", "ads30.adcolony.com", "pagead2.googlesyndication.com",
+            "adservice.google.com", "googleadservices.com", "pagead2.googleadservices.com",
+            "afs.googlesyndication.com", "tpc.googlesyndication.com", "googletagservices.com",
+            "googleads.g.doubleclick.net", "googleads4.g.doubleclick.net", "ad.doubleclick.net",
+            "adclick.g.doubleclick.net", "cm.g.doubleclick.net", "adtago.s3.amazonaws.com",
+            "analyticsengine.s3.amazonaws.com", "advice-ads.s3.amazonaws.com",
+            "advertising-api-eu.amazon.com", "amazon-adsystem.com", "aax.amazon-adsystem.com",
+            "aan.amazon.com", "c.amazon-adsystem.com", "fls-na.amazon.com",
+            // turtlecute / EasyList / uBlock / AdGuard analytics & telemetry
+            "google-analytics.com", "analytics.google.com", "googletagmanager.com",
+            "connect.facebook.net", "pixel.facebook.com", "an.facebook.com",
+            "hotjar.com", "static.hotjar.com", "mouseflow.com", "luckyorange.com",
+            "freshmarketer.com", "clarity.ms", "mixpanel.com", "amplitude.com",
+            "heapanalytics.com", "segment.io", "fullstory.com", "logrocket.io",
+            "smartlook.com", "crazyegg.com", "optimizely.com", "browser.sentry-cdn.com",
+            "sentry.io", "notify.bugsnag.com", "stats.wp.com", "matomo.org",
+            "newrelic.com", "bam.nr-data.net", "click.googleanalytics.com",
+            // OEM telemetry
+            "samsungads.com", "smetrics.samsung.com", "metrics.icloud.com", "metrics.mzstatic.com",
+            "iadsdk.apple.com", "books-analytics-events.apple.com", "data.mistat.xiaomi.com",
+            "sdkconfig.ad.xiaomi.com", "tracking.rus.miui.com", "metrics.data.hicloud.com",
+            "iot-logser.realme.com", "adsfs.oppomobile.com", "open.oneplus.net", "metrics.data.oneplus.cn",
+            // Social / SSP / native / CPM networks (mix of lite, normal, high tiers)
+            "analytics.tiktok.com", "ads-api.tiktok.com", "log.byteoversea.com",
+            "ads.yahoo.com", "analytics.yahoo.com", "partnerads.ysm.yahoo.com",
+            "mc.yandex.ru", "metrika.yandex.ru", "adfox.yandex.ru",
+            "events.reddit.com", "ads.pinterest.com", "log.pinterest.com",
+            "unityads.unity3d.com", "ads-api.twitter.com", "bat.bing.com", "c.bing.com",
+            "ads.linkedin.com", "px.ads.linkedin.com", "tr.snapchat.com",
+            "app-measurement.com", "firebaselogging-pa.googleapis.com", "crashlyticsreports-pa.googleapis.com",
+            "adjust.com", "appsflyer.com", "branch.io", "outbrain.com", "taboola.com",
+            "criteo.com", "adnxs.com", "rubiconproject.com", "pubmatic.com", "openx.net",
+            "casalemedia.com", "adsrvr.org", "adroll.com", "adform.net", "moatads.com",
+            "scorecardresearch.com", "quantserve.com", "chartbeat.com", "doubleverify.com",
+            "adsafeprotected.com",
+            // Normal tier native networks (~5%)
+            "cdn.mgid.com", "revcontent.com", "zergnet.com", "adblade.com", "adpushup.com",
+            // High tier CPM/popunder networks (~5%)
+            "www.effectivegatecpm.com", "highperformanceformat.com", "monetag.com", "ad-maven.com", "hilltopads.net"
+        )
+
+        fun blockPercent(mode: AdBlockerMode): Double {
+            ContentBlockerEngine.setAdBlockerEnabled(true)
+            ContentBlockerEngine.setTrackerBlockerEnabled(true)
+            ContentBlockerEngine.setAdBlockerMode(mode)
+            val blocked = adBlockBenchmarkHosts.count { host ->
+                ContentBlockerEngine.shouldBlockResource(
+                    requestUrl = "https://$host/script.js",
+                    pageUrl = "https://superadblocktest.com/",
+                    resourceType = BlockerResourceType.XHR
+                ) != null
+            }
+            return (blocked * 100.0) / adBlockBenchmarkHosts.size
+        }
+
+        val litePct = blockPercent(AdBlockerMode.LITE)
+        val normalPct = blockPercent(AdBlockerMode.NORMAL)
+        val highPct = blockPercent(AdBlockerMode.HIGH)
+
+        assertTrue("Expected LITE >= 85%, got $litePct%", litePct >= 85.0)
+        assertTrue("Expected NORMAL >= 90%, got $normalPct%", normalPct >= 90.0)
+        assertTrue("Expected HIGH >= 95%, got $highPct%", highPct >= 95.0)
+
+        // Safe major sites remain unblocked in HIGH mode
+        val safeSites = listOf(
+            "https://www.google.com/search?q=test",
+            "https://github.com/assets/app.js",
+            "https://en.wikipedia.org/w/load.php",
+            "https://www.reddit.com/r/android/",
+            "https://www.bing.com/search?q=test",
+            "https://duckduckgo.com/?q=test"
+        )
+        ContentBlockerEngine.setAdBlockerMode(AdBlockerMode.HIGH)
+        safeSites.forEach { url ->
+            assertNull("Safe URL must not be blocked: $url", ContentBlockerEngine.shouldBlockResource(url, url))
+        }
         ContentBlockerEngine.resetToDefaults()
     }
 }

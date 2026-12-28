@@ -932,7 +932,8 @@ object WebViewSessionBinder {
                                 if (totalSize > BlobDownloadHelper.MAX_CHUNKED_BLOB_BYTES) {
                                     post {
                                         if (!session.isDestroyed) {
-                                            AppNotificationBus.show("File exceeds 64 MB browser export limit.", isError = true)
+                                            val limitMb = BlobDownloadHelper.MAX_CHUNKED_BLOB_BYTES / (1024L * 1024L)
+                                            AppNotificationBus.show("File exceeds $limitMb MB browser export limit.", isError = true)
                                         }
                                     }
                                     return@addWebMessageListener
@@ -1053,10 +1054,42 @@ object WebViewSessionBinder {
                                 if (!isMainFrame || !isCurrentTab()) return@addWebMessageListener
                                 val cleanMsg = json.optString("message").trim().take(240).takeIf { it.isNotBlank() }
                                     ?: BlobDownloadHelper.GENERIC_BLOB_ERROR_MESSAGE
+                                val isMse = json.optBoolean("isMse", false) || cleanMsg == BlobDownloadHelper.MSE_BLOB_ERROR_MESSAGE
+                                val isVideo = isMse || json.optBoolean("isVideo", false)
+                                val fallbackItem = if (isVideo) {
+                                    BlobDownloadHelper.selectBestFallbackMedia(pool.sniffedMediaByTab[tabKey].orEmpty())
+                                } else null
                                 post {
-                                    if (!session.isDestroyed) {
-                                        AppNotificationBus.show(cleanMsg, isError = true)
+                                    if (session.isDestroyed) return@post
+                                    if (fallbackItem != null) {
+                                        val ua = settings.userAgentString.orEmpty()
+                                        val fallbackMime = fallbackItem.mimeHint
+                                            ?: if (fallbackItem.kind == SniffedMediaKind.STREAM) "application/vnd.apple.mpegurl" else "video/mp4"
+                                        val fallbackName = BrowserDownloadManager.guessStreamSafeFileName(
+                                            url = fallbackItem.url,
+                                            contentDisposition = null,
+                                            mimeType = fallbackMime,
+                                            preferredTitle = fallbackItem.title
+                                        )
+                                        val cd = "attachment; filename=\"$fallbackName\""
+                                        val p = persistent()
+                                        if (p != null) {
+                                            val handled = p.onEnqueueDownload(
+                                                fallbackItem.url,
+                                                ua,
+                                                cd,
+                                                fallbackMime,
+                                                fallbackItem.sizeBytes ?: -1L
+                                            )
+                                            if (!handled) {
+                                                val ext = BrowserDownloadManager.extractDownloadExtension(fallbackName).ifBlank { "mp4" }
+                                                p.onDownloadStarted(fallbackName, fallbackItem.url, 0L, ext)
+                                                ui()?.onNotifyDownloadFallback("Downloading $fallbackName")
+                                            }
+                                            return@post
+                                        }
                                     }
+                                    AppNotificationBus.show(cleanMsg, isError = true)
                                 }
                             }
                         }
@@ -1085,7 +1118,8 @@ object WebViewSessionBinder {
                             if (sizeLong > BlobDownloadHelper.MAX_CHUNKED_BLOB_BYTES) {
                                 post {
                                     if (!session.isDestroyed) {
-                                        AppNotificationBus.show("File exceeds 64 MB browser export limit.", isError = true)
+                                        val limitMb = BlobDownloadHelper.MAX_CHUNKED_BLOB_BYTES / (1024L * 1024L)
+                                        AppNotificationBus.show("File exceeds $limitMb MB browser export limit.", isError = true)
                                     }
                                 }
                                 return
@@ -1204,10 +1238,43 @@ object WebViewSessionBinder {
                             if (session.isDestroyed || !isCurrentTab()) return
                             val cleanMsg = message?.trim()?.take(240)?.takeIf { it.isNotBlank() }
                                 ?: BlobDownloadHelper.GENERIC_BLOB_ERROR_MESSAGE
+                            val fallbackItem = if (cleanMsg == BlobDownloadHelper.MSE_BLOB_ERROR_MESSAGE ||
+                                cleanMsg.contains("video", ignoreCase = true) ||
+                                cleanMsg.contains("blob", ignoreCase = true)
+                            ) {
+                                BlobDownloadHelper.selectBestFallbackMedia(pool.sniffedMediaByTab[tabKey].orEmpty())
+                            } else null
                             post {
-                                if (!session.isDestroyed) {
-                                    AppNotificationBus.show(cleanMsg, isError = true)
+                                if (session.isDestroyed) return@post
+                                if (fallbackItem != null) {
+                                    val ua = settings.userAgentString.orEmpty()
+                                    val fallbackMime = fallbackItem.mimeHint
+                                        ?: if (fallbackItem.kind == SniffedMediaKind.STREAM) "application/vnd.apple.mpegurl" else "video/mp4"
+                                    val fallbackName = BrowserDownloadManager.guessStreamSafeFileName(
+                                        url = fallbackItem.url,
+                                        contentDisposition = null,
+                                        mimeType = fallbackMime,
+                                        preferredTitle = fallbackItem.title
+                                    )
+                                    val cd = "attachment; filename=\"$fallbackName\""
+                                    val p = persistent()
+                                    if (p != null) {
+                                        val handled = p.onEnqueueDownload(
+                                            fallbackItem.url,
+                                            ua,
+                                            cd,
+                                            fallbackMime,
+                                            fallbackItem.sizeBytes ?: -1L
+                                        )
+                                        if (!handled) {
+                                            val ext = BrowserDownloadManager.extractDownloadExtension(fallbackName).ifBlank { "mp4" }
+                                            p.onDownloadStarted(fallbackName, fallbackItem.url, 0L, ext)
+                                            ui()?.onNotifyDownloadFallback("Downloading $fallbackName")
+                                        }
+                                        return@post
+                                    }
                                 }
+                                AppNotificationBus.show(cleanMsg, isError = true)
                             }
                         }
                     },

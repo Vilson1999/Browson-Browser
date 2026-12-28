@@ -636,16 +636,24 @@ object FilterListParser {
                 emptyList()
             }
 
-            // Never whitelist domains for cosmetic-only modifiers, $badfilter, $removeparam, or site-scoped domain= rules
-            val isCosmeticOrUnsupportedException = exOptions.any { opt ->
+            // Never whitelist domains globally for cosmetic-only, $badfilter, $removeparam,
+            // site-scoped domain=, party-scoped (~third-party/~3p/first-party/1p), or
+            // resource-type-scoped exceptions (they must not disable third-party blocking everywhere).
+            val isScopedOrUnsupportedException = exOptions.any { opt ->
                 opt == "badfilter" || opt == "elemhide" || opt == "generichide" || opt == "specifichide" ||
                     opt == "ehide" || opt == "ghide" || opt == "shide" ||
                     opt == "removeparam" || opt.startsWith("removeparam=") ||
                     opt == "csp" || opt.startsWith("csp=") ||
+                    opt == "~third-party" || opt == "~3p" || opt == "first-party" || opt == "1p" ||
+                    opt == "script" || opt == "image" || opt == "xmlhttprequest" || opt == "xhr" ||
+                    opt == "media" || opt == "stylesheet" || opt == "subdocument" || opt == "popup" ||
+                    opt == "document" || opt == "font" || opt == "object" || opt == "ping" ||
+                    opt == "websocket" ||
                     opt.startsWith("domain=")
             }
-            if (isCosmeticOrUnsupportedException) return
+            if (isScopedOrUnsupportedException) return
 
+            // Ignore malformed exceptions like "@@://googleadservices.com^|"
             if (ruleBody.startsWith("||")) {
                 val after = ruleBody.removePrefix("||")
                 val sepIdx = after.indexOfAny(charArrayOf('^', '/', '*', '?'))
@@ -656,7 +664,14 @@ object FilterListParser {
                     }
                 } else {
                     val clean = after.replace("^", "").replace("*", "").trim()
-                    if (clean.length >= 6) {
+                    val lowerClean = clean.lowercase(Locale.US)
+                    val isBroadCoreAdException = lowerClean.contains("googlesyndication.com") ||
+                        lowerClean.contains("googleadservices.com") ||
+                        lowerClean.contains("doubleclick.net") ||
+                        lowerClean.contains("amazon-adsystem.com") ||
+                        lowerClean.contains("media.net") ||
+                        lowerClean.contains("adcolony.com")
+                    if (clean.length >= 6 && (!isBroadCoreAdException || (clean.length >= 40 && clean.contains("?")))) {
                         bucket.addExceptionSubstring(clean)
                     }
                 }
@@ -1408,7 +1423,25 @@ object BuiltInBaselineFilters {
                     "andbeyond.media",
                     "confiant-integrations.net",
                     "geoedge.be",
-                    "ad-score.com"
+                    "ad-score.com",
+                    // Curated EasyList / uBlock / AdGuard ad buckets & regional/social ad endpoints
+                    "adtago.s3.amazonaws.com",
+                    "analyticsengine.s3.amazonaws.com",
+                    "advice-ads.s3.amazonaws.com",
+                    "advertising-api-eu.amazon.com",
+                    "aan.amazon.com",
+                    "ads.pinterest.com",
+                    "ads.youtube.com",
+                    "ads-api.tiktok.com",
+                    "ads-sg.tiktok.com",
+                    "business-api.tiktok.com",
+                    "partnerads.ysm.yahoo.com",
+                    "gemini.yahoo.com",
+                    "adtech.yahooinc.com",
+                    "adfox.yandex.ru",
+                    "offerwall.yandex.net",
+                    "samsungads.com",
+                    "an.facebook.com"
                 )
                 // Additional native, content-recommendation, and publisher networks (Normal: 90%–95%)
                 val normalExtraAdDomains = listOf(
@@ -2048,6 +2081,60 @@ object BuiltInBaselineFilters {
                     "secure.adnxs.com",
                     "match.adsrvr.org",
                     "cm.g.doubleclick.net",
+                    // Curated EasyList / uBlock / AdGuard privacy, crash, analytics & OEM telemetry
+                    "analytics.s3.amazonaws.com",
+                    "click.googleanalytics.com",
+                    "browser.sentry-cdn.com",
+                    "sentry.io",
+                    "notify.bugsnag.com",
+                    "sessions.bugsnag.com",
+                    "matomo.org",
+                    "freshmarketer.com",
+                    "optimizely.com",
+                    "analytics-sg.tiktok.com",
+                    "log.byteoversea.com",
+                    "metrika.yandex.ru",
+                    "adfstat.yandex.ru",
+                    "udcm.yahoo.com",
+                    "log.fc.yahoo.com",
+                    "geo.yahoo.com",
+                    "events.reddit.com",
+                    "d.reddit.com",
+                    "log.pinterest.com",
+                    "trk.pinterest.com",
+                    "app-measurement.com",
+                    "firebaselogging-pa.googleapis.com",
+                    "crashlyticsreports-pa.googleapis.com",
+                    "smetrics.samsung.com",
+                    "nmetrics.samsung.com",
+                    "samsung-com.112.2o7.net",
+                    "metrics.mzstatic.com",
+                    "books-analytics-events.apple.com",
+                    "weather-analytics-events.apple.com",
+                    "notes-analytics-events.apple.com",
+                    "data.mistat.xiaomi.com",
+                    "data.mistat.india.xiaomi.com",
+                    "data.mistat.rus.xiaomi.com",
+                    "sdkconfig.ad.xiaomi.com",
+                    "sdkconfig.ad.intl.xiaomi.com",
+                    "tracking.rus.miui.com",
+                    "metrics.data.hicloud.com",
+                    "metrics2.data.hicloud.com",
+                    "grs.hicloud.com",
+                    "logservice.hicloud.com",
+                    "logservice1.hicloud.com",
+                    "logbak.hicloud.com",
+                    "iot-eu-logser.realme.com",
+                    "iot-logser.realme.com",
+                    "bdapi-ads.realmemobile.com",
+                    "bdapi-in-ads.realmemobile.com",
+                    "adsfs.oppomobile.com",
+                    "adx.ads.oppomobile.com",
+                    "ck.ads.oppomobile.com",
+                    "data.ads.oppomobile.com",
+                    "open.oneplus.net",
+                    "click.oneplus.cn",
+                    "metrics.data.oneplus.cn",
                     "stats.g.doubleclick.net",
                     "dsum-sec.casalemedia.com",
                     "ssum-sec.casalemedia.com",

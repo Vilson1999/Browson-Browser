@@ -284,6 +284,35 @@ internal object DownloadHttpCompat {
         }
     }
 
+    fun isRetryableHttpCode(code: Int): Boolean =
+        code == 408 || code == 429 || code in 500..504 || code in 520..526
+
+    fun parseRetryAfterMillis(headerValue: String?, maxMs: Long = 5_000L): Long? {
+        val raw = headerValue?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val seconds = raw.toLongOrNull() ?: return null
+        return (seconds * 1000L).coerceIn(250L, maxMs)
+    }
+
+    fun shouldRetryWithHttp1OnFailure(t: Throwable): Boolean {
+        val className = t::class.java.name
+        val msg = t.message.orEmpty()
+        return t is java.net.ProtocolException ||
+            t is java.io.EOFException ||
+            className.contains("StreamResetException", ignoreCase = true) ||
+            msg.contains("HTTP/2", ignoreCase = true) ||
+            msg.contains("RST_STREAM", ignoreCase = true) ||
+            msg.contains("STREAM_REFUSED", ignoreCase = true) ||
+            msg.contains("PROTOCOL_ERROR", ignoreCase = true)
+    }
+
+    fun formatHttpErrorMessage(code: Int, notFoundLabel: String = "File not found"): String = when (code) {
+        401, 403 -> "Access denied (HTTP $code)"
+        404, 410 -> "$notFoundLabel (HTTP $code)"
+        429 -> "Too many requests (HTTP 429)"
+        502, 503, 504 -> "Server gateway error (HTTP $code)"
+        else -> "HTTP $code"
+    }
+
     private const val DEFAULT_STREAM_UA =
         "Mozilla/5.0 (Linux; Android 15; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 }

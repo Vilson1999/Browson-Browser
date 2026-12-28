@@ -494,15 +494,14 @@ class DashToMp4Downloader(
                         profileIdx++
                         continue
                     }
-                    val retryable = code == 408 || code == 429 || code == 500 || code == 502 || code == 503 || code == 504
-                    val msg = when (code) {
-                        401, 403 -> "Access denied (HTTP $code)"
-                        404 -> "DASH segment not found (HTTP 404)"
-                        else -> "HTTP $code"
-                    }
+                    val retryable = DownloadHttpCompat.isRetryableHttpCode(code)
+                    val msg = DownloadHttpCompat.formatHttpErrorMessage(code, notFoundLabel = "DASH segment not found")
                     if (retryable && attempt < maxAttempts - 1) {
-                        retryDelayMs = response.header("Retry-After")?.trim()?.toLongOrNull()
-                            ?.times(1000L)?.coerceIn(250L, 3000L)
+                        if (code == 502 || code == 504 || code in 520..526) {
+                            val http1Idx = headerProfiles.indexOfFirst { it.forceHttp1 }
+                            if (http1Idx >= 0) profileIdx = http1Idx
+                        }
+                        retryDelayMs = DownloadHttpCompat.parseRetryAfterMillis(response.header("Retry-After"), maxMs = 3000L)
                             ?: if (attempt == 0) 350L else 900L
                     }
                     throw IOException(msg)

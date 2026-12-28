@@ -334,9 +334,12 @@ class FiveSiteBlockerAndYouTubeAuditTest {
                 site.pageUrl
             )
             if (resp != null) {
-                // Verify HTTP 200 MIME-matched safe response (never broken HTTP 204)
-                assertEquals("Expected HTTP 200 for ${req.url}", 200, resp.statusCode)
-                assertEquals("*", resp.responseHeaders["Access-Control-Allow-Origin"])
+                val inferred = ContentBlockerEngine.inferResourceType(req.url, req.headers)
+                if (inferred == BlockerResourceType.STYLESHEET || inferred == BlockerResourceType.SUBDOCUMENT) {
+                    assertEquals("Expected HTTP 200 for ${req.url}", 200, resp.statusCode)
+                } else {
+                    assertEquals("Expected network-blocked 403 for ${req.url}", 403, resp.statusCode)
+                }
                 return true
             }
             val pageHost = Uri.parse(site.pageUrl).host?.lowercase()
@@ -344,7 +347,11 @@ class FiveSiteBlockerAndYouTubeAuditTest {
             if (WebViewAdBlocker.isBlockedRequest(req.url, reqHost, pageHost)) {
                 val inferred = ContentBlockerEngine.inferResourceType(req.url, req.headers)
                 val fallbackResp = WebViewAdBlocker.blockedResponse(req.url, inferred)
-                assertEquals(200, fallbackResp.statusCode)
+                if (inferred == BlockerResourceType.STYLESHEET || inferred == BlockerResourceType.SUBDOCUMENT) {
+                    assertEquals(200, fallbackResp.statusCode)
+                } else {
+                    assertEquals(403, fallbackResp.statusCode)
+                }
                 return true
             }
             return false
@@ -466,7 +473,7 @@ class FiveSiteBlockerAndYouTubeAuditTest {
         assertNull(client.shouldInterceptRequest(webView, fakeRequest("https://example.com/assets/video.mp4", headers = mapOf("Referer" to pageUrl))))
         val adDoubleClick = client.shouldInterceptRequest(webView, fakeRequest("https://googleads.g.doubleclick.net/pagead/viewthroughconversion/1", headers = mapOf("Sec-Fetch-Dest" to "script", "Referer" to pageUrl)))
         assertNotNull(adDoubleClick)
-        assertEquals(200, adDoubleClick!!.statusCode)
+        assertEquals(403, adDoubleClick!!.statusCode)
 
         // 3. Verify non-gesture popup blocking inside WebChromeClient.onCreateWindow
         val beforePopups = ContentBlockerEngine.state.value.blockedPopupsCount

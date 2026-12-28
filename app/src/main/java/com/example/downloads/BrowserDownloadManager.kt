@@ -631,6 +631,17 @@ class BrowserDownloadManager(
     private val isReleased = AtomicBoolean(false)
 
     fun shutdownForAppExit() {
+        runCatching {
+            runBlocking(Dispatchers.IO) {
+                withTimeoutOrNull(1500L) {
+                    shutdownForAppExitSuspend()
+                }
+            }
+        }
+        release()
+    }
+
+    internal suspend fun shutdownForAppExitSuspend() {
         isReleased.set(true)
         val handlesSnapshot = synchronized(jobLock) {
             waitingQueue.clear()
@@ -640,14 +651,9 @@ class BrowserDownloadManager(
             abortHandleAsync(handle)
             cancelProgressNotification(handle.id)
         }
-        runCatching {
-            runBlocking(Dispatchers.IO) {
-                withTimeoutOrNull(1500L) {
-                    pauseAll()
-                }
-            }
+        if (handlesSnapshot.isNotEmpty()) {
+            pauseAll()
         }
-        release()
     }
 
     fun release() {
@@ -2059,8 +2065,10 @@ class BrowserDownloadManager(
                         handle.unregisterResponse(probeResp)
                         response = null
                     }
-                } else if (probeResp.code in listOf(403, 405, 416, 501, 400)) {
-                    // Server rejected Range probe (some WAFs/CDNs block Range: bytes=0-0 with 403); retry plain GET without Range
+                } else if (probeResp.code in listOf(403, 405, 416, 501, 400) ||
+                    DownloadHttpCompat.isRetryableHttpCode(probeResp.code)
+                ) {
+                    // Server rejected Range probe or hit a gateway error (e.g. 403/502 on Range: bytes=0-0); retry plain GET without Range
                     probeResp.close()
                     handle.unregisterResponse(probeResp)
                     response = null
@@ -2115,11 +2123,7 @@ class BrowserDownloadManager(
             if (!alreadyCompleteOnDisk) {
                 val activeResp = response!!
                 if (!activeResp.isSuccessful && activeResp.code != 206) {
-                    val msg = when (activeResp.code) {
-                        401, 403 -> "Access denied (HTTP ${activeResp.code})"
-                        404 -> "File not found (HTTP 404)"
-                        else -> "HTTP ${activeResp.code}"
-                    }
+                    val msg = DownloadHttpCompat.formatHttpErrorMessage(activeResp.code)
                     markFailedIfActive(handle, currentItem, existingBytes, msg)
                     return
                 }
@@ -2617,11 +2621,7 @@ class BrowserDownloadManager(
             handle.registerResponse(streamResp)
             if (!isHandleStillValid(handle)) return
             if (!streamResp.isSuccessful && streamResp.code != 206) {
-                val msg = when (streamResp.code) {
-                    401, 403 -> "Access denied (HTTP ${streamResp.code})"
-                    404 -> "File not found (HTTP 404)"
-                    else -> "HTTP ${streamResp.code}"
-                }
+                val msg = DownloadHttpCompat.formatHttpErrorMessage(streamResp.code)
                 throw IOException(msg)
             }
             val body = streamResp.body ?: throw IOException("Empty stream response")
@@ -3036,11 +3036,11 @@ class BrowserDownloadManager(
                     throw CancellationException("Download paused or cancelled")
                 }
                 val code = segResp.code
-                if (code == 408 || code == 429 || code in 500..504) {
+                if (DownloadHttpCompat.isRetryableHttpCode(code)) {
                     if (attempt >= maxAttempts - 1) {
                         throw IOException("Server returned HTTP $code for segment ${segment.index}")
                     }
-                    val retryAfterMs = parseRetryAfterMillis(segResp.header("Retry-After"))
+                    val retryAfterMs = DownloadHttpCompat.parseRetryAfterMillis(segResp.header("Retry-After"))
                     val backoffMs = retryAfterMs ?: (400L * (1 shl attempt.coerceAtMost(4)))
                     delay(backoffMs.coerceIn(250L, 5_000L))
                     continue
@@ -3247,9 +3247,13 @@ class BrowserDownloadManager(
             referer = referer,
             hasCookies = !cookies.isNullOrBlank()
         )
+        val maxTransientRetries = 3
+        var transientRetries = 0
         var lastResp: Response? = null
         var lastProfile = profiles.first()
-        for ((index, profile) in profiles.withIndex()) {
+        var index = 0
+        var currentProfile = profiles[0]
+        while (index < profiles.size) {
             val resp = openHttpCall(
                 handle = handle,
                 url = url,
@@ -3258,18 +3262,60 @@ class BrowserDownloadManager(
                 rangeStart = rangeStart,
                 rangeEnd = rangeEnd,
                 ifRange = ifRange,
-                headerProfile = profile,
+                headerProfile = currentProfile,
                 preloadedCookies = cookies
             )
             lastResp = resp
-            lastProfile = profile
-            if (resp.code != 403 || stopAfterFirst403 || index == profiles.lastIndex) {
-                return resp to profile
-            }
+            lastProfile = currentProfile
+            val code = resp.code
+            val isRetryable = DownloadHttpCompat.isRetryableHttpCode(code)
             if (!isHandleStillValid(handle) || !currentCoroutineContext().isActive) {
-                return resp to profile
+                return resp to currentProfile
             }
-            runCatching { resp.close() }
+            if (code == 403) {
+                if (stopAfterFirst403 || index == profiles.lastIndex) {
+                    return resp to currentProfile
+                }
+                runCatching { resp.close() }
+                index++
+                currentProfile = profiles[index]
+                continue
+            }
+            if (isRetryable) {
+                if (stopAfterFirst403 || transientRetries >= maxTransientRetries) {
+                    return resp to currentProfile
+                }
+                val retryAfterMs = DownloadHttpCompat.parseRetryAfterMillis(resp.header("Retry-After"))
+                val backoffMs = retryAfterMs ?: when (transientRetries) {
+                    0 -> 450L
+                    1 -> 1_100L
+                    else -> 2_200L
+                }
+                runCatching { resp.close() }
+                transientRetries++
+                delay(backoffMs)
+                if (!isHandleStillValid(handle) || !currentCoroutineContext().isActive) {
+                    throw CancellationException("Download paused or cancelled")
+                }
+                // Rotate to HTTP/1.1 and cleaner headers on gateway/proxy errors (e.g. 502/504)
+                currentProfile = when (transientRetries) {
+                    1 -> currentProfile.copy(forceHttp1 = true, includeOrigin = false)
+                    2 -> currentProfile.copy(
+                        forceHttp1 = true,
+                        includeOrigin = false,
+                        useBrowserNavigationHeaders = !currentProfile.useBrowserNavigationHeaders
+                    )
+                    else -> DownloadHeaderProfile(
+                        includeReferer = false,
+                        includeOrigin = false,
+                        includeCookies = false,
+                        useBrowserNavigationHeaders = false,
+                        forceHttp1 = true
+                    )
+                }
+                continue
+            }
+            return resp to currentProfile
         }
         return lastResp!! to lastProfile
     }
@@ -3324,6 +3370,27 @@ class BrowserDownloadManager(
         }
         return try {
             call.execute()
+        } catch (t: Throwable) {
+            if (!headerProfile.forceHttp1 &&
+                isHandleStillValid(handle) &&
+                currentCoroutineContext().isActive &&
+                DownloadHttpCompat.shouldRetryWithHttp1OnFailure(t)
+            ) {
+                cancelWatcher?.dispose()
+                handle.unregisterCall(call)
+                return openHttpCall(
+                    handle = handle,
+                    url = url,
+                    userAgent = userAgent,
+                    referer = referer,
+                    rangeStart = rangeStart,
+                    rangeEnd = rangeEnd,
+                    ifRange = ifRange,
+                    headerProfile = headerProfile.copy(forceHttp1 = true),
+                    preloadedCookies = preloadedCookies
+                )
+            }
+            throw t
         } finally {
             cancelWatcher?.dispose()
             handle.unregisterCall(call)

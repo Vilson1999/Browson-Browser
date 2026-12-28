@@ -4,6 +4,7 @@ import android.content.Context
 import com.example.data.MasterBackupPayload
 import com.example.data.MasterBackupSection
 import com.example.data.SavedLoginStore
+import com.example.model.BrowserTab
 import com.example.ui.BrowserUiState
 import com.example.ui.components.AppNotificationBus
 import kotlinx.coroutines.CancellationException
@@ -43,6 +44,7 @@ object DeviceSyncController {
         direction: DeviceSyncDirection,
         uiStateProvider: () -> BrowserUiState,
         onApplyMergedPayload: (MasterBackupPayload, Set<MasterBackupSection>) -> Unit,
+        onApplyTabMenu: ((List<BrowserTab>, Boolean) -> Unit)? = null,
         forceLoopbackForTest: Boolean = false
     ): Result<ActiveHostSession> {
         DeviceSyncStore.init(context)
@@ -121,7 +123,8 @@ object DeviceSyncController {
                     direction = direction,
                     expiresAt = expiresAt,
                     uiStateProvider = uiStateProvider,
-                    onApplyMergedPayload = onApplyMergedPayload
+                    onApplyMergedPayload = onApplyMergedPayload,
+                    onApplyTabMenu = onApplyTabMenu
                 )
             }
             session
@@ -137,7 +140,8 @@ object DeviceSyncController {
         direction: DeviceSyncDirection,
         expiresAt: Long,
         uiStateProvider: () -> BrowserUiState,
-        onApplyMergedPayload: (MasterBackupPayload, Set<MasterBackupSection>) -> Unit
+        onApplyMergedPayload: (MasterBackupPayload, Set<MasterBackupSection>) -> Unit,
+        onApplyTabMenu: ((List<BrowserTab>, Boolean) -> Unit)? = null
     ) {
         var failedAttempts = 0
         try {
@@ -170,6 +174,7 @@ object DeviceSyncController {
                             val localSettingsAt = DeviceSyncStore.getLocalSettingsUpdatedAt()
 
                             val pendingHostApply: Pair<MasterBackupPayload, Set<MasterBackupSection>>?
+                            val pendingTabMenuApply: Pair<List<BrowserTab>, Boolean>?
                             val summaryToReport: String
                             val responseJson = if (direction == DeviceSyncDirection.TWO_WAY) {
                                 val merged = DeviceSyncCodec.mergeEnvelopes(
@@ -192,6 +197,11 @@ object DeviceSyncController {
                                 } else {
                                     null
                                 }
+                                pendingTabMenuApply = if (merged.tabMenuSynced && merged.mergedTabMenuTabs != null) {
+                                    merged.mergedTabMenuTabs to (merged.mergedTabGroupingEnabled ?: localState.tabGroupingEnabled)
+                                } else {
+                                    null
+                                }
                                 DeviceSyncStore.markLocalSettingsChanged(merged.effectiveSettingsAtMillis)
                                 summaryToReport = merged.summaryText
                                 DeviceSyncCodec.buildEnvelopeJson(
@@ -206,6 +216,7 @@ object DeviceSyncController {
                             } else {
                                 // Send-only: host shares its own snapshot without applying peer data
                                 pendingHostApply = null
+                                pendingTabMenuApply = null
                                 summaryToReport = "Sent sync data to ${peerEnvelope.deviceName}"
                                 DeviceSyncCodec.buildEnvelopeJson(
                                     uiState = localState,
@@ -221,10 +232,14 @@ object DeviceSyncController {
                             val encryptedResp = DeviceSyncCodec.encryptPacket(responseJson, secretBytes)
                             writeFramedPacket(output, encryptedResp)
 
-                            if (pendingHostApply != null) {
-                                val (payload, sections) = pendingHostApply
+                            if (pendingHostApply != null || pendingTabMenuApply != null) {
                                 controllerScope.launch(Dispatchers.Main) {
-                                    onApplyMergedPayload(payload, sections)
+                                    if (pendingHostApply != null) {
+                                        onApplyMergedPayload(pendingHostApply.first, pendingHostApply.second)
+                                    }
+                                    if (pendingTabMenuApply != null) {
+                                        onApplyTabMenu?.invoke(pendingTabMenuApply.first, pendingTabMenuApply.second)
+                                    }
                                 }
                             }
                             DeviceSyncStore.recordSyncResult(
@@ -316,6 +331,7 @@ object DeviceSyncController {
         rawInput: String,
         localState: BrowserUiState,
         onApplyMergedPayload: (MasterBackupPayload, Set<MasterBackupSection>) -> Unit,
+        onApplyTabMenu: ((List<BrowserTab>, Boolean) -> Unit)? = null,
         overridePassphrase: String? = null
     ): Result<String> = withContext(Dispatchers.IO) {
         DeviceSyncStore.init(context)
@@ -331,14 +347,14 @@ object DeviceSyncController {
             return@withContext Result.failure(IllegalArgumentException(msg))
         }
         if (DeviceSyncCodec.isOfflineSyncCode(trimmed)) {
-            applyOfflineCode(context, trimmed, localState, onApplyMergedPayload, overridePassphrase)
+            applyOfflineCode(context, trimmed, localState, onApplyMergedPayload, onApplyTabMenu, overridePassphrase)
         } else {
             val endpoint = DeviceSyncCodec.parseEndpointInput(trimmed).getOrElse { err ->
                 val msg = err.message ?: "Invalid sync code"
                 DeviceSyncStore.setError(msg)
                 return@withContext Result.failure(err)
             }
-            connectAndSyncWithEndpoint(endpoint, localState, onApplyMergedPayload)
+            connectAndSyncWithEndpoint(endpoint, localState, onApplyMergedPayload, onApplyTabMenu)
         }
     }
 
@@ -347,6 +363,7 @@ object DeviceSyncController {
         code: String,
         localState: BrowserUiState,
         onApplyMergedPayload: (MasterBackupPayload, Set<MasterBackupSection>) -> Unit,
+        onApplyTabMenu: ((List<BrowserTab>, Boolean) -> Unit)? = null,
         overridePassphrase: String?
     ): Result<String> = syncMutex.withLock {
         DeviceSyncStore.init(context)
@@ -373,9 +390,18 @@ object DeviceSyncController {
                 sync = true
             )
         }
-        if (merged.mergedSections.isNotEmpty()) {
+        val applyTabMenu = merged.tabMenuSynced && merged.mergedTabMenuTabs != null && onApplyTabMenu != null
+        if (merged.mergedSections.isNotEmpty() || applyTabMenu) {
             withContext(Dispatchers.Main) {
-                onApplyMergedPayload(merged.payloadToApply, merged.mergedSections)
+                if (merged.mergedSections.isNotEmpty()) {
+                    onApplyMergedPayload(merged.payloadToApply, merged.mergedSections)
+                }
+                if (applyTabMenu) {
+                    onApplyTabMenu?.invoke(
+                        merged.mergedTabMenuTabs!!,
+                        merged.mergedTabGroupingEnabled ?: localState.tabGroupingEnabled
+                    )
+                }
             }
         }
         DeviceSyncStore.markLocalSettingsChanged(merged.effectiveSettingsAtMillis)
@@ -391,7 +417,8 @@ object DeviceSyncController {
     suspend fun connectAndSyncWithEndpoint(
         endpoint: DeviceSyncEndpoint,
         localState: BrowserUiState,
-        onApplyMergedPayload: (MasterBackupPayload, Set<MasterBackupSection>) -> Unit
+        onApplyMergedPayload: (MasterBackupPayload, Set<MasterBackupSection>) -> Unit,
+        onApplyTabMenu: ((List<BrowserTab>, Boolean) -> Unit)? = null
     ): Result<String> {
         if (endpoint.expiresAtMillis > 0L && System.currentTimeMillis() > endpoint.expiresAtMillis) {
             val msg = "This sync QR code has expired. Generate a fresh code on the other device."
@@ -448,9 +475,18 @@ object DeviceSyncController {
                         sync = true
                     )
                 }
-                if (merged.mergedSections.isNotEmpty()) {
+                val applyTabMenu = merged.tabMenuSynced && merged.mergedTabMenuTabs != null && onApplyTabMenu != null
+                if (merged.mergedSections.isNotEmpty() || applyTabMenu) {
                     withContext(Dispatchers.Main) {
-                        onApplyMergedPayload(merged.payloadToApply, merged.mergedSections)
+                        if (merged.mergedSections.isNotEmpty()) {
+                            onApplyMergedPayload(merged.payloadToApply, merged.mergedSections)
+                        }
+                        if (applyTabMenu) {
+                            onApplyTabMenu?.invoke(
+                                merged.mergedTabMenuTabs!!,
+                                merged.mergedTabGroupingEnabled ?: localState.tabGroupingEnabled
+                            )
+                        }
                     }
                 }
                 DeviceSyncStore.markLocalSettingsChanged(merged.effectiveSettingsAtMillis)

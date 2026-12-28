@@ -4658,7 +4658,11 @@ class BrowserViewModel(
         cleanUnnecessaryCacheNow(deepClean = true)
     }
 
+    @Volatile
+    private var exitShutdownDone: Boolean = false
+
     fun cleanupCacheOnExit(sync: Boolean = true) {
+        if (exitShutdownDone) return
         saveAllStateOnExit(sync = sync)
         val ctx = appContextRef ?: return
         val state = _uiState.value
@@ -4695,6 +4699,23 @@ class BrowserViewModel(
     }
 
     fun shutdownAppCompletely() {
+        val preClearState = _uiState.value
+        val ctx = appContextRef
+        val nowMs = clockMsProvider()
+        val backupCfg = preClearState.autoBackupConfig
+        val shouldRunBackup = ctx != null &&
+            com.example.data.AutoBackupManager.shouldRunAutoBackup(backupCfg, nowMs, isAppExit = true)
+        val savedLoginsSnapshot = if (shouldRunBackup && SavedLoginStore.isInitialized()) {
+            SavedLoginStore.getAllLogins()
+        } else {
+            emptyList()
+        }
+        val neverSaveSnapshot = if (shouldRunBackup && SavedLoginStore.isInitialized()) {
+            SavedLoginStore.getNeverSaveDomains()
+        } else {
+            emptySet()
+        }
+
         val pausedFallback = mutableListOf<DownloadItem>()
         _uiState.update { state ->
             val updatedDownloads = state.downloadItems.map { item ->
@@ -4715,30 +4736,126 @@ class BrowserViewModel(
                 downloadItems = updatedDownloads
             )
         }
-        BackgroundYouTubeMediaHost.shutdownEverything(appContextRef)
+        BackgroundYouTubeMediaHost.shutdownEverything(ctx)
         tabFreezeTickerJob?.cancel()
         tabFreezeTickerJob = null
-        flushPendingScrollPersist()
-        triggerAutoBackupIfDue(isAppExit = true, runSynchronously = true)
-        clearSelectedBrowsingDataOnExit(sync = true)
+        hasPendingScrollPersist = false
+        scrollPersistJob?.cancel()
+        scrollPersistJob = null
+
+        val exitClearSelection = preClearState.clearDataOnExitSelection
+        if (exitClearSelection.hasAnySelection) {
+            clearSelectedBrowsingData(
+                selection = exitClearSelection,
+                runSyncForExit = true,
+                skipDbDiskAndPrefs = true
+            )
+        }
+
+        val postClearState = _uiState.value
         val mgr = downloadManager
-        if (mgr != null) {
-            mgr.shutdownForAppExit()
-            downloadManager = null
-        } else if (pausedFallback.isNotEmpty() && downloadRepository != null) {
-            runCatching {
-                runBlocking(Dispatchers.IO) {
-                    withTimeoutOrNull(800L) {
-                        pausedFallback.forEach { downloadRepository?.upsert(it) }
+        downloadManager = null
+        val runSmartCacheCleanup = ctx != null &&
+            !exitClearSelection.cache &&
+            (postClearState.clearUnnecessaryCacheOnExit || !postClearState.smartCacheEnabled)
+        val activeIds = activeNormalWebTabIds(postClearState)
+        val retainSmart = postClearState.sessionRestoreMode != SessionRestoreMode.START_CLEAN_HOME
+        val maxPagesPerTab = if (postClearState.smartCacheEnabled) {
+            com.example.webview.SmartCacheManager.MAX_WINDOW_PAGES
+        } else {
+            com.example.webview.SmartCacheManager.MINIMAL_WINDOW_PAGES
+        }
+
+        runCatching {
+            runBlocking(Dispatchers.IO) {
+                withTimeoutOrNull(1_500L) {
+                    val jobs = mutableListOf<Job>()
+                    // 1. Auto-backup using pre-clear snapshot (runs in parallel with state save & cleanup)
+                    if (shouldRunBackup && ctx != null) {
+                        jobs += launch {
+                            runCatching {
+                                com.example.data.AutoBackupManager.runAutoBackupNow(
+                                    context = ctx,
+                                    uiState = preClearState,
+                                    savedLogins = savedLoginsSnapshot,
+                                    neverSaveDomains = neverSaveSnapshot,
+                                    configOverride = backupCfg,
+                                    skipIfRecentAtNowMs = nowMs
+                                )
+                            }
+                        }
                     }
+                    // 2. Persist final post-clear settings, tabs, menus & stores ONCE synchronously
+                    jobs += launch {
+                        runCatching {
+                            saveAllStateOnExit(sync = true)
+                        }
+                    }
+                    // 3. DB & disk clears for Clear Data on Exit
+                    if (exitClearSelection.downloads || exitClearSelection.history || exitClearSelection.cache) {
+                        jobs += launch {
+                            runCatching {
+                                if (exitClearSelection.downloads) {
+                                    if (mgr != null) {
+                                        mgr.clearAll(deleteCompletedFiles = true)
+                                    } else {
+                                        downloadRepository?.deleteAll()
+                                    }
+                                }
+                                if (exitClearSelection.history) {
+                                    historyRepository?.clearAll()
+                                }
+                                if (exitClearSelection.cache && ctx != null) {
+                                    com.example.webview.SmartCacheManager.clearAllSmartCache(ctx)
+                                    com.example.webview.WebViewTabStateStore.clearAllStates(ctx)
+                                }
+                            }
+                        }
+                    }
+                    // 4. Pause active downloads without nested runBlocking
+                    if (mgr != null) {
+                        jobs += launch {
+                            runCatching { mgr.shutdownForAppExitSuspend() }
+                        }
+                    } else if (pausedFallback.isNotEmpty() && downloadRepository != null) {
+                        jobs += launch {
+                            runCatching {
+                                pausedFallback.forEach { downloadRepository?.upsert(it) }
+                            }
+                        }
+                    }
+                    // 5. Smart cache trim on exit (skip when Clear Data on Exit already wiped smart cache)
+                    if (runSmartCacheCleanup && ctx != null) {
+                        jobs += launch {
+                            runCatching {
+                                com.example.webview.SmartCacheManager.cleanUnnecessaryCacheOnExit(
+                                    context = ctx,
+                                    activeNormalTabIds = activeIds,
+                                    retainActiveSmartCache = retainSmart,
+                                    clearUnnecessarySystemCache = postClearState.clearUnnecessaryCacheOnExit,
+                                    maxPagesPerTab = maxPagesPerTab
+                                )
+                                if (postClearState.sessionRestoreMode == SessionRestoreMode.START_CLEAN_HOME) {
+                                    com.example.webview.WebViewTabStateStore.clearAllStates(ctx)
+                                } else {
+                                    com.example.webview.WebViewTabStateStore.retainOnlyTabs(ctx, activeIds)
+                                }
+                            }
+                        }
+                    }
+                    jobs.forEach { it.join() }
                 }
             }
         }
-        appContextRef?.let { ctx ->
-            DownloadForegroundService.stop(ctx)
-            MediaPlaybackForegroundService.stop(ctx, clearNotificationState = true)
+        mgr?.release()
+        if (shouldRunBackup && ctx != null) {
+            _uiState.update { it.copy(autoBackupConfig = com.example.data.AutoBackupManager.loadConfig()) }
         }
-        cleanupCacheOnExit(sync = true)
+        ctx?.let { appCtx ->
+            DownloadForegroundService.stop(appCtx)
+            MediaPlaybackForegroundService.stop(appCtx, clearNotificationState = true)
+        }
+        exitShutdownDone = true
     }
 
     private fun formatSmartBytes(bytes: Long): String {
@@ -5146,7 +5263,8 @@ class BrowserViewModel(
 
     fun clearSelectedBrowsingData(
         selection: ClearDataSelection,
-        runSyncForExit: Boolean = false
+        runSyncForExit: Boolean = false,
+        skipDbDiskAndPrefs: Boolean = false
     ) {
         if (!selection.hasAnySelection) return
         if (selection.cache) {
@@ -5173,7 +5291,7 @@ class BrowserViewModel(
             runCatching {
                 val cm = android.webkit.CookieManager.getInstance()
                 cm.removeAllCookies { cm.flush() }
-                if (runSyncForExit) cm.flush()
+                if (runSyncForExit && !skipDbDiskAndPrefs) cm.flush()
             }
         }
         if (selection.formData || selection.httpAuth) {
@@ -5192,29 +5310,29 @@ class BrowserViewModel(
                 }
             }
         }
-        val runDbAndDiskCleanup: suspend () -> Unit = {
-            if (selection.downloads) {
-                val mgr = downloadManager
-                if (mgr != null) {
-                    mgr.clearAll(deleteCompletedFiles = true)
-                } else {
-                    downloadRepository?.deleteAll()
+        if (!skipDbDiskAndPrefs && (selection.downloads || selection.history || selection.cache)) {
+            val runDbAndDiskCleanup: suspend () -> Unit = {
+                if (selection.downloads) {
+                    val mgr = downloadManager
+                    if (mgr != null) {
+                        mgr.clearAll(deleteCompletedFiles = true)
+                    } else {
+                        downloadRepository?.deleteAll()
+                    }
                 }
-            }
-            if (selection.history) {
-                historyRepository?.clearAll()
-            }
-            if (selection.cache) {
-                appContextRef?.let { ctx ->
-                    com.example.webview.SmartCacheManager.clearAllSmartCache(ctx)
-                    com.example.webview.WebViewTabStateStore.clearAllStates(ctx)
-                    if (!runSyncForExit) {
-                        refreshSmartCacheStatsInternal(ctx)
+                if (selection.history) {
+                    historyRepository?.clearAll()
+                }
+                if (selection.cache) {
+                    appContextRef?.let { ctx ->
+                        com.example.webview.SmartCacheManager.clearAllSmartCache(ctx)
+                        com.example.webview.WebViewTabStateStore.clearAllStates(ctx)
+                        if (!runSyncForExit) {
+                            refreshSmartCacheStatsInternal(ctx)
+                        }
                     }
                 }
             }
-        }
-        if (selection.downloads || selection.history || selection.cache) {
             if (runSyncForExit) {
                 runCatching {
                     runBlocking(Dispatchers.IO) {
@@ -5250,14 +5368,16 @@ class BrowserViewModel(
                 }
             )
         }
-        if (selection.history) {
-            BrowserPreferencesStore.saveHomeRecentFolders(emptyList(), sync = runSyncForExit)
-            BrowserPreferencesStore.saveHomeRecentOrder(emptyList(), sync = runSyncForExit)
-        }
-        if (runSyncForExit) {
-            BrowserPreferencesStore.saveSettings(_uiState.value, sync = true)
-        } else {
-            persistSettings()
+        if (!skipDbDiskAndPrefs) {
+            if (selection.history) {
+                BrowserPreferencesStore.saveHomeRecentFolders(emptyList(), sync = runSyncForExit)
+                BrowserPreferencesStore.saveHomeRecentOrder(emptyList(), sync = runSyncForExit)
+            }
+            if (runSyncForExit) {
+                BrowserPreferencesStore.saveSettings(_uiState.value, sync = true)
+            } else {
+                persistSettings()
+            }
         }
     }
 
@@ -5598,6 +5718,37 @@ class BrowserViewModel(
             )
         }
         persistNormalTabs()
+    }
+
+    fun applySyncedTabMenu(
+        syncedTabs: List<BrowserTab>,
+        tabGroupingEnabled: Boolean
+    ) {
+        val cleanNormalTabs = dissolveSingleTabGroups(
+            syncedTabs
+                .filter { !it.isIncognito }
+                .map { it.copy(isIncognito = false) }
+        )
+        _uiState.update { state ->
+            val finalTabs = if (cleanNormalTabs.isNotEmpty()) {
+                cleanNormalTabs
+            } else {
+                listOf(BrowserTab(id = "tab-1", title = "Home", url = "", isHome = true))
+            }
+            val nextActiveTabId = when {
+                state.isIncognitoMode -> state.activeTabId
+                finalTabs.any { it.id == state.activeTabId } -> state.activeTabId
+                else -> finalTabs.first().id
+            }
+            val updated = state.copy(
+                tabs = finalTabs,
+                activeTabId = nextActiveTabId,
+                tabGroupingEnabled = tabGroupingEnabled
+            )
+            recomputeTabPolicy(updated, unfreezeTabId = if (!state.isIncognitoMode) nextActiveTabId else null)
+        }
+        persistNormalTabs()
+        persistSettings()
     }
 
     fun clearTabGroup(tabId: String) = setTabGroup(tabId, null, null)
@@ -6515,8 +6666,11 @@ class BrowserViewModel(
             tabFreezeTickerJob?.cancel()
             tabFreezeTickerJob = null
             flushPendingScrollPersist()
-            triggerAutoBackupIfDue(isAppExit = true, runSynchronously = false)
+            if (!exitShutdownDone) {
+                triggerAutoBackupIfDue(isAppExit = true, runSynchronously = false)
+            }
         } else {
+            exitShutdownDone = false
             if (_uiState.value.tabFreezeEnabled) {
                 evaluateTimedTabFreeze(clockMsProvider())
             }
@@ -6937,7 +7091,8 @@ class BrowserViewModel(
                         com.example.data.AutoBackupManager.runAutoBackupNow(
                             context = ctx,
                             uiState = snapshot,
-                            configOverride = cfg
+                            configOverride = cfg,
+                            skipIfRecentAtNowMs = nowMs
                         )
                     }
                 }
@@ -6948,7 +7103,8 @@ class BrowserViewModel(
                 com.example.data.AutoBackupManager.runAutoBackupNow(
                     context = ctx,
                     uiState = snapshot,
-                    configOverride = cfg
+                    configOverride = cfg,
+                    skipIfRecentAtNowMs = nowMs
                 )
                 val refreshed = com.example.data.AutoBackupManager.loadConfig()
                 withContext(Dispatchers.Main) {

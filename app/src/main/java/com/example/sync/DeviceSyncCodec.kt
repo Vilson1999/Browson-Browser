@@ -10,6 +10,7 @@ import com.example.data.MasterBackupPayload
 import com.example.data.MasterBackupSection
 import com.example.model.BookmarkFolder
 import com.example.model.BookmarkItem
+import com.example.model.BrowserTab
 import com.example.model.HistoryItem
 import com.example.model.HomeIconFolder
 import com.example.model.SavedLoginEntry
@@ -72,7 +73,8 @@ data class DeviceSyncEnvelope(
     val createdAtMillis: Long,
     val settingsUpdatedAtMillis: Long,
     val sectionsJson: String?,
-    val passwordsJson: String? = null
+    val passwordsJson: String? = null,
+    val tabMenuJson: String? = null
 )
 
 data class MergedSyncResult(
@@ -82,7 +84,10 @@ data class MergedSyncResult(
     val mergedLogins: List<SavedLoginEntry>,
     val mergedNeverDomains: Set<String>,
     val effectiveSettingsAtMillis: Long,
-    val summaryText: String
+    val summaryText: String,
+    val mergedTabMenuTabs: List<BrowserTab>? = null,
+    val mergedTabGroupingEnabled: Boolean? = null,
+    val tabMenuSynced: Boolean = false
 )
 
 object DeviceSyncCodec {
@@ -362,6 +367,11 @@ object DeviceSyncCodec {
         } else {
             null
         }
+        val tabMenuJson = if (options.syncTabMenu) {
+            encodeTabMenuPayload(uiState.tabs, uiState.tabGroupingEnabled)
+        } else {
+            null
+        }
 
         return JSONObject()
             .put("format", ENVELOPE_FORMAT)
@@ -373,6 +383,7 @@ object DeviceSyncCodec {
             .apply {
                 if (!sectionsJson.isNullOrBlank()) put("sectionsPayload", sectionsJson)
                 if (!passwordsJson.isNullOrBlank()) put("passwordsPayload", passwordsJson)
+                if (!tabMenuJson.isNullOrBlank()) put("tabMenuPayload", tabMenuJson)
             }
             .toString()
     }
@@ -387,7 +398,8 @@ object DeviceSyncCodec {
             createdAtMillis = obj.optLong("createdAtMillis", 0L),
             settingsUpdatedAtMillis = obj.optLong("settingsUpdatedAtMillis", 0L),
             sectionsJson = obj.optString("sectionsPayload").takeIf { it.isNotBlank() },
-            passwordsJson = obj.optString("passwordsPayload").takeIf { it.isNotBlank() }
+            passwordsJson = obj.optString("passwordsPayload").takeIf { it.isNotBlank() },
+            tabMenuJson = obj.optString("tabMenuPayload").takeIf { it.isNotBlank() }
         )
     }
 
@@ -411,6 +423,10 @@ object DeviceSyncCodec {
         var addedSpeedDials = 0
         var addedHistory = 0
         var addedLogins = 0
+        var addedTabs = 0
+        var tabMenuSynced = false
+        var mergedTabMenuTabs: List<BrowserTab>? = null
+        var mergedTabGroupingEnabled: Boolean? = null
 
         var mergedBookmarks = if (options.syncBookmarks && remotePayload?.bookmarks != null) {
             mergedSections.add(MasterBackupSection.BOOKMARKS)
@@ -493,6 +509,17 @@ object DeviceSyncCodec {
             }
         }
 
+        if (options.syncTabMenu && !remote.tabMenuJson.isNullOrBlank()) {
+            parseTabMenuPayload(remote.tabMenuJson).onSuccess { (remTabs, remGroupingEnabled) ->
+                val localRegular = localState.tabs.filter { !it.isIncognito }
+                val res = mergeTabMenuTabs(localRegular, remTabs)
+                addedTabs = (res.size - localRegular.size).coerceAtLeast(0)
+                mergedTabMenuTabs = res
+                mergedTabGroupingEnabled = localState.tabGroupingEnabled || remGroupingEnabled
+                tabMenuSynced = true
+            }
+        }
+
         val applyHomeBookmarks = MasterBackupSection.HOME_BOOKMARKS in mergedSections
         val payloadToApply = MasterBackupPayload(
             version = 1,
@@ -531,7 +558,9 @@ object DeviceSyncCodec {
             homeBookmarkOrder = mergedHomeBookmarkOrder,
             speedDials = mergedSpeedDials,
             historyItems = mergedHistory,
-            recentSearches = mergedRecentSearches
+            recentSearches = mergedRecentSearches,
+            tabs = mergedTabMenuTabs ?: localState.tabs,
+            tabGroupingEnabled = mergedTabGroupingEnabled ?: localState.tabGroupingEnabled
         )
 
         val summaryParts = buildList {
@@ -539,6 +568,7 @@ object DeviceSyncCodec {
             if (MasterBackupSection.SPEED_DIALS in mergedSections) add("+$addedSpeedDials dials")
             if (MasterBackupSection.HISTORY in mergedSections) add("+$addedHistory history")
             if (MasterBackupSection.PASSWORDS in mergedSections && addedLogins > 0) add("+$addedLogins logins")
+            if (tabMenuSynced) add(if (addedTabs > 0) "+$addedTabs tabs" else "tab menu updated")
             if (applyRemoteSettings) add("settings updated")
         }
         val summary = if (summaryParts.isEmpty()) {
@@ -560,7 +590,10 @@ object DeviceSyncCodec {
             mergedLogins = mergedLogins,
             mergedNeverDomains = mergedNever,
             effectiveSettingsAtMillis = effectiveSettingsAt,
-            summaryText = summary
+            summaryText = summary,
+            mergedTabMenuTabs = mergedTabMenuTabs,
+            mergedTabGroupingEnabled = mergedTabGroupingEnabled,
+            tabMenuSynced = tabMenuSynced
         )
     }
 
@@ -638,6 +671,134 @@ object DeviceSyncCodec {
         )
         .put("neverSaveDomains", JSONArray(neverSaveDomains.sorted()))
         .toString()
+
+    fun parseTabMenuPayload(rawJson: String): Result<Pair<List<BrowserTab>, Boolean>> = runCatching {
+        val obj = JSONObject(rawJson)
+        val groupingEnabled = obj.optBoolean("tabGroupingEnabled", true)
+        val tabsArr = obj.optJSONArray("tabs") ?: JSONArray()
+        val tabs = buildList {
+            for (i in 0 until tabsArr.length()) {
+                val t = tabsArr.optJSONObject(i) ?: continue
+                if (t.optBoolean("isIncognito", false)) continue
+                val id = t.optString("id").trim()
+                val rawUrl = t.optString("url").trim()
+                val isHome = t.optBoolean("isHome", rawUrl.isBlank())
+                if (!isHome && rawUrl.isBlank()) continue
+                val title = t.optString("title").trim().ifBlank { if (isHome) "Home" else rawUrl }
+                val groupName = t.optString("groupName").trim().takeIf { it.isNotEmpty() }
+                val groupColorHex = if (t.has("groupColorHex") && !t.isNull("groupColorHex")) {
+                    t.optLong("groupColorHex")
+                } else {
+                    null
+                }
+                add(
+                    BrowserTab(
+                        id = id.ifBlank { "sync-tab-$i" },
+                        title = title,
+                        url = rawUrl,
+                        isHome = isHome,
+                        isIncognito = false,
+                        groupName = groupName,
+                        groupColorHex = groupColorHex,
+                        isPinned = t.optBoolean("isPinned", false)
+                    )
+                )
+            }
+        }
+        tabs to groupingEnabled
+    }
+
+    private fun encodeTabMenuPayload(
+        tabs: List<BrowserTab>,
+        tabGroupingEnabled: Boolean
+    ): String {
+        val regularTabs = tabs.filter { !it.isIncognito }
+        return JSONObject()
+            .put("tabGroupingEnabled", tabGroupingEnabled)
+            .put(
+                "tabs",
+                JSONArray().apply {
+                    regularTabs.forEach { tab ->
+                        put(
+                            JSONObject()
+                                .put("id", tab.id)
+                                .put("title", tab.title)
+                                .put("url", tab.url)
+                                .put("isHome", tab.isHome)
+                                .put("isIncognito", false)
+                                .put("isPinned", tab.isPinned)
+                                .apply {
+                                    if (!tab.groupName.isNullOrBlank()) {
+                                        put("groupName", tab.groupName.trim())
+                                    }
+                                    if (tab.groupColorHex != null) {
+                                        put("groupColorHex", tab.groupColorHex)
+                                    }
+                                }
+                        )
+                    }
+                }
+            )
+            .toString()
+    }
+
+    fun mergeTabMenuTabs(
+        local: List<BrowserTab>,
+        remote: List<BrowserTab>,
+        maxTabs: Int = 100
+    ): List<BrowserTab> {
+        val result = mutableListOf<BrowserTab>()
+        val usedIds = HashSet<String>()
+        val urlToIndex = HashMap<String, Int>()
+        val idToIndex = HashMap<String, Int>()
+
+        fun normalizeUrl(tab: BrowserTab): String? =
+            if (tab.isHome || tab.url.isBlank()) null else tab.url.trim().trimEnd('/').lowercase(Locale.US)
+
+        local.filter { !it.isIncognito }.forEach { tab ->
+            val idx = result.size
+            result.add(tab)
+            usedIds.add(tab.id)
+            idToIndex[tab.id] = idx
+            normalizeUrl(tab)?.let { urlToIndex.putIfAbsent(it, idx) }
+        }
+
+        var synthCounter = 1
+        remote.filter { !it.isIncognito }.forEach { rem ->
+            val normUrl = normalizeUrl(rem)
+            val matchIdx = if (normUrl != null) {
+                urlToIndex[normUrl]
+            } else {
+                idToIndex[rem.id]
+            }
+            if (matchIdx != null) {
+                val existing = result[matchIdx]
+                val mergedGroup = existing.groupName?.takeIf { it.isNotBlank() } ?: rem.groupName?.takeIf { it.isNotBlank() }
+                val mergedColor = if (!mergedGroup.isNullOrBlank()) {
+                    existing.groupColorHex ?: rem.groupColorHex ?: 0xFF6366F1L
+                } else {
+                    null
+                }
+                result[matchIdx] = existing.copy(
+                    isPinned = existing.isPinned || rem.isPinned,
+                    groupName = mergedGroup,
+                    groupColorHex = mergedColor
+                )
+            } else if (result.size < maxTabs && !rem.isHome && rem.url.isNotBlank()) {
+                var candidateId = rem.id.ifBlank { "sync-tab-$synthCounter" }
+                while (candidateId in usedIds || candidateId.startsWith("incog-", ignoreCase = true)) {
+                    candidateId = "sync-tab-${synthCounter++}"
+                }
+                val newIdx = result.size
+                val added = rem.copy(id = candidateId, isIncognito = false)
+                result.add(added)
+                usedIds.add(candidateId)
+                idToIndex[candidateId] = newIdx
+                normUrl?.let { urlToIndex[it] = newIdx }
+            }
+        }
+        return result
+    }
 
     fun mergeBookmarks(local: List<BookmarkItem>, remote: List<BookmarkItem>): List<BookmarkItem> {
         val map = LinkedHashMap<String, BookmarkItem>()

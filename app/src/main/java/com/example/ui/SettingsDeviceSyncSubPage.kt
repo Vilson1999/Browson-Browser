@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.StopCircle
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.Tab
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.filled.WifiOff
@@ -314,6 +315,17 @@ internal fun LazyListScope.settingsDeviceSyncSubPage(
                 iconTint = Color(0xFF0D9488),
                 enabled = syncState.enabled,
                 modifier = Modifier.testTag("sync_toggle_speed_dials")
+            )
+            HorizontalDivider(color = appTheme.cardBorder)
+            SettingsIconToggleRow(
+                title = "Tab Menu",
+                subtitle = "Open tabs, pins & tab groups",
+                checked = opts.syncTabMenu,
+                onCheckedChange = { checked -> onUpdateOptions { it.copy(syncTabMenu = checked) } },
+                icon = Icons.Filled.Tab,
+                iconTint = Color(0xFF0284C7),
+                enabled = syncState.enabled,
+                modifier = Modifier.testTag("sync_toggle_tab_menu")
             )
             HorizontalDivider(color = appTheme.cardBorder)
             SettingsIconToggleRow(

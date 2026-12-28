@@ -32,7 +32,8 @@ data class DeviceSyncOptions(
     val syncSpeedDials: Boolean = true,
     val syncSettings: Boolean = true,
     val syncHistory: Boolean = true,
-    val syncPasswords: Boolean = true
+    val syncPasswords: Boolean = true,
+    val syncTabMenu: Boolean = true
 ) {
     val enabledCategoryCount: Int
         get() = listOf(
@@ -41,7 +42,8 @@ data class DeviceSyncOptions(
             syncSpeedDials,
             syncSettings,
             syncHistory,
-            syncPasswords
+            syncPasswords,
+            syncTabMenu
         ).count { it }
 }
 
@@ -100,6 +102,7 @@ object DeviceSyncStore {
     private const val KEY_SYNC_SETTINGS = "sync_settings"
     private const val KEY_SYNC_HISTORY = "sync_history"
     private const val KEY_SYNC_PASSWORDS = "sync_passwords"
+    private const val KEY_SYNC_TAB_MENU = "sync_tab_menu"
 
     private const val KEY_LAST_SYNC_AT = "last_sync_at_ms"
     private const val KEY_LAST_SYNC_PEER = "last_sync_peer_name"
@@ -151,7 +154,8 @@ object DeviceSyncStore {
             syncSpeedDials = p.getBoolean(KEY_SYNC_SPEED_DIALS, true),
             syncSettings = p.getBoolean(KEY_SYNC_SETTINGS, true),
             syncHistory = p.getBoolean(KEY_SYNC_HISTORY, true),
-            syncPasswords = p.getBoolean(KEY_SYNC_PASSWORDS, true)
+            syncPasswords = p.getBoolean(KEY_SYNC_PASSWORDS, true),
+            syncTabMenu = p.getBoolean(KEY_SYNC_TAB_MENU, true)
         )
         val enabled = p.getBoolean(KEY_SYNC_ENABLED, true)
         _state.update {
@@ -203,6 +207,7 @@ object DeviceSyncStore {
             ?.putBoolean(KEY_SYNC_SETTINGS, next.syncSettings)
             ?.putBoolean(KEY_SYNC_HISTORY, next.syncHistory)
             ?.putBoolean(KEY_SYNC_PASSWORDS, next.syncPasswords)
+            ?.putBoolean(KEY_SYNC_TAB_MENU, next.syncTabMenu)
             ?.apply()
         _state.update { it.copy(options = next) }
     }

@@ -320,11 +320,26 @@ object AutoBackupManager {
         uiState: BrowserUiState,
         savedLogins: List<SavedLoginEntry> = SavedLoginStore.getAllLogins(),
         neverSaveDomains: Set<String> = SavedLoginStore.getNeverSaveDomains(),
-        configOverride: AutoBackupConfig? = null
+        configOverride: AutoBackupConfig? = null,
+        skipIfRecentAtNowMs: Long? = null
     ): Result<AutoBackupResult> = synchronized(backupLock) {
         init(context)
         SavedLoginStore.init(context)
         val config = configOverride ?: loadConfig()
+        if (skipIfRecentAtNowMs != null) {
+            val latestConfig = loadConfig()
+            if (!shouldRunAutoBackup(latestConfig, skipIfRecentAtNowMs, isAppExit = true)) {
+                return Result.success(
+                    AutoBackupResult(
+                        fileName = if (latestConfig.hasPassphrase) LATEST_ENCRYPTED_FILE_NAME else LATEST_PLAIN_FILE_NAME,
+                        locationLabel = latestConfig.folderLabel,
+                        isEncrypted = latestConfig.hasPassphrase,
+                        timestampMillis = latestConfig.lastBackupAtMillis,
+                        sectionsCount = selectedSections(latestConfig).size
+                    )
+                )
+            }
+        }
         val sections = selectedSections(config)
         if (sections.isEmpty()) {
             return Result.failure(IllegalArgumentException("Select at least one category for auto backup"))
@@ -464,7 +479,7 @@ object AutoBackupManager {
             .forEach { (uri, _) ->
                 runCatching { DocumentsContract.deleteDocument(context.contentResolver, uri) }
             }
-        pruneLegacySafSnapshots(context, treeUri)
+        pruneLegacySafSnapshots(context, existingDocs)
         label
     }
 
@@ -483,13 +498,25 @@ object AutoBackupManager {
                         val previousFileName = previousFileNameFor(priorLatestEntry.second)
                         val otherPreviousName = oppositePreviousFileName(previousFileName)
                         deleteMediaStoreByName(context, existingEntries, otherPreviousName)
-                        writeMediaStoreBackup(context, previousFileName, priorBytes, replaceExisting = true)
+                        writeMediaStoreBackup(
+                            context = context,
+                            fileName = previousFileName,
+                            payloadBytes = priorBytes,
+                            existingEntries = existingEntries,
+                            replaceExisting = true
+                        )
                     }
                 }
                 val otherLatestName = oppositeLatestFileName(latestFileName)
-                writeMediaStoreBackup(context, latestFileName, payloadBytes, replaceExisting = true)
-                deleteMediaStoreByName(context, listMediaStoreBackups(context), otherLatestName)
-                pruneLegacyMediaStoreSnapshots(context)
+                writeMediaStoreBackup(
+                    context = context,
+                    fileName = latestFileName,
+                    payloadBytes = payloadBytes,
+                    existingEntries = existingEntries,
+                    replaceExisting = true
+                )
+                deleteMediaStoreByName(context, existingEntries, otherLatestName)
+                pruneLegacyMediaStoreSnapshots(context, existingEntries)
             }
             if (mediaResult.isSuccess) {
                 return@runCatching DEFAULT_FOLDER_LABEL
@@ -502,17 +529,22 @@ object AutoBackupManager {
         val baseCanonical = backupDir.canonicalPath + File.separator
         val existingFiles = backupDir.listFiles()?.filter { it.isFile }.orEmpty()
         val priorLatestFile = findPreferredBackupFile(existingFiles, includePrevious = false)
-        if (priorLatestFile != null) {
-            val priorBytes = runCatching { priorLatestFile.readBytes() }.getOrNull()
-            if (priorBytes != null && priorBytes.isNotEmpty()) {
-                val previousFileName = sanitizeBackupFileName(previousFileNameFor(priorLatestFile.name))
-                val otherPreviousName = oppositePreviousFileName(previousFileName)
-                existingFiles
-                    .filter { it.name.equals(otherPreviousName, ignoreCase = true) }
-                    .forEach { old -> runCatching { old.delete() } }
-                val previousFile = File(backupDir, previousFileName)
-                require(previousFile.canonicalPath.startsWith(baseCanonical)) { "Invalid previous backup path" }
-                previousFile.writeBytes(priorBytes)
+        if (priorLatestFile != null && priorLatestFile.length() > 0L) {
+            val previousFileName = sanitizeBackupFileName(previousFileNameFor(priorLatestFile.name))
+            val otherPreviousName = oppositePreviousFileName(previousFileName)
+            existingFiles
+                .filter { it.name.equals(otherPreviousName, ignoreCase = true) }
+                .forEach { old -> runCatching { old.delete() } }
+            val previousFile = File(backupDir, previousFileName)
+            require(previousFile.canonicalPath.startsWith(baseCanonical)) { "Invalid previous backup path" }
+            if (priorLatestFile.canonicalPath != previousFile.canonicalPath) {
+                if (previousFile.exists()) {
+                    runCatching { previousFile.delete() }
+                }
+                val renamed = runCatching { priorLatestFile.renameTo(previousFile) }.getOrDefault(false)
+                if (!renamed) {
+                    runCatching { priorLatestFile.copyTo(previousFile, overwrite = true) }
+                }
             }
         }
 
@@ -522,9 +554,12 @@ object AutoBackupManager {
 
         val otherLatestName = oppositeLatestFileName(latestFileName)
         existingFiles
-            .filter { it.name.equals(otherLatestName, ignoreCase = true) }
+            .filter {
+                it.name.equals(otherLatestName, ignoreCase = true) &&
+                    it.canonicalPath != priorLatestFile?.canonicalPath
+            }
             .forEach { old -> runCatching { old.delete() } }
-        pruneLegacyFileSnapshots(backupDir)
+        pruneLegacyFileSnapshots(existingFiles)
         DEFAULT_FOLDER_LABEL
     }
 
@@ -537,18 +572,35 @@ object AutoBackupManager {
         context: Context,
         fileName: String,
         payloadBytes: ByteArray,
+        existingEntries: List<Pair<Uri, String>>,
         replaceExisting: Boolean
     ) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
         val resolver = context.contentResolver
-        val collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI
-        val relPath = "$DEFAULT_RELATIVE_MEDIASTORE_PATH/"
-        if (replaceExisting) {
-            val existing = listMediaStoreBackups(context)
+        val matchingUris = if (replaceExisting) {
+            existingEntries
                 .filter { (_, name) -> name.equals(fileName, ignoreCase = true) }
                 .map { it.first }
-            existing.forEach { uri -> runCatching { resolver.delete(uri, null, null) } }
+        } else {
+            emptyList()
         }
+        // Fast path: overwrite existing owned MediaStore URI in-place via "wt" (avoids delete+insert+update IPC round trips)
+        if (matchingUris.isNotEmpty()) {
+            val primaryUri = matchingUris.first()
+            val overwrote = runCatching {
+                writeBytesToContentUri(context, primaryUri, payloadBytes)
+                true
+            }.getOrDefault(false)
+            if (overwrote) {
+                for (i in 1 until matchingUris.size) {
+                    runCatching { resolver.delete(matchingUris[i], null, null) }
+                }
+                return
+            }
+            matchingUris.forEach { uri -> runCatching { resolver.delete(uri, null, null) } }
+        }
+        val collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI
+        val relPath = "$DEFAULT_RELATIVE_MEDIASTORE_PATH/"
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, sanitizeBackupFileName(fileName))
             put(MediaStore.MediaColumns.MIME_TYPE, "application/json")
@@ -679,18 +731,21 @@ object AutoBackupManager {
             .forEach { (uri, _) -> runCatching { context.contentResolver.delete(uri, null, null) } }
     }
 
-    private fun pruneLegacyMediaStoreSnapshots(context: Context) {
-        listMediaStoreBackups(context)
+    private fun pruneLegacyMediaStoreSnapshots(
+        context: Context,
+        existingEntries: List<Pair<Uri, String>>
+    ) {
+        existingEntries
             .filter { (_, name) -> isLegacySnapshotFile(name) }
             .forEach { (uri, _) ->
                 runCatching { context.contentResolver.delete(uri, null, null) }
             }
     }
 
-    private fun pruneLegacyFileSnapshots(backupDir: File) {
-        backupDir.listFiles()
-            ?.filter { f -> f.isFile && isLegacySnapshotFile(f.name) }
-            ?.forEach { old -> runCatching { old.delete() } }
+    private fun pruneLegacyFileSnapshots(existingFiles: List<File>) {
+        existingFiles
+            .filter { f -> isLegacySnapshotFile(f.name) }
+            .forEach { old -> runCatching { old.delete() } }
     }
 
     private fun readLatestFromSafFolder(context: Context, treeUriString: String): Pair<String, String>? {
@@ -783,8 +838,11 @@ object AutoBackupManager {
         )
     }.getOrNull()
 
-    private fun pruneLegacySafSnapshots(context: Context, treeUri: Uri) {
-        listSafDocuments(context, treeUri)
+    private fun pruneLegacySafSnapshots(
+        context: Context,
+        existingDocs: List<Pair<Uri, String>>
+    ) {
+        existingDocs
             .filter { (_, name) -> isLegacySnapshotFile(name) }
             .forEach { (uri, _) ->
                 runCatching { DocumentsContract.deleteDocument(context.contentResolver, uri) }

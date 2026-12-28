@@ -304,6 +304,21 @@ object WebViewAdBlocker {
         "Access-Control-Allow-Origin" to "*",
         "Cache-Control" to "no-store"
     )
+    private val BLOCKED_ERROR_HEADERS = mapOf(
+        "Cache-Control" to "no-store"
+    )
+
+    private class BlockedInputStream : java.io.InputStream() {
+        override fun read(): Int {
+            throw java.io.IOException("Blocked by Browson Shield")
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            throw java.io.IOException("Blocked by Browson Shield")
+        }
+
+        override fun available(): Int = 0
+    }
 
     @JvmOverloads
     fun blockedResponse(
@@ -327,10 +342,10 @@ object WebViewAdBlocker {
             com.example.blocker.BlockerResourceType.SCRIPT -> WebResourceResponse(
                 "application/javascript",
                 "utf-8",
-                200,
-                "OK",
-                BLOCKED_HEADERS,
-                ByteArrayInputStream(ByteArray(0))
+                403,
+                "Blocked",
+                BLOCKED_ERROR_HEADERS,
+                BlockedInputStream()
             )
             com.example.blocker.BlockerResourceType.STYLESHEET -> WebResourceResponse(
                 "text/css",
@@ -343,18 +358,18 @@ object WebViewAdBlocker {
             com.example.blocker.BlockerResourceType.IMAGE -> WebResourceResponse(
                 "image/gif",
                 null,
-                200,
-                "OK",
-                BLOCKED_HEADERS,
-                ByteArrayInputStream(TRANSPARENT_GIF_BYTES)
+                403,
+                "Blocked",
+                BLOCKED_ERROR_HEADERS,
+                BlockedInputStream()
             )
             com.example.blocker.BlockerResourceType.XHR -> WebResourceResponse(
                 "application/json",
                 "utf-8",
-                200,
-                "OK",
-                BLOCKED_HEADERS,
-                ByteArrayInputStream("{}".toByteArray())
+                403,
+                "Blocked",
+                BLOCKED_ERROR_HEADERS,
+                BlockedInputStream()
             )
             com.example.blocker.BlockerResourceType.SUBDOCUMENT -> WebResourceResponse(
                 "text/html",
@@ -367,10 +382,10 @@ object WebViewAdBlocker {
             com.example.blocker.BlockerResourceType.OTHER -> WebResourceResponse(
                 "text/plain",
                 "utf-8",
-                200,
-                "OK",
-                BLOCKED_HEADERS,
-                ByteArrayInputStream(ByteArray(0))
+                403,
+                "Blocked",
+                BLOCKED_ERROR_HEADERS,
+                BlockedInputStream()
             )
         }
     }

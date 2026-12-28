@@ -22,6 +22,8 @@ import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileReader
+import java.io.IOException
+import java.io.InputStream
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -71,6 +73,28 @@ object ContentBlockerEngine {
         "Access-Control-Allow-Origin" to "*",
         "Cache-Control" to "no-store"
     )
+    private val BLOCKED_NO_CACHE_HEADERS = mapOf(
+        "Cache-Control" to "no-store"
+    )
+
+    /**
+     * In Chromium Android WebView, returning HTTP 200 (or even 403 with a readable body)
+     * allows `fetch(url, { mode: 'no-cors' })` and `<script>`/`<img>` onload checks to
+     * treat the blocked domain as reachable. Throwing IOException on read causes
+     * Chromium's AndroidStreamReaderURLLoader to fail the request with a real network
+     * error (matching uBlock Origin / AdGuard / Brave Shields ERR_BLOCKED_BY_CLIENT).
+     */
+    private class BlockedInputStream : InputStream() {
+        override fun read(): Int {
+            throw IOException("Blocked by Browson Shield")
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            throw IOException("Blocked by Browson Shield")
+        }
+
+        override fun available(): Int = 0
+    }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val syncMutex = Mutex()
@@ -795,10 +819,10 @@ object ContentBlockerEngine {
             BlockerResourceType.SCRIPT -> WebResourceResponse(
                 "application/javascript",
                 "UTF-8",
-                200,
-                "OK",
-                CORS_HEADERS,
-                ByteArrayInputStream(EMPTY_BYTES)
+                403,
+                "Blocked",
+                BLOCKED_NO_CACHE_HEADERS,
+                BlockedInputStream()
             )
             BlockerResourceType.STYLESHEET -> WebResourceResponse(
                 "text/css",
@@ -811,18 +835,18 @@ object ContentBlockerEngine {
             BlockerResourceType.IMAGE -> WebResourceResponse(
                 "image/gif",
                 null,
-                200,
-                "OK",
-                CORS_HEADERS,
-                ByteArrayInputStream(TRANSPARENT_GIF_BYTES)
+                403,
+                "Blocked",
+                BLOCKED_NO_CACHE_HEADERS,
+                BlockedInputStream()
             )
             BlockerResourceType.XHR -> WebResourceResponse(
                 "application/json",
                 "UTF-8",
-                200,
-                "OK",
-                CORS_HEADERS,
-                ByteArrayInputStream(EMPTY_JSON_BYTES)
+                403,
+                "Blocked",
+                BLOCKED_NO_CACHE_HEADERS,
+                BlockedInputStream()
             )
             BlockerResourceType.SUBDOCUMENT -> WebResourceResponse(
                 "text/html",
@@ -835,10 +859,10 @@ object ContentBlockerEngine {
             BlockerResourceType.OTHER -> WebResourceResponse(
                 "text/plain",
                 "UTF-8",
-                200,
-                "OK",
-                CORS_HEADERS,
-                ByteArrayInputStream(EMPTY_BYTES)
+                403,
+                "Blocked",
+                BLOCKED_NO_CACHE_HEADERS,
+                BlockedInputStream()
             )
         }
     }

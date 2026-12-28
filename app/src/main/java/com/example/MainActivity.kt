@@ -326,7 +326,11 @@ class MainActivity : FragmentActivity() {
                 val state = viewModel.uiState.value
                 val incognitoIds = state.incognitoTabs.map { it.id }.toSet()
                 val exitClearSelection = state.clearDataOnExitSelection
-                tabWebViewPool.saveAllTabStates(applicationContext, incognitoIds)
+                if (!exitClearSelection.cache &&
+                    state.sessionRestoreMode != com.example.data.SessionRestoreMode.START_CLEAN_HOME
+                ) {
+                    tabWebViewPool.saveAllTabStates(applicationContext, incognitoIds)
+                }
                 viewModel.shutdownAppCompletely()
                 if (exitClearSelection.history || exitClearSelection.cache || exitClearSelection.cookies ||
                     exitClearSelection.localStorage || exitClearSelection.formData || exitClearSelection.httpAuth
@@ -338,12 +342,15 @@ class MainActivity : FragmentActivity() {
                         clearCookies = exitClearSelection.cookies,
                         clearFormData = exitClearSelection.formData,
                         clearLocalStorage = exitClearSelection.localStorage,
-                        clearHttpAuth = exitClearSelection.httpAuth
+                        clearHttpAuth = exitClearSelection.httpAuth,
+                        skipGlobalWebDataClears = true
                     )
                 }
                 DownloadForegroundService.stop(applicationContext)
                 MediaPlaybackForegroundService.stop(applicationContext, clearNotificationState = true)
-                SystemWebViewEngine.flushCookies(force = true)
+                if (!exitClearSelection.cookies) {
+                    SystemWebViewEngine.flushCookies(force = true)
+                }
                 finishAndRemoveTask()
             }
             val authenticateOrRun: (Boolean, String, () -> Unit) -> Unit = { requiresAuth, subtitle, action ->
@@ -2367,7 +2374,9 @@ class MainActivity : FragmentActivity() {
         val shouldKillProcess = explicitAppExitRequested &&
             !Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
         viewModel.cleanupCacheOnExit(sync = true)
-        SystemWebViewEngine.flushCookies(force = true)
+        if (!explicitAppExitRequested || !state.clearDataOnExitSelection.cookies) {
+            SystemWebViewEngine.flushCookies(force = true)
+        }
         if (explicitAppExitRequested || keepIds.isEmpty()) {
             BackgroundYouTubeMediaHost.shutdownEverything(applicationContext)
         } else {

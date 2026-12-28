@@ -372,7 +372,8 @@ class TabWebViewPool(
         clearCookies: Boolean,
         clearFormData: Boolean,
         clearLocalStorage: Boolean = false,
-        clearHttpAuth: Boolean = false
+        clearHttpAuth: Boolean = false,
+        skipGlobalWebDataClears: Boolean = false
     ) {
         sessions.values.forEach { session ->
             if (!session.isDestroyed) {
@@ -383,6 +384,7 @@ class TabWebViewPool(
                 }
             }
         }
+        if (skipGlobalWebDataClears) return
         runCatching {
             if (clearLocalStorage) {
                 WebStorage.getInstance().deleteAllData()

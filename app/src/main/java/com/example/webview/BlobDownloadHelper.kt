@@ -19,7 +19,7 @@ data class CompletedBlobTransfer(
 )
 
 object BlobDownloadHelper {
-    const val MAX_CHUNKED_BLOB_BYTES = 64L * 1024L * 1024L
+    const val MAX_CHUNKED_BLOB_BYTES = 256L * 1024L * 1024L
     const val MAX_SINGLE_DATA_URI_BYTES = 6L * 1024L * 1024L
     const val CHUNK_SLICE_BYTES = 192 * 1024 // 192 KB raw -> ~256 KB base64 per message
     internal const val STALE_TRANSFER_TTL_MS = 5L * 60L * 1000L
@@ -29,6 +29,19 @@ object BlobDownloadHelper {
         "Streamed video blob URLs cannot be downloaded directly — use the .m3u8/.mpd stream link instead."
     const val GENERIC_BLOB_ERROR_MESSAGE =
         "Could not save this browser blob. If it is an image, long-press it and choose Download image."
+
+    fun selectBestFallbackMedia(items: List<SniffedMediaItem>): SniffedMediaItem? {
+        val candidates = items.filter { item ->
+            val u = item.url.trim()
+            (u.startsWith("http://", ignoreCase = true) || u.startsWith("https://", ignoreCase = true)) &&
+                !item.isDrmProtected &&
+                (item.kind == SniffedMediaKind.STREAM || item.kind == SniffedMediaKind.VIDEO)
+        }
+        if (candidates.isEmpty()) return null
+        return candidates.firstOrNull { it.kind == SniffedMediaKind.STREAM && !it.isVariantPlaylist }
+            ?: candidates.firstOrNull { it.kind == SniffedMediaKind.STREAM }
+            ?: candidates.maxByOrNull { it.sizeBytes ?: 0L }
+    }
 
     private val TRANSFER_ID_REGEX = Regex("^[A-Za-z0-9_-]{4,64}$")
 
@@ -181,9 +194,9 @@ object BlobDownloadHelper {
         (function() {
             if (window.__browsonBlobHookInstalled) return;
             window.__browsonBlobHookInstalled = true;
-            var MAX_ENTRIES = 24;
+            var MAX_ENTRIES = 32;
             var MAX_AGE_MS = 10 * 60 * 1000;
-            var REVOKE_GRACE_MS = 60 * 1000;
+            var REVOKE_GRACE_MS = 90 * 1000;
             var cache = Object.create(null);
             var order = [];
             var mseUrls = Object.create(null);
@@ -422,9 +435,25 @@ object BlobDownloadHelper {
                     }
                 }
 
+                function isVideoHint() {
+                    try {
+                        var m = String(defaultMime || '').toLowerCase();
+                        if (m.indexOf('video/') === 0 || m.indexOf('mpegurl') >= 0 || m.indexOf('dash+xml') >= 0) return true;
+                        var n = String(defaultName || '').toLowerCase();
+                        if (/\.(mp4|webm|mkv|mov|m4v|ts|m3u8|mpd)(\?|$)/.test(n)) return true;
+                        var vids = document.querySelectorAll('video');
+                        for (var i = 0; i < vids.length; i++) {
+                            if (vids[i].currentSrc === targetUrl || vids[i].src === targetUrl) return true;
+                        }
+                    } catch (_) {}
+                    return false;
+                }
+
                 function sendErr(msg) {
                     cleanupActive();
-                    if (postBridge({ type: 'blob_error', message: msg })) return;
+                    var mseFlag = isMseBlob();
+                    var videoFlag = mseFlag || isVideoHint();
+                    if (postBridge({ type: 'blob_error', message: msg, isMse: mseFlag, isVideo: videoFlag })) return;
                     if (window.BrowsonBlobBridge && typeof window.BrowsonBlobBridge.onBlobError === 'function') {
                         window.BrowsonBlobBridge.onBlobError(msg);
                     }
@@ -485,7 +514,8 @@ object BlobDownloadHelper {
                         return;
                     }
                     if (blob.size > MAX_BYTES) {
-                        sendErr('File exceeds 64 MB browser export limit.');
+                        if (tryVideoFallback(entry)) return;
+                        sendErr('File exceeds ' + Math.round(MAX_BYTES / (1024 * 1024)) + ' MB browser export limit.');
                         return;
                     }
                     var resolvedName = resolveFinalName(entry, blob);
@@ -590,7 +620,87 @@ object BlobDownloadHelper {
                     }
                 }
 
+                function inferVideoMime(url) {
+                    var low = String(url || '').toLowerCase();
+                    if (/\.m3u8(\?|$)/.test(low)) return 'application/vnd.apple.mpegurl';
+                    if (/\.mpd(\?|$)/.test(low)) return 'application/dash+xml';
+                    if (/\.webm(\?|$)/.test(low)) return 'video/webm';
+                    if (/\.mkv(\?|$)/.test(low)) return 'video/x-matroska';
+                    if (/\.mov(\?|$)/.test(low)) return 'video/quicktime';
+                    return 'video/mp4';
+                }
+
+                function isDirectVideoOrManifestUrl(url) {
+                    if (!url || typeof url !== 'string' || !/^https?:\/\//i.test(url)) return false;
+                    var low = url.toLowerCase();
+                    if (/(\/seg[-_]|\/chunk[-_]|\/frag[-_]|\.m4s(\?|$)|\.ts(\?|$))/i.test(low)) return false;
+                    return /\.(m3u8|mpd|mp4|webm|mkv|mov)(\?|#|$)/i.test(low);
+                }
+
+                function tryVideoFallback(entry) {
+                    try {
+                        var vids = document.querySelectorAll('video');
+                        var matched = null;
+                        for (var i = 0; i < vids.length; i++) {
+                            var v = vids[i];
+                            if (v.currentSrc === targetUrl || v.src === targetUrl) {
+                                matched = v;
+                                break;
+                            }
+                        }
+                        if (!matched && (isMseBlob() || isVideoHint()) && vids.length === 1) {
+                            matched = vids[0];
+                        }
+                        if (matched) {
+                            var sources = matched.querySelectorAll ? matched.querySelectorAll('source') : [];
+                            for (var s = 0; s < sources.length; s++) {
+                                var srcAttr = String(sources[s].getAttribute('src') || sources[s].src || '').trim();
+                                if (/^https?:\/\//i.test(srcAttr)) {
+                                    var sName = resolveFinalName(entry, null);
+                                    if (sendFallbackUrl(srcAttr, sName, inferVideoMime(srcAttr))) return true;
+                                }
+                            }
+                            var attrs = ['data-src', 'data-url', 'data-file', 'data-video-url', 'data-hls'];
+                            var targets = [matched, matched.parentElement];
+                            for (var t = 0; t < targets.length; t++) {
+                                var node = targets[t];
+                                if (!node || !node.getAttribute) continue;
+                                for (var a = 0; a < attrs.length; a++) {
+                                    var val = String(node.getAttribute(attrs[a]) || '').trim();
+                                    if (/^https?:\/\//i.test(val)) {
+                                        var dName = resolveFinalName(entry, null);
+                                        if (sendFallbackUrl(val, dName, inferVideoMime(val))) return true;
+                                    }
+                                }
+                            }
+                        }
+                        if (window.performance && typeof window.performance.getEntriesByType === 'function') {
+                            var perfEntries = window.performance.getEntriesByType('resource') || [];
+                            var manifestUrl = '';
+                            var directVideoUrl = '';
+                            for (var p = perfEntries.length - 1; p >= 0; p--) {
+                                var rUrl = String((perfEntries[p] && perfEntries[p].name) || '').trim();
+                                if (!isDirectVideoOrManifestUrl(rUrl)) continue;
+                                if (!manifestUrl && /\.(m3u8|mpd)(\?|#|$)/i.test(rUrl)) {
+                                    manifestUrl = rUrl;
+                                    break;
+                                }
+                                if (!directVideoUrl) {
+                                    directVideoUrl = rUrl;
+                                }
+                            }
+                            var bestUrl = manifestUrl || directVideoUrl;
+                            if (bestUrl) {
+                                var pName = resolveFinalName(entry, null);
+                                if (sendFallbackUrl(bestUrl, pName, inferVideoMime(bestUrl))) return true;
+                            }
+                        }
+                    } catch (_) {}
+                    return false;
+                }
+
                 function tryHttpImageFallback(entry) {
+                    if (tryVideoFallback(entry)) return true;
                     try {
                         var host = String(location.hostname || '').toLowerCase();
                         var isGemini = host === 'gemini.google.com' || host.endsWith('.gemini.google.com');
@@ -656,7 +766,9 @@ object BlobDownloadHelper {
                 }
 
                 if (isMseBlob()) {
-                    sendErr(mseErrorMsg);
+                    if (!tryVideoFallback(entry)) {
+                        sendErr(mseErrorMsg);
+                    }
                     return;
                 }
 

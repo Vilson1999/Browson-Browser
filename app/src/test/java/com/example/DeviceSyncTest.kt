@@ -16,6 +16,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.data.MasterBackupPayload
 import com.example.data.MasterBackupSection
 import com.example.model.BookmarkItem
+import com.example.model.BrowserTab
 import com.example.model.HistoryItem
 import com.example.model.SavedLoginEntry
 import com.example.model.SpeedDialItem
@@ -319,6 +320,7 @@ class DeviceSyncTest {
             "sync_toggle_bookmarks",
             "sync_toggle_home_bookmarks",
             "sync_toggle_speed_dials",
+            "sync_toggle_tab_menu",
             "sync_toggle_settings",
             "sync_toggle_history",
             "sync_toggle_passwords"
@@ -332,6 +334,7 @@ class DeviceSyncTest {
         assertFalse(syncState.options.syncBookmarks)
         assertFalse(syncState.options.syncHomeBookmarks)
         assertFalse(syncState.options.syncSpeedDials)
+        assertFalse(syncState.options.syncTabMenu)
         assertFalse(syncState.options.syncSettings)
         assertFalse(syncState.options.syncHistory)
         assertFalse(syncState.options.syncPasswords)
@@ -468,5 +471,111 @@ class DeviceSyncTest {
         composeRule.onNodeWithTag("auto_backup_header_toggle").performScrollTo().assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         assertTrue(autoBackupEnabled)
+    }
+
+    @Test
+    fun `tab menu sync encodes merges excludes incognito and persists option toggle`() {
+        DeviceSyncStore.updateOption { it.copy(syncTabMenu = false) }
+        assertFalse(DeviceSyncStore.state.value.options.syncTabMenu)
+        DeviceSyncStore.reloadState()
+        assertFalse(DeviceSyncStore.state.value.options.syncTabMenu)
+        DeviceSyncStore.updateOption { it.copy(syncTabMenu = true) }
+        assertTrue(DeviceSyncStore.state.value.options.syncTabMenu)
+
+        val localState = BrowserUiState(
+            tabs = listOf(
+                BrowserTab(
+                    id = "tab-1",
+                    title = "Local News",
+                    url = "https://news.example.com",
+                    isHome = false,
+                    isPinned = false
+                ),
+                BrowserTab(
+                    id = "tab-2",
+                    title = "Home",
+                    url = "",
+                    isHome = true
+                )
+            ),
+            incognitoTabs = listOf(
+                BrowserTab(
+                    id = "incog-1",
+                    title = "Secret Incognito",
+                    url = "https://secret.example.com",
+                    isHome = false,
+                    isIncognito = true
+                )
+            ),
+            tabGroupingEnabled = false
+        )
+        val remoteState = BrowserUiState(
+            tabs = listOf(
+                BrowserTab(
+                    id = "tab-9",
+                    title = "Local News",
+                    url = "https://news.example.com/",
+                    isHome = false,
+                    isPinned = true,
+                    groupName = "Reading",
+                    groupColorHex = 0xFF0284C7L
+                ),
+                BrowserTab(
+                    id = "tab-1",
+                    title = "Docs",
+                    url = "https://docs.example.com",
+                    isHome = false,
+                    groupName = "Reading",
+                    groupColorHex = 0xFF0284C7L
+                )
+            ),
+            incognitoTabs = listOf(
+                BrowserTab(
+                    id = "incog-99",
+                    title = "Peer Secret",
+                    url = "https://peer-secret.example.com",
+                    isHome = false,
+                    isIncognito = true
+                )
+            ),
+            tabGroupingEnabled = true
+        )
+
+        val remoteJson = DeviceSyncCodec.buildEnvelopeJson(
+            uiState = remoteState,
+            options = DeviceSyncOptions(syncTabMenu = true),
+            savedLogins = emptyList(),
+            neverSaveDomains = emptySet(),
+            deviceName = "Tablet",
+            direction = DeviceSyncDirection.TWO_WAY,
+            settingsUpdatedAtMillis = 200L
+        )
+        assertFalse(remoteJson.contains("peer-secret.example.com"))
+        assertFalse(remoteJson.contains("Peer Secret"))
+
+        val remoteEnv = DeviceSyncCodec.parseEnvelopeJson(remoteJson).getOrThrow()
+        assertNotNull(remoteEnv.tabMenuJson)
+
+        val merged = DeviceSyncCodec.mergeEnvelopes(
+            localState = localState,
+            localLogins = emptyList(),
+            localNeverDomains = emptySet(),
+            localSettingsUpdatedAt = 100L,
+            options = DeviceSyncOptions(syncTabMenu = true),
+            remote = remoteEnv
+        )
+
+        assertTrue(merged.tabMenuSynced)
+        assertEquals(true, merged.mergedTabGroupingEnabled)
+        val mergedTabs = merged.mergedTabMenuTabs
+        assertNotNull(mergedTabs)
+        assertEquals(3, mergedTabs!!.size)
+        assertTrue(mergedTabs.none { it.isIncognito || it.url.contains("secret.example.com") })
+        val newsTab = mergedTabs.first { it.url.startsWith("https://news.example.com") }
+        assertTrue(newsTab.isPinned)
+        assertEquals("Reading", newsTab.groupName)
+        val docsTab = mergedTabs.first { it.url == "https://docs.example.com" }
+        assertNotEquals("tab-1", docsTab.id)
+        assertTrue(merged.summaryText.contains("tab"))
     }
 }

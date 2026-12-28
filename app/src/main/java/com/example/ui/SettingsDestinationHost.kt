@@ -256,6 +256,9 @@ internal fun SettingsDestinationHost(
                 uiStateProvider = { viewModel.uiState.value },
                 onApplyMergedPayload = { payload, sections ->
                     viewModel.applyMasterBackup(payload, sections)
+                },
+                onApplyTabMenu = { tabs, groupingEnabled ->
+                    viewModel.applySyncedTabMenu(tabs, groupingEnabled)
                 }
             ).onSuccess { session ->
                 if (session.isOfflineFallback) {
@@ -290,6 +293,9 @@ internal fun SettingsDestinationHost(
                     localState = viewModel.uiState.value,
                     onApplyMergedPayload = { payload, sections ->
                         viewModel.applyMasterBackup(payload, sections)
+                    },
+                    onApplyTabMenu = { tabs, groupingEnabled ->
+                        viewModel.applySyncedTabMenu(tabs, groupingEnabled)
                     }
                 )
             }

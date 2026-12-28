@@ -1045,6 +1045,118 @@ class DownloadManagerTest {
         }
     }
 
+    @Test
+    fun `DownloadHttpCompat retry helpers cover 502, Cloudflare 520-526, Retry-After, and HTTP2 errors`() {
+        assertTrue(com.example.downloads.DownloadHttpCompat.isRetryableHttpCode(502))
+        assertTrue(com.example.downloads.DownloadHttpCompat.isRetryableHttpCode(503))
+        assertTrue(com.example.downloads.DownloadHttpCompat.isRetryableHttpCode(504))
+        assertTrue(com.example.downloads.DownloadHttpCompat.isRetryableHttpCode(429))
+        assertTrue(com.example.downloads.DownloadHttpCompat.isRetryableHttpCode(522))
+        assertFalse(com.example.downloads.DownloadHttpCompat.isRetryableHttpCode(404))
+        assertFalse(com.example.downloads.DownloadHttpCompat.isRetryableHttpCode(403))
+        assertEquals(2000L, com.example.downloads.DownloadHttpCompat.parseRetryAfterMillis("2"))
+        assertEquals(5000L, com.example.downloads.DownloadHttpCompat.parseRetryAfterMillis("99"))
+        org.junit.Assert.assertNull(com.example.downloads.DownloadHttpCompat.parseRetryAfterMillis("not-a-number"))
+        assertTrue(com.example.downloads.DownloadHttpCompat.shouldRetryWithHttp1OnFailure(java.net.ProtocolException("bad frame")))
+        assertTrue(com.example.downloads.DownloadHttpCompat.shouldRetryWithHttp1OnFailure(java.io.EOFException("eof")))
+        assertTrue(com.example.downloads.DownloadHttpCompat.formatHttpErrorMessage(502).contains("HTTP 502"))
+    }
+
+    @Test
+    fun `download manager recovers from HTTP 502 on Range probe and transient 502 on GET`() = runBlocking {
+        val payload = "Psyren502RecoveryPayload-".repeat(64).toByteArray(Charsets.UTF_8)
+        val rangeProbe502Count = java.util.concurrent.atomic.AtomicInteger(0)
+        val getAttempts = java.util.concurrent.atomic.AtomicInteger(0)
+        val serverSocket = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
+        val port = serverSocket.localPort
+        val running = java.util.concurrent.atomic.AtomicBoolean(true)
+        val serverThread = thread(isDaemon = true) {
+            while (running.get()) {
+                val client = try {
+                    serverSocket.accept()
+                } catch (_: Exception) {
+                    break
+                }
+                thread(isDaemon = true) {
+                    client.use { socket ->
+                        socket.soTimeout = 3000
+                        val reader = socket.getInputStream().bufferedReader(Charsets.US_ASCII)
+                        reader.readLine() ?: return@use
+                        var rangeHeader: String? = null
+                        while (true) {
+                            val line = reader.readLine() ?: break
+                            if (line.isEmpty()) break
+                            if (line.startsWith("Range:", ignoreCase = true)) {
+                                rangeHeader = line.substringAfter(':').trim()
+                            }
+                        }
+                        val out = socket.getOutputStream()
+                        when {
+                            rangeHeader == "bytes=0-0" -> {
+                                rangeProbe502Count.incrementAndGet()
+                                out.write(
+                                    ("HTTP/1.1 502 Bad Gateway\r\n" +
+                                        "Content-Length: 0\r\n" +
+                                        "Connection: close\r\n\r\n").toByteArray(Charsets.US_ASCII)
+                                )
+                            }
+                            getAttempts.incrementAndGet() == 1 -> {
+                                out.write(
+                                    ("HTTP/1.1 502 Bad Gateway\r\n" +
+                                        "Content-Length: 0\r\n" +
+                                        "Connection: close\r\n\r\n").toByteArray(Charsets.US_ASCII)
+                                )
+                            }
+                            else -> {
+                                out.write(
+                                    ("HTTP/1.1 200 OK\r\n" +
+                                        "Content-Type: video/mp4\r\n" +
+                                        "Content-Length: ${payload.size}\r\n" +
+                                        "Connection: close\r\n\r\n").toByteArray(Charsets.US_ASCII)
+                                )
+                                out.write(payload)
+                            }
+                        }
+                        out.flush()
+                    }
+                }
+            }
+        }
+
+        val manager = BrowserDownloadManager(context, repository)
+        val fileName = "psyren_502_recovery.mp4"
+        val dir = BrowserDownloadManager.getDownloadsDirectory(context)
+        try {
+            val queued = manager.enqueueWebDownload(
+                url = "http://127.0.0.1:$port/$fileName",
+                userAgent = "TestBrowser/1.0",
+                contentDisposition = null,
+                mimeType = "video/mp4",
+                contentLength = payload.size.toLong(),
+                referer = "https://animetoonhindi.com/cdn/lipt/ep1",
+                overrideFileName = fileName
+            )
+            val completed = withTimeout(12_000L) {
+                repository.allDownloads.first { list ->
+                    val item = list.firstOrNull { it.id == queued.id }
+                    item?.status == DownloadStatus.COMPLETED || item?.status == DownloadStatus.FAILED
+                }.first { it.id == queued.id }
+            }
+            assertEquals("Expected COMPLETED after 502 recovery, got ${completed.errorReason}", DownloadStatus.COMPLETED, completed.status)
+            assertTrue(payload.contentEquals(readDownloadedBytes(completed)))
+            assertEquals("Range probe must stop after first 502", 1, rangeProbe502Count.get())
+            assertTrue("Plain GET should retry after 502", getAttempts.get() >= 2)
+            cleanupDownloadedItem(completed)
+        } finally {
+            running.set(false)
+            manager.release()
+            runCatching { serverSocket.close() }
+            runCatching { serverThread.join(1000L) }
+            File(dir, fileName).delete()
+            File(dir, "$fileName.part").delete()
+        }
+    }
+
     private fun readDownloadedBytes(item: DownloadItem): ByteArray? {
         val parsed = item.localUri?.takeIf { it.isNotBlank() }?.let(Uri::parse)
         if (parsed?.scheme == "content") {

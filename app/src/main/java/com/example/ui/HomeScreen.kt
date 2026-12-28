@@ -898,9 +898,9 @@ fun HomeScreen(
     }
 }
 
-internal const val HOME_PILL_UNSELECTED_ALPHA = 0.30f
+internal const val HOME_PILL_UNSELECTED_ALPHA = 0.50f
 internal const val HOME_PILL_SELECTED_ALPHA = 1f
-internal const val HOME_PILL_ICON_ALPHA = 0.30f
+internal const val HOME_PILL_ICON_ALPHA = 1f
 internal const val HOME_ELEMENT_BLUR_ALPHA = 0.50f
 internal const val HOME_ELEMENT_BLUR_RADIUS_DP = 12f
 
