@@ -784,10 +784,15 @@ class BrowserViewModel(
             val updatedDomains = SiteSettingsStore.getVisitedDomains()
             _uiState.update { it.copy(visitedDomains = updatedDomains) }
             viewModelScope.launch(Dispatchers.IO) {
-                historyRepository?.recordVisit(url, pageTitle)
+                resolveHistoryRepository()?.recordVisit(url, pageTitle)
             }
         }
     }
+
+    private fun resolveHistoryRepository(): HistoryRepository? =
+        historyRepository ?: appContextRef?.let {
+            HistoryRepository(BrowsonDatabase.getInstance(it).historyDao())
+        }
 
     private fun sanitizeTabForDisplay(tab: BrowserTab): BrowserTab {
         val cleanUrl = tab.url.trim().takeUnless { it.equals("about:blank", ignoreCase = true) }.orEmpty()
@@ -929,7 +934,7 @@ class BrowserViewModel(
             val updatedDomains = SiteSettingsStore.getVisitedDomains()
             _uiState.update { it.copy(visitedDomains = updatedDomains) }
             viewModelScope.launch(Dispatchers.IO) {
-                historyRepository?.recordVisit(cleanUrl, resolvedTitle)
+                resolveHistoryRepository()?.recordVisit(cleanUrl, resolvedTitle)
             }
         }
     }
@@ -3584,7 +3589,7 @@ class BrowserViewModel(
                     SiteSettingsStore.recordVisitedDomain(normalized)
                     val updatedDomains = SiteSettingsStore.getVisitedDomains()
                     _uiState.update { it.copy(visitedDomains = updatedDomains) }
-                    historyRepository?.recordVisit(normalized, normalized)
+                    resolveHistoryRepository()?.recordVisit(normalized, normalized)
                 }
             }
         }

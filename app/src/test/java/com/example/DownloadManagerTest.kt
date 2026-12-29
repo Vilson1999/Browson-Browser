@@ -1188,7 +1188,7 @@ class DownloadManagerTest {
         val redirectorSawReferer = java.util.concurrent.atomic.AtomicReference<String?>(null)
         val cdnSawReferer = java.util.concurrent.atomic.AtomicReference<String?>("UNSET")
         val cdnSawSecFetchSite = java.util.concurrent.atomic.AtomicReference<String?>(null)
-        val cdnServer = ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"))
+        val cdnServer = ServerSocket(0, 4)
         val cdnPort = cdnServer.localPort
         val redirectorServer = ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"))
         val redirectorPort = redirectorServer.localPort
