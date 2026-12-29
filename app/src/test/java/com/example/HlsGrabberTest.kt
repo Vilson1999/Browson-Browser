@@ -290,6 +290,26 @@ class HlsGrabberTest {
     }
 
     @Test
+    fun `TsToMp4Muxer resolveSegmentTrackBases preserves normal AV sync and isolates severe skew`() {
+        val synced = com.example.grabber.hls.TsToMp4Muxer.resolveSegmentTrackBases(
+            mapOf("video" to 1_450_000L, "audio" to 1_400_000L)
+        )
+        assertEquals(1_400_000L, synced["video"])
+        assertEquals(1_400_000L, synced["audio"])
+
+        val skewed = com.example.grabber.hls.TsToMp4Muxer.resolveSegmentTrackBases(
+            mapOf("video" to 10_000_000L, "audio" to 1_000_000L)
+        )
+        assertEquals(10_000_000L, skewed["video"])
+        assertEquals(1_000_000L, skewed["audio"])
+
+        val single = com.example.grabber.hls.TsToMp4Muxer.resolveSegmentTrackBases(
+            mapOf("video" to 500_000L)
+        )
+        assertEquals(500_000L, single["video"])
+    }
+
+    @Test
     fun `HlsResumeStore persists, guards against URL mismatch, and clears checkpoints`() {
         val tmpDir = kotlin.io.path.createTempDirectory("hls_resume_test_").toFile()
         try {
@@ -305,6 +325,9 @@ class HlsGrabberTest {
 
             val mismatch = com.example.grabber.hls.HlsResumeStore.load(tmpDir, urlB)
             assertTrue(mismatch.completedIndices.isEmpty())
+
+            com.example.grabber.hls.HlsResumeStore.unmarkCompleted(tmpDir, urlA, 2)
+            assertEquals(setOf(0, 5), com.example.grabber.hls.HlsResumeStore.load(tmpDir, urlA).completedIndices)
 
             com.example.grabber.hls.HlsResumeStore.clear(tmpDir)
             assertTrue(com.example.grabber.hls.HlsResumeStore.load(tmpDir, urlA).completedIndices.isEmpty())

@@ -196,8 +196,11 @@ class DashToMp4Downloader(
             }
         }
 
-        val resolvedVideo = resolveSidxIfNeeded(bestVideo)
-        val resolvedAudio = resolveSidxIfNeeded(safeAudio)
+        val (resolvedVideo, resolvedAudio) = coroutineScope {
+            val videoDeferred = async(Dispatchers.IO) { resolveSidxIfNeeded(bestVideo) }
+            val audioDeferred = async(Dispatchers.IO) { resolveSidxIfNeeded(safeAudio) }
+            videoDeferred.await() to audioDeferred.await()
+        }
 
         val totalSegments = (resolvedVideo?.segments?.size ?: 0) + (resolvedAudio?.segments?.size ?: 0) +
             (if (resolvedVideo?.initSegment != null) 1 else 0) +
@@ -228,6 +231,8 @@ class DashToMp4Downloader(
             }
         }
 
+        val sharedSemaphore = Semaphore(maxConcurrentSegments.coerceIn(1, 8))
+
         suspend fun downloadTrackFile(prefix: String, track: DashRepresentationTrack, markAudioOnly: Boolean): HlsTrackRun {
             val initBytes = track.initSegment?.let { initRef ->
                 val data = fetchBytesWithFinalUrl(
@@ -250,11 +255,10 @@ class DashToMp4Downloader(
             val segFiles = Array(track.segments.size) { idx ->
                 File(workDir, "${prefix}_seg_$idx.bin")
             }
-            val semaphore = Semaphore(maxConcurrentSegments.coerceIn(1, 6))
             coroutineScope {
                 track.segments.mapIndexed { idx, segRef ->
                     async(Dispatchers.IO) {
-                        semaphore.withPermit {
+                        sharedSemaphore.withPermit {
                             currentCoroutineContext().ensureActive()
                             if (!isStillActive()) throw CancellationException("Download paused or cancelled")
                             val target = segFiles[idx]
@@ -265,18 +269,23 @@ class DashToMp4Downloader(
                                 return@withPermit
                             }
                             val tmp = File(workDir, "${prefix}_seg_$idx.tmp")
-                            val written = fetchToFileWithFinalUrl(
-                                url = segRef.url,
-                                userAgent = userAgent,
-                                referer = referer,
-                                rangeStart = segRef.byteRangeStart,
-                                rangeEnd = segRef.byteRangeEnd,
-                                targetFile = tmp,
-                                isStillActive = isStillActive,
-                                registerCall = registerCall,
-                                unregisterCall = unregisterCall,
-                                onThrottleBytes = onThrottleBytes
-                            ).second
+                            val written = try {
+                                fetchToFileWithFinalUrl(
+                                    url = segRef.url,
+                                    userAgent = userAgent,
+                                    referer = referer,
+                                    rangeStart = segRef.byteRangeStart,
+                                    rangeEnd = segRef.byteRangeEnd,
+                                    targetFile = tmp,
+                                    isStillActive = isStillActive,
+                                    registerCall = registerCall,
+                                    unregisterCall = unregisterCall,
+                                    onThrottleBytes = onThrottleBytes
+                                ).second
+                            } catch (t: Throwable) {
+                                runCatching { tmp.delete() }
+                                throw t
+                            }
                             if (target.exists()) target.delete()
                             if (!tmp.renameTo(target)) {
                                 tmp.copyTo(target, overwrite = true)
@@ -306,15 +315,14 @@ class DashToMp4Downloader(
             return HlsTrackRun(file = runFile, isFmp4 = !trackIsWebm, audioOnly = markAudioOnly)
         }
 
-        val videoRuns = if (resolvedVideo != null) {
-            listOf(downloadTrackFile("dash_video", resolvedVideo, markAudioOnly = false))
-        } else {
-            emptyList()
-        }
-        val audioRuns = if (resolvedAudio != null) {
-            listOf(downloadTrackFile("dash_audio", resolvedAudio, markAudioOnly = audioOnly))
-        } else {
-            emptyList()
+        val (videoRuns, audioRuns) = coroutineScope {
+            val videoDeferred = resolvedVideo?.let { videoTrack ->
+                async(Dispatchers.IO) { listOf(downloadTrackFile("dash_video", videoTrack, markAudioOnly = false)) }
+            }
+            val audioDeferred = resolvedAudio?.let { audioTrack ->
+                async(Dispatchers.IO) { listOf(downloadTrackFile("dash_audio", audioTrack, markAudioOnly = audioOnly)) }
+            }
+            (videoDeferred?.await() ?: emptyList()) to (audioDeferred?.await() ?: emptyList())
         }
 
         currentCoroutineContext().ensureActive()

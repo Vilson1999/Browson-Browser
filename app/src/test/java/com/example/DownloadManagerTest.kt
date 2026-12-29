@@ -1050,15 +1050,28 @@ class DownloadManagerTest {
         assertTrue(com.example.downloads.DownloadHttpCompat.isRetryableHttpCode(502))
         assertTrue(com.example.downloads.DownloadHttpCompat.isRetryableHttpCode(503))
         assertTrue(com.example.downloads.DownloadHttpCompat.isRetryableHttpCode(504))
+        assertTrue(com.example.downloads.DownloadHttpCompat.isRetryableHttpCode(425))
         assertTrue(com.example.downloads.DownloadHttpCompat.isRetryableHttpCode(429))
         assertTrue(com.example.downloads.DownloadHttpCompat.isRetryableHttpCode(522))
         assertFalse(com.example.downloads.DownloadHttpCompat.isRetryableHttpCode(404))
         assertFalse(com.example.downloads.DownloadHttpCompat.isRetryableHttpCode(403))
         assertEquals(2000L, com.example.downloads.DownloadHttpCompat.parseRetryAfterMillis("2"))
+        assertEquals(250L, com.example.downloads.DownloadHttpCompat.parseRetryAfterMillis("0"))
         assertEquals(5000L, com.example.downloads.DownloadHttpCompat.parseRetryAfterMillis("99"))
+        val baseNowMs = 1_700_000_000_000L
+        val fmt = java.text.SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss zzz", java.util.Locale.US).apply {
+            timeZone = java.util.TimeZone.getTimeZone("GMT")
+        }
+        val futureDate = fmt.format(java.util.Date(baseNowMs + 3_000L))
+        val farFutureDate = fmt.format(java.util.Date(baseNowMs + 60_000L))
+        val pastDate = fmt.format(java.util.Date(baseNowMs - 5_000L))
+        assertEquals(3000L, com.example.downloads.DownloadHttpCompat.parseRetryAfterMillis(futureDate, maxMs = 5_000L, nowMs = baseNowMs))
+        assertEquals(5000L, com.example.downloads.DownloadHttpCompat.parseRetryAfterMillis(farFutureDate, maxMs = 5_000L, nowMs = baseNowMs))
+        assertEquals(250L, com.example.downloads.DownloadHttpCompat.parseRetryAfterMillis(pastDate, maxMs = 5_000L, nowMs = baseNowMs))
         org.junit.Assert.assertNull(com.example.downloads.DownloadHttpCompat.parseRetryAfterMillis("not-a-number"))
         assertTrue(com.example.downloads.DownloadHttpCompat.shouldRetryWithHttp1OnFailure(java.net.ProtocolException("bad frame")))
         assertTrue(com.example.downloads.DownloadHttpCompat.shouldRetryWithHttp1OnFailure(java.io.EOFException("eof")))
+        assertTrue(com.example.downloads.DownloadHttpCompat.formatHttpErrorMessage(425).contains("HTTP 425"))
         assertTrue(com.example.downloads.DownloadHttpCompat.formatHttpErrorMessage(502).contains("HTTP 502"))
     }
 
@@ -1289,6 +1302,95 @@ class DownloadManagerTest {
             runCatching { cdnServer.close() }
             runCatching { redirectorThread.join(1000L) }
             runCatching { cdnThread.join(1000L) }
+        }
+    }
+
+    @Test
+    fun `retryAllFailed retries only FAILED downloads and keeps PAUSED downloads paused`() = runBlocking {
+        val payload = "RetryFailedPayload".repeat(32).toByteArray(Charsets.UTF_8)
+        val serverSocket = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
+        val port = serverSocket.localPort
+        val running = java.util.concurrent.atomic.AtomicBoolean(true)
+        val pausedHit = java.util.concurrent.atomic.AtomicBoolean(false)
+        val serverThread = thread(isDaemon = true) {
+            while (running.get()) {
+                val client = try {
+                    serverSocket.accept()
+                } catch (_: Exception) {
+                    break
+                }
+                thread(isDaemon = true) {
+                    client.use { socket ->
+                        socket.soTimeout = 3000
+                        val reader = socket.getInputStream().bufferedReader(Charsets.US_ASCII)
+                        val requestLine = reader.readLine() ?: return@use
+                        val path = requestLine.substringAfter(' ').substringBefore(' ')
+                        while (true) {
+                            val line = reader.readLine() ?: break
+                            if (line.isEmpty()) break
+                        }
+                        if (path.contains("paused_item")) {
+                            pausedHit.set(true)
+                        }
+                        val out = socket.getOutputStream()
+                        out.write(
+                            ("HTTP/1.1 200 OK\r\n" +
+                                "Content-Type: application/octet-stream\r\n" +
+                                "Content-Length: ${payload.size}\r\n" +
+                                "Connection: close\r\n\r\n").toByteArray(Charsets.US_ASCII)
+                        )
+                        out.write(payload)
+                        out.flush()
+                    }
+                }
+            }
+        }
+
+        val failedItem = DownloadItem(
+            id = "failed-only-test",
+            fileName = "failed_item.bin",
+            url = "http://127.0.0.1:$port/failed_item.bin",
+            totalBytes = payload.size.toLong(),
+            downloadedBytes = 0L,
+            isDownloading = false,
+            status = DownloadStatus.FAILED,
+            errorReason = "HTTP 503"
+        )
+        val pausedItem = DownloadItem(
+            id = "paused-keep-test",
+            fileName = "paused_item.bin",
+            url = "http://127.0.0.1:$port/paused_item.bin",
+            totalBytes = payload.size.toLong(),
+            downloadedBytes = 10L,
+            isDownloading = false,
+            status = DownloadStatus.PAUSED
+        )
+        repository.upsert(failedItem)
+        repository.upsert(pausedItem)
+
+        val manager = BrowserDownloadManager(context, repository)
+        val dir = BrowserDownloadManager.getDownloadsDirectory(context)
+        try {
+            manager.retryAllFailed()
+            val retried = withTimeout(10_000L) {
+                repository.allDownloads.first { list ->
+                    list.firstOrNull { it.id == failedItem.id }?.status == DownloadStatus.COMPLETED
+                }.first { it.id == failedItem.id }
+            }
+            assertEquals(DownloadStatus.COMPLETED, retried.status)
+            val stillPaused = repository.getById(pausedItem.id)
+            assertEquals(DownloadStatus.PAUSED, stillPaused?.status)
+            assertFalse("Paused item must not be requested by retryAllFailed()", pausedHit.get())
+            cleanupDownloadedItem(retried)
+        } finally {
+            running.set(false)
+            manager.release()
+            runCatching { serverSocket.close() }
+            runCatching { serverThread.join(1000L) }
+            File(dir, failedItem.fileName).delete()
+            File(dir, "${failedItem.fileName}.part").delete()
+            File(dir, pausedItem.fileName).delete()
+            File(dir, "${pausedItem.fileName}.part").delete()
         }
     }
 }

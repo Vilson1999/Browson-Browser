@@ -1,5 +1,6 @@
 package com.example.grabber.hls
 
+import com.example.downloads.BrowserDownloadManager
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
@@ -9,10 +10,12 @@ import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 object Aes128 {
-    private val defaultClient = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .build()
+    private val defaultClient by lazy {
+        BrowserDownloadManager.defaultHttpClient().newBuilder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .build()
+    }
 
     private const val MAX_CACHE_ENTRIES = 64
     private val keyCache = object : LinkedHashMap<String, ByteArray>(MAX_CACHE_ENTRIES, 0.75f, true) {

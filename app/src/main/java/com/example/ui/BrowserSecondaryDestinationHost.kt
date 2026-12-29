@@ -175,6 +175,7 @@ fun BrowserSecondaryDestinationHost(
             onRemoveDownloads = { viewModel.removeDownloadsFromList(it) },
             onPauseAll = { viewModel.pauseAllDownloads() },
             onResumeAll = { viewModel.resumeAllDownloads() },
+            onRetryAllFailed = { viewModel.retryAllFailedDownloads() },
             onClearCompleted = { viewModel.clearCompletedDownloads() },
             onClearAllDownloads = { viewModel.clearAllDownloads() },
             isGlobalTurtleMode = uiState.downloadSpeedLimitKbps == com.example.downloads.BrowserDownloadManager.TURTLE_MODE_SPEED_LIMIT_KBPS,

@@ -2501,6 +2501,7 @@ object PageMediaSniffer {
         var totalDurationSec = 0.0
         var hasExtInf = false
         var hasEndList = false
+        var isDeclaredVod = false
         var isDrmProtected = false
 
         var pendingStreamInfLine: String? = null
@@ -2521,6 +2522,11 @@ object PageMediaSniffer {
             when {
                 line.startsWith("#EXT-X-ENDLIST", ignoreCase = true) -> {
                     hasEndList = true
+                }
+                line.startsWith("#EXT-X-PLAYLIST-TYPE:", ignoreCase = true) -> {
+                    if (line.substringAfter(':').trim().equals("VOD", ignoreCase = true)) {
+                        isDeclaredVod = true
+                    }
                 }
                 line.startsWith("#EXT-X-KEY:", ignoreCase = true) ||
                     line.startsWith("#EXT-X-SESSION-KEY:", ignoreCase = true) -> {
@@ -2596,7 +2602,7 @@ object PageMediaSniffer {
         }
         val specificAudioLangs = audioLanguages.filterNot { it in GENERIC_AUDIO_LABELS }
         val finalAudioLangs = specificAudioLangs.ifEmpty { audioLanguages.toList() }
-        val isLive = hasExtInf && !hasEndList
+        val isLive = hasExtInf && !hasEndList && !isDeclaredVod
         val availableQualities = allHeights.sortedDescending().map { h ->
             when {
                 h >= 2160 -> "4K"
@@ -2869,7 +2875,7 @@ object PageMediaSniffer {
                         if (!resp.isSuccessful) return@use "" to ""
                         val respMime = resp.header("Content-Type")?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT)
                         val bodyText = resp.body?.source()?.let { src ->
-                            src.request(262_144L)
+                            src.request(1_048_576L)
                             src.buffer.clone().readUtf8()
                         }.orEmpty()
                         respMime to bodyText
@@ -2923,35 +2929,56 @@ object PageMediaSniffer {
         } else {
             if (foundSize == null) {
                 runCatching {
-                    val headReq = Request.Builder().url(cleanUrl).head().applyCommonHeaders().build()
-                    probeClient.newCall(headReq).execute().use { resp ->
-                        if (resp.isSuccessful) {
-                            probeSucceeded = true
-                            val respMime = resp.header("Content-Type")?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT)
-                            val isNonMediaPayload = respMime != null && (
-                                respMime.startsWith("text/") ||
-                                    respMime == "application/json" ||
-                                    respMime == "application/vnd.apple.mpegurl" ||
+                    val headAttempts = listOf(false, true)
+                    for (useFallback in headAttempts) {
+                        val reqBuilder = Request.Builder().url(cleanUrl).head()
+                        val client = if (useFallback) {
+                            if (!userAgent.isNullOrBlank()) reqBuilder.header("User-Agent", userAgent)
+                            if (!effectiveReferer.isNullOrBlank()) reqBuilder.header("Referer", effectiveReferer)
+                            if (!cookieHeader.isNullOrBlank() && targetDomain.isNotBlank()) {
+                                reqBuilder.header("Cookie", cookieHeader)
+                                reqBuilder.tag(CookieOriginTag::class.java, CookieOriginTag(targetDomain))
+                            }
+                            com.example.downloads.DownloadHttpCompat.http1ClientFor(probeClient)
+                        } else {
+                            reqBuilder.applyCommonHeaders()
+                            probeClient
+                        }
+                        var shouldRetryFallback = false
+                        client.newCall(reqBuilder.build()).execute().use { resp ->
+                            if (!useFallback && (resp.code == 403 || com.example.downloads.DownloadHttpCompat.isRetryableHttpCode(resp.code))) {
+                                shouldRetryFallback = true
+                                return@use
+                            }
+                            if (resp.isSuccessful) {
+                                probeSucceeded = true
+                                val respMime = resp.header("Content-Type")?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT)
+                                val isNonMediaPayload = respMime != null && (
+                                    respMime.startsWith("text/") ||
+                                        respMime == "application/json" ||
+                                        respMime == "application/vnd.apple.mpegurl" ||
+                                        respMime == "application/x-mpegurl" ||
+                                        respMime == "application/dash+xml"
+                                    )
+                                if (!isNonMediaPayload && !isPartialSegmentUrl(cleanUrl)) {
+                                    foundSize = resp.header("Content-Length")?.toLongOrNull()?.takeIf { it > 0L }
+                                }
+                                if (foundMime == null && !respMime.isNullOrBlank()) {
+                                    foundMime = respMime
+                                }
+                                if (respMime == "application/vnd.apple.mpegurl" ||
                                     respMime == "application/x-mpegurl" ||
                                     respMime == "application/dash+xml"
-                                )
-                            if (!isNonMediaPayload && !isPartialSegmentUrl(cleanUrl)) {
-                                foundSize = resp.header("Content-Length")?.toLongOrNull()?.takeIf { it > 0L }
-                            }
-                            if (foundMime == null && !respMime.isNullOrBlank()) {
-                                foundMime = respMime
-                            }
-                            if (respMime == "application/vnd.apple.mpegurl" ||
-                                respMime == "application/x-mpegurl" ||
-                                respMime == "application/dash+xml"
-                            ) {
-                                foundKind = SniffedMediaKind.STREAM
-                                foundIsLive = false
-                            }
-                            if (foundLanguage == null) {
-                                foundLanguage = normalizeAudioLanguage(resp.header("Content-Language"))
+                                ) {
+                                    foundKind = SniffedMediaKind.STREAM
+                                    foundIsLive = false
+                                }
+                                if (foundLanguage == null) {
+                                    foundLanguage = normalizeAudioLanguage(resp.header("Content-Language"))
+                                }
                             }
                         }
+                        if (!shouldRetryFallback) break
                     }
                 }
             }
@@ -2979,42 +3006,61 @@ object PageMediaSniffer {
                 }
             } else if (foundSize == null) {
                 runCatching {
-                    val rangeReq = Request.Builder()
-                        .url(cleanUrl)
-                        .get()
-                        .header("Range", "bytes=0-0")
-                        .applyCommonHeaders()
-                        .build()
-                    probeClient.newCall(rangeReq).execute().use { resp ->
-                        if (resp.code == 206 || resp.isSuccessful) {
-                            probeSucceeded = true
-                            val contentRange = resp.header("Content-Range")
-                            val rangeTotal = contentRange?.let { cr ->
-                                CONTENT_RANGE_TOTAL_REGEX.find(cr)?.groupValues?.getOrNull(1)?.toLongOrNull()
-                            }?.takeIf { it > 0L }
-                            val fallbackLen = if (resp.code == 200) {
-                                resp.header("Content-Length")?.toLongOrNull()?.takeIf { it > 0L }
-                            } else {
-                                null
+                    val rangeAttempts = listOf(false, true)
+                    for (useFallback in rangeAttempts) {
+                        val reqBuilder = Request.Builder()
+                            .url(cleanUrl)
+                            .get()
+                            .header("Range", "bytes=0-0")
+                        val client = if (useFallback) {
+                            if (!userAgent.isNullOrBlank()) reqBuilder.header("User-Agent", userAgent)
+                            if (!effectiveReferer.isNullOrBlank()) reqBuilder.header("Referer", effectiveReferer)
+                            if (!cookieHeader.isNullOrBlank() && targetDomain.isNotBlank()) {
+                                reqBuilder.header("Cookie", cookieHeader)
+                                reqBuilder.tag(CookieOriginTag::class.java, CookieOriginTag(targetDomain))
                             }
-                            val respMime = resp.header("Content-Type")?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT)
-                            val isNonMediaPayload = respMime != null && (
-                                respMime.startsWith("text/") ||
-                                    respMime == "application/json" ||
-                                    respMime == "application/vnd.apple.mpegurl" ||
-                                    respMime == "application/x-mpegurl" ||
-                                    respMime == "application/dash+xml"
-                                )
-                            if (!isNonMediaPayload && !isPartialSegmentUrl(cleanUrl)) {
-                                foundSize = rangeTotal ?: fallbackLen
+                            com.example.downloads.DownloadHttpCompat.http1ClientFor(probeClient)
+                        } else {
+                            reqBuilder.applyCommonHeaders()
+                            probeClient
+                        }
+                        var shouldRetryFallback = false
+                        client.newCall(reqBuilder.build()).execute().use { resp ->
+                            if (!useFallback && (resp.code == 403 || com.example.downloads.DownloadHttpCompat.isRetryableHttpCode(resp.code))) {
+                                shouldRetryFallback = true
+                                return@use
                             }
-                            if (foundMime == null && !respMime.isNullOrBlank()) {
-                                foundMime = respMime
-                            }
-                            if (foundLanguage == null) {
-                                foundLanguage = normalizeAudioLanguage(resp.header("Content-Language"))
+                            if (resp.code == 206 || resp.isSuccessful) {
+                                probeSucceeded = true
+                                val contentRange = resp.header("Content-Range")
+                                val rangeTotal = contentRange?.let { cr ->
+                                    CONTENT_RANGE_TOTAL_REGEX.find(cr)?.groupValues?.getOrNull(1)?.toLongOrNull()
+                                }?.takeIf { it > 0L }
+                                val fallbackLen = if (resp.code == 200) {
+                                    resp.header("Content-Length")?.toLongOrNull()?.takeIf { it > 0L }
+                                } else {
+                                    null
+                                }
+                                val respMime = resp.header("Content-Type")?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT)
+                                val isNonMediaPayload = respMime != null && (
+                                    respMime.startsWith("text/") ||
+                                        respMime == "application/json" ||
+                                        respMime == "application/vnd.apple.mpegurl" ||
+                                        respMime == "application/x-mpegurl" ||
+                                        respMime == "application/dash+xml"
+                                    )
+                                if (!isNonMediaPayload && !isPartialSegmentUrl(cleanUrl)) {
+                                    foundSize = rangeTotal ?: fallbackLen
+                                }
+                                if (foundMime == null && !respMime.isNullOrBlank()) {
+                                    foundMime = respMime
+                                }
+                                if (foundLanguage == null) {
+                                    foundLanguage = normalizeAudioLanguage(resp.header("Content-Language"))
+                                }
                             }
                         }
+                        if (!shouldRetryFallback) break
                     }
                 }
             }

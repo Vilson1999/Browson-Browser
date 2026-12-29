@@ -3078,6 +3078,7 @@ class BrowserDownloadManager(
         val expectedLen = segment.expectedLength
         val segmentValidator = item.etag ?: item.lastModified
         val maxAttempts = MULTI_THREAD_MAX_SEGMENT_RETRIES
+        var forceHttp1ForRetry = headerProfile.forceHttp1
         for (attempt in 0 until maxAttempts) {
             val existingSegLen = progressArray.get(segment.index).coerceIn(0L, expectedLen)
             if (existingSegLen >= expectedLen) return
@@ -3094,7 +3095,11 @@ class BrowserDownloadManager(
                     rangeStart = reqStart,
                     rangeEnd = reqEnd,
                     ifRange = if (reqStart > segment.start || segment.index > 0) segmentValidator else null,
-                    headerProfile = headerProfile
+                    headerProfile = if (forceHttp1ForRetry && !headerProfile.forceHttp1) {
+                        headerProfile.copy(forceHttp1 = true)
+                    } else {
+                        headerProfile
+                    }
                 )
                 handle.registerResponse(segResp)
                 if (!isHandleStillValid(handle)) {
@@ -3104,6 +3109,9 @@ class BrowserDownloadManager(
                 if (DownloadHttpCompat.isRetryableHttpCode(code)) {
                     if (attempt >= maxAttempts - 1) {
                         throw IOException("Server returned HTTP $code for segment ${segment.index}")
+                    }
+                    if (code == 502 || code == 504 || code in 520..526) {
+                        forceHttp1ForRetry = true
                     }
                     val retryAfterMs = DownloadHttpCompat.parseRetryAfterMillis(segResp.header("Retry-After"))
                     val backoffMs = retryAfterMs ?: (400L * (1 shl attempt.coerceAtMost(4)))
@@ -3235,6 +3243,9 @@ class BrowserDownloadManager(
                 }
                 if (attempt >= maxAttempts - 1) {
                     throw ioe
+                }
+                if (DownloadHttpCompat.shouldRetryWithHttp1OnFailure(ioe)) {
+                    forceHttp1ForRetry = true
                 }
                 val jitterMs = (segment.index * 50L)
                 delay((400L * (1 shl attempt.coerceAtMost(4)) + jitterMs).coerceAtMost(5_000L))
@@ -3655,6 +3666,10 @@ class BrowserDownloadManager(
         val elapsedMs = nowMs - prev.timestampMs
         if (elapsedMs < 200L) return prev.speedBytesPerSec
         val deltaBytes = (downloadedBytes - prev.bytes).coerceAtLeast(0L)
+        if (deltaBytes == 0L && elapsedMs >= 2_500L) {
+            speedTracker[id] = SpeedSample(downloadedBytes, nowMs, 0L)
+            return 0L
+        }
         val instantSpeed = (deltaBytes * 1000L) / elapsedMs
         val smoothed = if (prev.speedBytesPerSec > 0L) {
             ((prev.speedBytesPerSec * 3L) + instantSpeed) / 4L
@@ -3960,6 +3975,12 @@ class BrowserDownloadManager(
     suspend fun resumeAll() {
         val items = repository.getAllOnce()
             .filter { !it.isCompleted && (it.status == DownloadStatus.PAUSED || it.status == DownloadStatus.FAILED) }
+        items.forEach { retryOrResume(it) }
+    }
+
+    suspend fun retryAllFailed() {
+        val items = repository.getAllOnce()
+            .filter { !it.isCompleted && it.status == DownloadStatus.FAILED }
         items.forEach { retryOrResume(it) }
     }
 

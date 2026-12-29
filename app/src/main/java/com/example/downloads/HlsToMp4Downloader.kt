@@ -268,8 +268,67 @@ object AndroidMediaMuxerEngine : HlsMp4MuxerEngine {
 
                     var buffer = ByteBuffer.allocateDirect(maxBufSize)
                     val info = MediaCodec.BufferInfo()
-                    var runMinPtsUs: Long? = null
+                    val trackFamilyByMux = mimeToMuxTrack.entries.associate { (fam, idx) -> idx to fam }
+                    val expectedMuxTracks = trackMap.values.toSet()
+                    val runBaseByMux = mutableMapOf<Int, Long>()
+                    data class BufferedRunSample(
+                        val muxTrack: Int,
+                        val data: ByteArray,
+                        val rawPtsUs: Long,
+                        val codecFlags: Int
+                    )
+                    val initialWindows = mutableMapOf<Int, MutableList<BufferedRunSample>>()
+                    val windowSizePerTrack = 24
+                    var windowsFlushed = false
                     var sampleCounter = 0
+
+                    fun emitSample(muxTrack: Int, rawPts: Long, codecFlags: Int, dataBytes: ByteArray?, readSize: Int) {
+                        val basePts = runBaseByMux.getOrPut(muxTrack) { rawPts }
+                        var adjustedPts = (rawPts - basePts).coerceAtLeast(0L) + runBaseOffsetUs
+                        val prevPts = lastWrittenPts[muxTrack]
+                        if (prevPts != null && adjustedPts <= prevPts) {
+                            adjustedPts = prevPts + 1L
+                        }
+                        lastWrittenPts[muxTrack] = adjustedPts
+
+                        val targetBuf = if (dataBytes != null) {
+                            if (dataBytes.size > buffer.capacity()) {
+                                buffer = ByteBuffer.allocateDirect(dataBytes.size + 65536)
+                            }
+                            buffer.clear()
+                            buffer.put(dataBytes)
+                            buffer.flip()
+                            buffer
+                        } else {
+                            buffer
+                        }
+                        info.set(0, readSize, adjustedPts, codecFlags)
+                        muxer.writeSampleData(muxTrack, targetBuf, info)
+                        sampleCounter++
+                        if (sampleCounter % 250 == 0) {
+                            onProgress(((runIdx + 0.5f) / videoRuns.size.toFloat()).coerceIn(0f, 0.99f))
+                        }
+                    }
+
+                    fun flushInitialWindows() {
+                        if (windowsFlushed) return
+                        windowsFlushed = true
+                        if (initialWindows.isEmpty()) return
+                        val minByFamily = initialWindows.entries.associate { (muxTrack, list) ->
+                            val fam = trackFamilyByMux[muxTrack] ?: "track_$muxTrack"
+                            fam to TsToMp4Muxer.computeSegmentBasePts(list.map { it.rawPtsUs })
+                        }
+                        val resolvedByFamily = TsToMp4Muxer.resolveSegmentTrackBases(minByFamily)
+                        initialWindows.keys.forEach { muxTrack ->
+                            val fam = trackFamilyByMux[muxTrack] ?: "track_$muxTrack"
+                            runBaseByMux[muxTrack] = resolvedByFamily[fam] ?: (minByFamily[fam] ?: 0L)
+                        }
+                        val merged = initialWindows.values.flatten().sortedBy { it.rawPtsUs }
+                        initialWindows.clear()
+                        for (sample in merged) {
+                            emitSample(sample.muxTrack, sample.rawPtsUs, sample.codecFlags, sample.data, sample.data.size)
+                        }
+                    }
 
                     while (true) {
                         val trackIdx = extractor.sampleTrackIndex
@@ -290,28 +349,29 @@ object AndroidMediaMuxerEngine : HlsMp4MuxerEngine {
                             continue
                         }
                         val rawPts = extractor.sampleTime.coerceAtLeast(0L)
-                        val minPts = runMinPtsUs ?: rawPts.also { runMinPtsUs = it }
-                        var adjustedPts = (rawPts - minPts).coerceAtLeast(0L) + runBaseOffsetUs
-                        val prevPts = lastWrittenPts[muxTrack]
-                        if (prevPts != null && adjustedPts <= prevPts) {
-                            adjustedPts = prevPts + 1L
-                        }
-                        lastWrittenPts[muxTrack] = adjustedPts
-
                         val sampleFlags = extractor.sampleFlags
-                        var codecFlags = 0
-                        if ((sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
-                            codecFlags = codecFlags or MediaCodec.BUFFER_FLAG_KEY_FRAME
+                        val codecFlags = if ((sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
+                            MediaCodec.BUFFER_FLAG_KEY_FRAME
+                        } else {
+                            0
                         }
-                        info.set(0, readSize, adjustedPts, codecFlags)
-                        muxer.writeSampleData(muxTrack, buffer, info)
+                        if (!windowsFlushed) {
+                            val window = initialWindows.getOrPut(muxTrack) { mutableListOf() }
+                            val copy = ByteArray(readSize)
+                            buffer.position(0)
+                            buffer.get(copy, 0, readSize)
+                            window += BufferedRunSample(muxTrack, copy, rawPts, codecFlags)
+                            val allReady = expectedMuxTracks.all { mt -> (initialWindows[mt]?.size ?: 0) >= windowSizePerTrack }
+                            val bufferCapped = initialWindows.values.sumOf { it.size } >= windowSizePerTrack * 4
+                            if (allReady || bufferCapped) {
+                                flushInitialWindows()
+                            }
+                        } else {
+                            emitSample(muxTrack, rawPts, codecFlags, null, readSize)
+                        }
                         extractor.advance()
-
-                        sampleCounter++
-                        if (sampleCounter % 250 == 0) {
-                            onProgress(((runIdx + 0.5f) / videoRuns.size.toFloat()).coerceIn(0f, 0.99f))
-                        }
                     }
+                    flushInitialWindows()
 
                     runBaseOffsetUs = (lastWrittenPts.values.maxOrNull() ?: 0L) + 33_333L
                     onProgress(((runIdx + 1).toFloat() / videoRuns.size.toFloat()).coerceIn(0f, 0.99f))
@@ -345,12 +405,61 @@ object AndroidMediaMuxerEngine : HlsMp4MuxerEngine {
             private set
         var maxInputSize: Int = 1024 * 1024
             private set
+        private data class BufferedCursorSample(
+            val data: ByteArray,
+            val rawPtsUs: Long,
+            val codecFlags: Int
+        )
+
         private var runMinPtsUs: Long? = null
         private var runBaseOffsetUs: Long = 0L
+        private val pendingSamples = ArrayDeque<BufferedCursorSample>()
+        private var preloadedWindow = false
+        private var observedFrameDeltaUs: Long = discontinuityGapUs
+        private var prevRawPtsForDelta: Long? = null
         var lastWrittenPtsUs: Long = -1L
             private set
         var wroteAnySample: Boolean = false
             private set
+
+        private fun preloadWindowIfNeeded() {
+            if (preloadedWindow) return
+            val ext = extractor ?: return
+            preloadedWindow = true
+            val ptsWindow = mutableListOf<Long>()
+            var tmpBuf = ByteBuffer.allocateDirect(maxInputSize.coerceAtLeast(65_536))
+            repeat(24) {
+                if (ext.sampleTrackIndex < 0) return@repeat
+                val sizeHint = ext.sampleSize
+                if (sizeHint > tmpBuf.capacity()) {
+                    tmpBuf = ByteBuffer.allocateDirect(sizeHint.toInt() + 65_536)
+                }
+                tmpBuf.clear()
+                val readSize = ext.readSampleData(tmpBuf, 0)
+                if (readSize >= 0) {
+                    val rawPts = ext.sampleTime.coerceAtLeast(0L)
+                    val flags = if ((ext.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
+                        MediaCodec.BUFFER_FLAG_KEY_FRAME
+                    } else {
+                        0
+                    }
+                    val copy = ByteArray(readSize)
+                    tmpBuf.position(0)
+                    tmpBuf.get(copy, 0, readSize)
+                    pendingSamples.addLast(BufferedCursorSample(copy, rawPts, flags))
+                    ptsWindow += rawPts
+                }
+                ext.advance()
+            }
+            if (ptsWindow.isNotEmpty()) {
+                runMinPtsUs = TsToMp4Muxer.computeSegmentBasePts(ptsWindow)
+                val sorted = ptsWindow.sorted()
+                val deltas = sorted.zipWithNext { a, b -> b - a }.filter { it in 1_000L..250_000L }
+                if (deltas.isNotEmpty()) {
+                    observedFrameDeltaUs = deltas[deltas.size / 2]
+                }
+            }
+        }
 
         fun initializeTrack(muxer: MediaMuxer): Boolean {
             if (runs.isEmpty()) return false
@@ -390,7 +499,12 @@ object AndroidMediaMuxerEngine : HlsMp4MuxerEngine {
         fun ensureReadySample(): Boolean {
             if (muxTrack < 0) return false
             while (true) {
+                if (pendingSamples.isNotEmpty()) return true
                 val current = extractor
+                if (current != null && !preloadedWindow) {
+                    preloadWindowIfNeeded()
+                    if (pendingSamples.isNotEmpty()) return true
+                }
                 if (current != null && current.sampleTrackIndex >= 0) {
                     return true
                 }
@@ -401,9 +515,11 @@ object AndroidMediaMuxerEngine : HlsMp4MuxerEngine {
                 }
                 runIndex = nextIdx
                 if (lastWrittenPtsUs >= 0L) {
-                    runBaseOffsetUs = lastWrittenPtsUs + discontinuityGapUs
+                    runBaseOffsetUs = lastWrittenPtsUs + observedFrameDeltaUs
                 }
                 runMinPtsUs = null
+                preloadedWindow = false
+                prevRawPtsForDelta = null
 
                 val nextExt = MediaExtractor()
                 val opened = runCatching {
@@ -432,8 +548,12 @@ object AndroidMediaMuxerEngine : HlsMp4MuxerEngine {
         }
 
         fun peekNormalizedPtsUs(): Long {
-            val ext = extractor ?: return Long.MAX_VALUE
-            val rawPts = ext.sampleTime.coerceAtLeast(0L)
+            val rawPts = if (pendingSamples.isNotEmpty()) {
+                pendingSamples.first().rawPtsUs
+            } else {
+                val ext = extractor ?: return Long.MAX_VALUE
+                ext.sampleTime.coerceAtLeast(0L)
+            }
             val minPts = runMinPtsUs ?: rawPts.also { runMinPtsUs = it }
             val candidate = (rawPts - minPts).coerceAtLeast(0L) + runBaseOffsetUs
             return if (lastWrittenPtsUs >= 0L && candidate <= lastWrittenPtsUs) {
@@ -441,6 +561,50 @@ object AndroidMediaMuxerEngine : HlsMp4MuxerEngine {
             } else {
                 candidate
             }
+        }
+
+        fun readNextSample(targetBuffer: ByteBuffer): Triple<ByteBuffer, Int, Int>? {
+            if (pendingSamples.isNotEmpty()) {
+                val sample = pendingSamples.removeFirst()
+                val outBuf = if (sample.data.size > targetBuffer.capacity()) {
+                    ByteBuffer.allocateDirect(sample.data.size + 65_536)
+                } else {
+                    targetBuffer
+                }
+                outBuf.clear()
+                outBuf.put(sample.data)
+                outBuf.flip()
+                prevRawPtsForDelta = sample.rawPtsUs
+                return Triple(outBuf, sample.data.size, sample.codecFlags)
+            }
+            val ext = extractor ?: return null
+            val sizeHint = ext.sampleSize
+            val outBuf = if (sizeHint > targetBuffer.capacity()) {
+                ByteBuffer.allocateDirect(sizeHint.toInt() + 65_536)
+            } else {
+                targetBuffer
+            }
+            outBuf.clear()
+            val readSize = ext.readSampleData(outBuf, 0)
+            if (readSize < 0) {
+                ext.advance()
+                return null
+            }
+            val rawPts = ext.sampleTime.coerceAtLeast(0L)
+            prevRawPtsForDelta?.let { prev ->
+                val delta = rawPts - prev
+                if (delta in 1_000L..250_000L) {
+                    observedFrameDeltaUs = (observedFrameDeltaUs * 3L + delta) / 4L
+                }
+            }
+            prevRawPtsForDelta = rawPts
+            val flags = if ((ext.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
+                MediaCodec.BUFFER_FLAG_KEY_FRAME
+            } else {
+                0
+            }
+            ext.advance()
+            return Triple(outBuf, readSize, flags)
         }
 
         fun commitPtsUs(ptsUs: Long) {
@@ -497,30 +661,13 @@ object AndroidMediaMuxerEngine : HlsMp4MuxerEngine {
                 }
 
                 val activeCursor = if (pickVideo) videoCursor else audioCursor
-                val ext = activeCursor.extractor ?: break
                 val muxTrack = activeCursor.muxTrack
-                val sampleSizeHint = ext.sampleSize
-                if (sampleSizeHint > buffer.capacity()) {
-                    buffer = ByteBuffer.allocateDirect(sampleSizeHint.toInt() + 65536)
-                }
-                buffer.clear()
-                val readSize = ext.readSampleData(buffer, 0)
-                if (readSize < 0) {
-                    ext.advance()
-                    continue
-                }
                 val pts = activeCursor.peekNormalizedPtsUs()
+                val sample = activeCursor.readNextSample(buffer) ?: continue
+                buffer = sample.first
                 activeCursor.commitPtsUs(pts)
-
-                val sampleFlags = ext.sampleFlags
-                val codecFlags = if ((sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
-                    MediaCodec.BUFFER_FLAG_KEY_FRAME
-                } else {
-                    0
-                }
-                info.set(0, readSize, pts, codecFlags)
+                info.set(0, sample.second, pts, sample.third)
                 muxer.writeSampleData(muxTrack, buffer, info)
-                ext.advance()
 
                 sampleCounter++
                 if (sampleCounter % 250 == 0) {
@@ -1301,7 +1448,7 @@ class HlsToMp4Downloader(
     ): Array<File?> {
         val segments = playlist.segments
         val chunkFiles = arrayOfNulls<File>(segments.size)
-        val semaphore = Semaphore(maxConcurrentSegments.coerceIn(1, 6))
+        val semaphore = Semaphore(maxConcurrentSegments.coerceIn(1, 8))
         val successCount = AtomicInteger(0)
         val firstFailure = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
         val resumeKey = "${trackPrefix}|${playlist.baseUrl}"
@@ -1324,86 +1471,101 @@ class HlsToMp4Downloader(
                             return@withPermit
                         }
 
-                        try {
-                            var rawBytes = fetchBytes(
-                                url = seg.url,
-                                userAgent = userAgent,
-                                referer = referer,
-                                byteRangeLength = seg.byteRangeLength,
-                                byteRangeOffset = seg.byteRangeOffset,
-                                isStillActive = isStillActive,
-                                registerCall = registerCall,
-                                unregisterCall = unregisterCall,
-                                onThrottleBytes = onThrottleBytes
-                            )
+                        var lastError: Throwable? = null
+                        val maxOuterAttempts = if (skipBrokenSegments) 2 else 1
+                        var succeeded = false
+                        for (outerAttempt in 0 until maxOuterAttempts) {
+                            currentCoroutineContext().ensureActive()
+                            if (!isStillActive()) throw CancellationException("Download paused or cancelled")
+                            try {
+                                var rawBytes = fetchBytes(
+                                    url = seg.url,
+                                    userAgent = userAgent,
+                                    referer = referer,
+                                    byteRangeLength = seg.byteRangeLength,
+                                    byteRangeOffset = seg.byteRangeOffset,
+                                    isStillActive = isStillActive,
+                                    registerCall = registerCall,
+                                    unregisterCall = unregisterCall,
+                                    onThrottleBytes = onThrottleBytes
+                                )
 
-                            val segKey = seg.key
-                            if (segKey != null && !segKey.method.equals("NONE", ignoreCase = true)) {
-                                if (segKey.method.equals("AES-128", ignoreCase = true)) {
-                                    val keyUri = segKey.uri?.takeIf { it.isNotBlank() }
-                                        ?: throw HlsConversionException("Missing AES-128 decryption key URL")
-                                    val keyBytes = keyCache[keyUri] ?: fetchBytes(
-                                        url = keyUri,
-                                        userAgent = userAgent,
-                                        referer = referer,
-                                        byteRangeLength = null,
-                                        byteRangeOffset = null,
-                                        isStillActive = isStillActive,
-                                        registerCall = registerCall,
-                                        unregisterCall = unregisterCall
-                                    ).also { fetched ->
-                                        if (fetched.size != 16) {
-                                            throw HlsConversionException("Invalid AES-128 key size (${fetched.size} bytes)")
+                                val segKey = seg.key
+                                if (segKey != null && !segKey.method.equals("NONE", ignoreCase = true)) {
+                                    if (segKey.method.equals("AES-128", ignoreCase = true)) {
+                                        val keyUri = segKey.uri?.takeIf { it.isNotBlank() }
+                                            ?: throw HlsConversionException("Missing AES-128 decryption key URL")
+                                        val keyBytes = keyCache[keyUri] ?: fetchBytes(
+                                            url = keyUri,
+                                            userAgent = userAgent,
+                                            referer = referer,
+                                            byteRangeLength = null,
+                                            byteRangeOffset = null,
+                                            isStillActive = isStillActive,
+                                            registerCall = registerCall,
+                                            unregisterCall = unregisterCall
+                                        ).also { fetched ->
+                                            if (fetched.size != 16) {
+                                                throw HlsConversionException("Invalid AES-128 key size (${fetched.size} bytes)")
+                                            }
+                                            keyCache[keyUri] = fetched
                                         }
-                                        keyCache[keyUri] = fetched
+                                        val ivBytes = buildHlsIv(segKey.ivHex, seg.sequenceNumber)
+                                        rawBytes = Aes128.decrypt(rawBytes, keyBytes, ivBytes)
+                                    } else {
+                                        throw HlsConversionException("DRM-protected stream (${segKey.method}) cannot be converted to MP4")
                                     }
-                                    val ivBytes = buildHlsIv(segKey.ivHex, seg.sequenceNumber)
-                                    rawBytes = Aes128.decrypt(rawBytes, keyBytes, ivBytes)
-                                } else {
-                                    throw HlsConversionException("DRM-protected stream (${segKey.method}) cannot be converted to MP4")
+                                }
+
+                                val cleanBytes = normalizeSegmentPayload(rawBytes)
+                                if (fetchInitMap && seg.initMap != null) {
+                                    val initMap = seg.initMap
+                                    val initKey = "${initMap.uri}|${initMap.byteRangeLength ?: -1}|${initMap.byteRangeOffset ?: -1}"
+                                    if (!initCache.containsKey(initKey)) {
+                                        val initBytes = fetchBytes(
+                                            url = initMap.uri,
+                                            userAgent = userAgent,
+                                            referer = referer,
+                                            byteRangeLength = initMap.byteRangeLength,
+                                            byteRangeOffset = initMap.byteRangeOffset,
+                                            isStillActive = isStillActive,
+                                            registerCall = registerCall,
+                                            unregisterCall = unregisterCall,
+                                            onThrottleBytes = onThrottleBytes
+                                        )
+                                        initCache[initKey] = initBytes
+                                    }
+                                }
+
+                                val tmpChunk = File(workDir, "${trackPrefix}_seg_${idx}.tmp")
+                                tmpChunk.writeBytes(cleanBytes)
+                                if (chunkFile.exists()) chunkFile.delete()
+                                if (!tmpChunk.renameTo(chunkFile)) {
+                                    chunkFile.writeBytes(cleanBytes)
+                                    tmpChunk.delete()
+                                }
+                                chunkFiles[idx] = chunkFile
+                                HlsResumeStore.markCompleted(workDir, resumeKey, segments.size, idx)
+                                successCount.incrementAndGet()
+                                onChunkBytesDownloaded(cleanBytes.size.toLong(), true)
+                                succeeded = true
+                                break
+                            } catch (ce: CancellationException) {
+                                throw ce
+                            } catch (t: Throwable) {
+                                val isDrmError = t is HlsConversionException &&
+                                    t.message?.contains("DRM", ignoreCase = true) == true
+                                if (!skipBrokenSegments || isDrmError) {
+                                    throw t
+                                }
+                                lastError = t
+                                if (outerAttempt == 0 && isStillActive()) {
+                                    delay(350L)
                                 }
                             }
-
-                            val cleanBytes = normalizeSegmentPayload(rawBytes)
-                            if (fetchInitMap && seg.initMap != null) {
-                                val initMap = seg.initMap
-                                val initKey = "${initMap.uri}|${initMap.byteRangeLength ?: -1}|${initMap.byteRangeOffset ?: -1}"
-                                if (!initCache.containsKey(initKey)) {
-                                    val initBytes = fetchBytes(
-                                        url = initMap.uri,
-                                        userAgent = userAgent,
-                                        referer = referer,
-                                        byteRangeLength = initMap.byteRangeLength,
-                                        byteRangeOffset = initMap.byteRangeOffset,
-                                        isStillActive = isStillActive,
-                                        registerCall = registerCall,
-                                        unregisterCall = unregisterCall,
-                                        onThrottleBytes = onThrottleBytes
-                                    )
-                                    initCache[initKey] = initBytes
-                                }
-                            }
-
-                            val tmpChunk = File(workDir, "${trackPrefix}_seg_${idx}.tmp")
-                            tmpChunk.writeBytes(cleanBytes)
-                            if (chunkFile.exists()) chunkFile.delete()
-                            if (!tmpChunk.renameTo(chunkFile)) {
-                                chunkFile.writeBytes(cleanBytes)
-                                tmpChunk.delete()
-                            }
-                            chunkFiles[idx] = chunkFile
-                            HlsResumeStore.markCompleted(workDir, resumeKey, segments.size, idx)
-                            successCount.incrementAndGet()
-                            onChunkBytesDownloaded(cleanBytes.size.toLong(), true)
-                        } catch (ce: CancellationException) {
-                            throw ce
-                        } catch (t: Throwable) {
-                            val isDrmError = t is HlsConversionException &&
-                                t.message?.contains("DRM", ignoreCase = true) == true
-                            if (!skipBrokenSegments || isDrmError) {
-                                throw t
-                            }
-                            firstFailure.compareAndSet(null, t)
+                        }
+                        if (!succeeded) {
+                            firstFailure.compareAndSet(null, lastError)
                             onChunkBytesDownloaded(0L, true)
                         }
                     }

@@ -1015,4 +1015,21 @@ class HlsToMp4DownloadTest {
             parsed.qualityLabel?.startsWith("1080p") == true
         )
     }
+
+    @Test
+    fun `PageMediaSniffer parseHlsMasterManifest treats EXT-X-PLAYLIST-TYPE VOD as non-live`() {
+        val vodWithoutEndList = """
+            #EXTM3U
+            #EXT-X-VERSION:3
+            #EXT-X-PLAYLIST-TYPE:VOD
+            #EXT-X-TARGETDURATION:6
+            #EXTINF:6.0,
+            seg0.ts
+            #EXTINF:6.0,
+            seg1.ts
+        """.trimIndent()
+        val parsed = com.example.webview.PageMediaSniffer.parseHlsMasterManifest(vodWithoutEndList)
+        assertFalse("VOD playlist must not be flagged as live", parsed.isLive)
+        assertEquals(12.0, parsed.durationSeconds, 0.01)
+    }
 }

@@ -2,6 +2,7 @@ package com.example.grabber.hls
 
 import android.content.Context
 import android.webkit.CookieManager
+import com.example.downloads.BrowserDownloadManager
 import com.example.downloads.DownloadHttpCompat
 import com.example.downloads.HlsConversionException
 import com.example.downloads.HlsToMp4Downloader
@@ -32,10 +33,12 @@ object HlsDownloader {
     private const val DEFAULT_MAX_LIVE_DURATION_MS = 2 * 60 * 60 * 1000L // 2 hours
     private const val MAX_EMPTY_LIVE_POLLS = 10
 
-    private val defaultClient = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .build()
+    private val defaultClient by lazy {
+        BrowserDownloadManager.defaultHttpClient().newBuilder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .build()
+    }
 
     private suspend fun httpGet(
         url: String,
@@ -492,10 +495,19 @@ object HlsDownloader {
             // VOD mode: parallel prefetch with strict in-order muxing + resumable checkpoints.
             val segments = initialPlaylist.segments
             val totalSegments = segments.size
-            val windowSize = maxConcurrency.coerceIn(1, 6)
+            val windowSize = maxConcurrency.coerceIn(1, 8)
             val semaphore = Semaphore(windowSize)
             val resumeState = if (resumeEnabled) HlsResumeStore.load(cache, mediaPlaylistUrl) else null
-            val completedIndices = resumeState?.completedIndices?.toMutableSet() ?: mutableSetOf()
+            val completedIndices = resumeState?.completedIndices
+                ?.filterTo(mutableSetOf()) { idx ->
+                    val seg = segments.getOrNull(idx) ?: return@filterTo false
+                    val ext = if (seg.map != null) "mp4" else "ts"
+                    val f = File(cache, "s$idx.$ext")
+                    f.exists() && f.length() > 0L
+                } ?: mutableSetOf()
+            if (resumeEnabled && resumeState != null && completedIndices.size != resumeState.completedIndices.size) {
+                HlsResumeStore.save(cache, mediaPlaylistUrl, totalSegments, completedIndices)
+            }
             var totalBytes = 0L
             var skippedSegments = 0
 
@@ -516,18 +528,30 @@ object HlsDownloader {
                                 if (resumeEnabled && idx in completedIndices && segFile.exists() && segFile.length() > 0L) {
                                     return@withPermit segFile.length()
                                 }
-                                try {
-                                    val size = fetchPreparedSegment(seg, segFile)
-                                    if (resumeEnabled) {
-                                        HlsResumeStore.markCompleted(cache, mediaPlaylistUrl, totalSegments, idx)
+                                var lastSegError: Exception? = null
+                                for (segAttempt in 0..1) {
+                                    currentCoroutineContext().ensureActive()
+                                    if (!isStillActive()) throw CancellationException("Download paused or cancelled")
+                                    try {
+                                        val size = fetchPreparedSegment(seg, segFile)
+                                        if (resumeEnabled) {
+                                            HlsResumeStore.markCompleted(cache, mediaPlaylistUrl, totalSegments, idx)
+                                        }
+                                        return@withPermit size
+                                    } catch (ce: CancellationException) {
+                                        throw ce
+                                    } catch (e: Exception) {
+                                        lastSegError = e
+                                        runCatching { segFile.delete() }
+                                        if (segAttempt == 0 && isStillActive()) {
+                                            delay(350L)
+                                        }
                                     }
-                                    size
-                                } catch (ce: CancellationException) {
-                                    throw ce
-                                } catch (_: Exception) {
-                                    runCatching { segFile.delete() }
-                                    null
                                 }
+                                if (lastSegError != null) {
+                                    runCatching { segFile.delete() }
+                                }
+                                null
                             }
                         }
                         inFlight.addLast(idx to deferred)
@@ -546,8 +570,10 @@ object HlsDownloader {
                     if (segBytes != null && segFile.exists() && segFile.length() > 0L) {
                         activeMuxer.appendSegment(segFile, seg)
                         totalBytes += segBytes
-                        // Wait: keep resumed segment files only if paused; on normal progress delete immediately.
                         segFile.delete()
+                        if (resumeEnabled) {
+                            HlsResumeStore.unmarkCompleted(cache, mediaPlaylistUrl, idx)
+                        }
                     } else {
                         skippedSegments++
                     }

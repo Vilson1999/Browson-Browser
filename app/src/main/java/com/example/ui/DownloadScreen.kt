@@ -142,6 +142,7 @@ fun DownloadScreen(
     onDeleteDownload: (String) -> Unit,
     onPauseAll: () -> Unit,
     onResumeAll: () -> Unit,
+    onRetryAllFailed: () -> Unit = {},
     onClearCompleted: () -> Unit,
     onClearAllDownloads: () -> Unit = {},
     onOpenSettings: () -> Unit,
@@ -286,6 +287,9 @@ fun DownloadScreen(
     }
     val completedCount = remember(visibleDownloadItems) {
         visibleDownloadItems.count { it.isCompleted }
+    }
+    val failedCount = remember(visibleDownloadItems) {
+        visibleDownloadItems.count { !it.isCompleted && it.status == DownloadStatus.FAILED }
     }
     val queueCountText = if (queuedOrPausedCount > 0) {
         "$queuedOrPausedCount"
@@ -453,6 +457,14 @@ fun DownloadScreen(
                                 leadingIcon = { Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp)) },
                                 onClick = { onResumeAll(); showOverflowMenu = false }
                             )
+                            if (failedCount > 0) {
+                                BouncyDropdownMenuItem(
+                                    text = { Text(stringResource(R.string.download_retry_failed_count, failedCount)) },
+                                    leadingIcon = { Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                    modifier = Modifier.testTag("download_overflow_retry_failed"),
+                                    onClick = { onRetryAllFailed(); showOverflowMenu = false }
+                                )
+                            }
                             BouncyDropdownMenuItem(
                                 text = { Text("Clear completed") },
                                 leadingIcon = { Icon(Icons.Filled.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp)) },
@@ -617,7 +629,7 @@ fun DownloadScreen(
                                 .testTag("download_search_input")
                         )
                     }
-            val summaryPillBg = appTheme.primary.copy(alpha = if (appTheme.isDark) 0.14f else 0.10f)
+            val summaryPillBg = appTheme.primary.copy(alpha = if (appTheme.isDark) 0.60f else 0.50f)
             val summaryPillBorder = appTheme.primary.copy(alpha = if (appTheme.isDark) 0.30f else 0.24f)
             val summaryTextColor = if (appTheme.isDark) Color.White else Color.Black
             Surface(

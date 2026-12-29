@@ -103,6 +103,7 @@
     <string name="download_copy_link">Copy link</string>
     <string name="download_share_link">Share link</string>
     <string name="download_retry">Retry</string>
+    <string name="download_retry_failed_count">Retry failed (%1$d)</string>
     <string name="settings_show_tab_preview">Show Tab Preview</string>
     <string name="settings_show_tab_preview_desc">Show page screenshots in tabs; when off, show website logo or first letter</string>
     <string name="bookmark_copy_link">Copy Link</string>

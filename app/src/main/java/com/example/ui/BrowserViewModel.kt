@@ -2276,6 +2276,26 @@ class BrowserViewModel(
         }
     }
 
+    fun retryAllFailedDownloads() {
+        val mgr = downloadManager
+        if (mgr != null) {
+            viewModelScope.launch(Dispatchers.IO) { mgr.retryAllFailed() }
+            return
+        }
+        val updated = mutableListOf<DownloadItem>()
+        _uiState.update { state ->
+            val list = state.downloadItems.map {
+                if (!it.isCompleted && it.status == DownloadStatus.FAILED) {
+                    it.copy(isDownloading = true, status = DownloadStatus.RUNNING, errorReason = null).also { u -> updated.add(u) }
+                } else it
+            }
+            state.copy(downloadItems = list)
+        }
+        if (updated.isNotEmpty()) {
+            viewModelScope.launch(Dispatchers.IO) { updated.forEach { downloadRepository?.upsert(it) } }
+        }
+    }
+
     fun clearCompletedDownloads() {
         val mgr = downloadManager
         _uiState.update { state ->

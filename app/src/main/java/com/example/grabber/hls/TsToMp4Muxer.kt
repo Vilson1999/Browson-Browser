@@ -42,6 +42,7 @@ class TsToMp4Muxer(
             val trackFamilyByExtractorIdx = mutableMapOf<Int, String>()
             var selected = 0
 
+            var discontinuityHandled = false
             for (i in 0 until ex.trackCount) {
                 val fmt = ex.getTrackFormat(i)
                 val mime = fmt.getString(MediaFormat.KEY_MIME)?.lowercase(Locale.US) ?: continue
@@ -67,7 +68,7 @@ class TsToMp4Muxer(
                     }
                 }
 
-                if (segment.discontinuity) {
+                if (segment.discontinuity && !discontinuityHandled) {
                     val maxLastPts = lastWrittenPtsUs.values.maxOrNull()
                     if (maxLastPts != null) {
                         val commonBase = maxOf(
@@ -76,6 +77,7 @@ class TsToMp4Muxer(
                         )
                         muxTrackByFamily.keys.forEach { k -> accumUs[k] = commonBase }
                     }
+                    discontinuityHandled = true
                 }
 
                 ex.selectTrack(i)
@@ -101,7 +103,8 @@ class TsToMp4Muxer(
             )
 
             val initialWindows = mutableMapOf<String, MutableList<BufferedSample>>()
-            val flushedFamilies = mutableSetOf<String>()
+            val expectedFamilies = trackFamilyByExtractorIdx.values.toSet()
+            var windowsFlushed = false
             val windowSizePerFamily = 24
 
             fun writeSample(family: String, rawPtsUs: Long, codecFlags: Int, dataBytes: ByteArray?, readSize: Int) {
@@ -134,13 +137,18 @@ class TsToMp4Muxer(
                 wroteAnySample = true
             }
 
-            fun flushInitialWindow(family: String) {
-                if (!flushedFamilies.add(family)) return
-                val pending = initialWindows.remove(family) ?: return
-                if (pending.isEmpty()) return
-                val trueMinPts = computeSegmentBasePts(pending.map { it.rawPtsUs })
-                segBase[family] = trueMinPts
-                for (sample in pending) {
+            fun flushAllInitialWindows() {
+                if (windowsFlushed) return
+                windowsFlushed = true
+                if (initialWindows.isEmpty()) return
+                val minByFamily = initialWindows.mapValues { (_, list) ->
+                    computeSegmentBasePts(list.map { it.rawPtsUs })
+                }
+                val resolvedBases = resolveSegmentTrackBases(minByFamily)
+                segBase.putAll(resolvedBases)
+                val merged = initialWindows.values.flatten().sortedBy { it.rawPtsUs }
+                initialWindows.clear()
+                for (sample in merged) {
                     writeSample(sample.family, sample.rawPtsUs, sample.codecFlags, sample.data, sample.data.size)
                 }
             }
@@ -171,14 +179,18 @@ class TsToMp4Muxer(
                     0
                 }
 
-                if (family !in flushedFamilies) {
+                if (!windowsFlushed) {
                     val window = initialWindows.getOrPut(family) { mutableListOf() }
                     val copy = ByteArray(readSize)
                     buffer.position(0)
                     buffer.get(copy, 0, readSize)
                     window += BufferedSample(family, copy, rawPts, codecFlags)
-                    if (window.size >= windowSizePerFamily) {
-                        flushInitialWindow(family)
+                    val allReady = expectedFamilies.all { fam ->
+                        (initialWindows[fam]?.size ?: 0) >= windowSizePerFamily
+                    }
+                    val bufferCapped = initialWindows.values.sumOf { it.size } >= windowSizePerFamily * 4
+                    if (allReady || bufferCapped) {
+                        flushAllInitialWindows()
                     }
                 } else {
                     writeSample(family, rawPts, codecFlags, null, readSize)
@@ -187,7 +199,7 @@ class TsToMp4Muxer(
             }
 
             // Flush any tracks whose total sample count was smaller than the initial window.
-            initialWindows.keys.toList().forEach { flushInitialWindow(it) }
+            flushAllInitialWindows()
 
             // Advance stitched timeline strictly forward and keep A/V tracks aligned across segments.
             var commonNextBase = 0L
@@ -231,6 +243,8 @@ class TsToMp4Muxer(
     }
 
     companion object {
+        private const val MAX_SHARED_AV_SKEW_US = 2_000_000L
+
         /**
          * Returns the true minimum PTS across the initial sample window so H.264/HEVC
          * B-frames (where decode-order frame 0 has a higher PTS than following B-frames)
@@ -238,5 +252,21 @@ class TsToMp4Muxer(
          */
         internal fun computeSegmentBasePts(windowPtsUs: List<Long>): Long =
             windowPtsUs.minOrNull()?.coerceAtLeast(0L) ?: 0L
+
+        /**
+         * Uses a common base PTS across video and audio tracks when their initial skew is
+         * within [MAX_SHARED_AV_SKEW_US], preserving native A/V lip sync inside a segment.
+         * Falls back to per-track bases when a track has wildly corrupted timestamps.
+         */
+        internal fun resolveSegmentTrackBases(minPtsByFamily: Map<String, Long>): Map<String, Long> {
+            if (minPtsByFamily.size <= 1) return minPtsByFamily
+            val globalMin = minPtsByFamily.values.minOrNull()?.coerceAtLeast(0L) ?: return minPtsByFamily
+            val globalMax = minPtsByFamily.values.maxOrNull()?.coerceAtLeast(0L) ?: return minPtsByFamily
+            return if (globalMax - globalMin <= MAX_SHARED_AV_SKEW_US) {
+                minPtsByFamily.mapValues { globalMin }
+            } else {
+                minPtsByFamily.mapValues { (_, v) -> v.coerceAtLeast(0L) }
+            }
+        }
     }
 }

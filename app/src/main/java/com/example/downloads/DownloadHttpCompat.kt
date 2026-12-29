@@ -328,12 +328,38 @@ internal object DownloadHttpCompat {
     }
 
     fun isRetryableHttpCode(code: Int): Boolean =
-        code == 408 || code == 429 || code in 500..504 || code in 520..526
+        code == 408 || code == 425 || code == 429 || code in 500..504 || code in 520..526
 
-    fun parseRetryAfterMillis(headerValue: String?, maxMs: Long = 5_000L): Long? {
+    fun parseRetryAfterMillis(
+        headerValue: String?,
+        maxMs: Long = 5_000L,
+        nowMs: Long = System.currentTimeMillis()
+    ): Long? {
         val raw = headerValue?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-        val seconds = raw.toLongOrNull() ?: return null
-        return (seconds * 1000L).coerceIn(250L, maxMs)
+        val seconds = raw.toLongOrNull()
+        if (seconds != null) {
+            return (seconds.coerceAtLeast(0L) * 1000L).coerceIn(250L, maxMs)
+        }
+        val parsedDateMs = parseHttpDateMillis(raw) ?: return null
+        val deltaMs = (parsedDateMs - nowMs).coerceAtLeast(250L)
+        return deltaMs.coerceIn(250L, maxMs)
+    }
+
+    private fun parseHttpDateMillis(raw: String): Long? {
+        val patterns = arrayOf(
+            "EEE, dd MMM yyyy HH:mm:ss zzz", // IMF-fixdate (RFC 7231)
+            "EEEE, dd-MMM-yy HH:mm:ss zzz",  // obsolete RFC 850
+            "EEE MMM d HH:mm:ss yyyy"        // ANSI C asctime()
+        )
+        for (pattern in patterns) {
+            val sdf = java.text.SimpleDateFormat(pattern, Locale.US).apply {
+                timeZone = java.util.TimeZone.getTimeZone("GMT")
+                isLenient = false
+            }
+            val parsed = runCatching { sdf.parse(raw)?.time }.getOrNull()
+            if (parsed != null) return parsed
+        }
+        return null
     }
 
     fun shouldRetryWithHttp1OnFailure(t: Throwable): Boolean {
@@ -351,6 +377,7 @@ internal object DownloadHttpCompat {
     fun formatHttpErrorMessage(code: Int, notFoundLabel: String = "File not found"): String = when (code) {
         401, 403 -> "Access denied (HTTP $code)"
         404, 410 -> "$notFoundLabel (HTTP $code)"
+        425 -> "Server asked to retry (HTTP 425)"
         429 -> "Too many requests (HTTP 429)"
         502, 503, 504 -> "Server gateway error (HTTP $code)"
         else -> "HTTP $code"

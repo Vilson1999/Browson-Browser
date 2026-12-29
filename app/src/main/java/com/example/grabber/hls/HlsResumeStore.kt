@@ -52,6 +52,14 @@ object HlsResumeStore {
     }
 
     @Synchronized
+    fun unmarkCompleted(workDir: File, playlistUrl: String, index: Int) {
+        if (index < 0) return
+        val current = load(workDir, playlistUrl)
+        if (index !in current.completedIndices) return
+        save(workDir, playlistUrl, current.totalSegments, current.completedIndices - index)
+    }
+
+    @Synchronized
     fun save(workDir: File, playlistUrl: String, totalSegments: Int, completedIndices: Set<Int>) {
         runCatching {
             if (!workDir.exists()) workDir.mkdirs()
