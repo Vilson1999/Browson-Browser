@@ -61,7 +61,8 @@ class PersistenceAcrossRestartTest {
         vm1.attachPersistence(context)
 
         // Wait for initial Room startup and repository attachment before saving mutations
-        drainMainAndIo(800L)
+        waitUntil(timeoutMs = 5_000L) { vm1.uiState.value.bookmarkFolders.isNotEmpty() }
+        drainMainAndIo(400L)
 
         // 1. Change settings across Appearance, Search, Home, Privacy, Controls, Toolbars
         vm1.setThemeMode(ThemeMode.DARK)
@@ -98,7 +99,7 @@ class PersistenceAcrossRestartTest {
         vm1.navigateToUrl("https://developer.android.com/jetpack", "Jetpack")
 
         // Let IO Room writes finish
-        drainMainAndIo(600L)
+        drainMainAndIo(1_000L)
 
         // 3. Simulate app close & reopen with a fresh ViewModel instance
         val vm2 = BrowserViewModel()

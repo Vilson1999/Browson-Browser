@@ -802,7 +802,7 @@ class DownloadManagerTest {
     @Test
     fun `redirectCookieInterceptor strips Origin and previous-host Cookie on cross-host redirect`() {
         val targetHeaders = java.util.concurrent.atomic.AtomicReference<Map<String, String>>()
-        val serverSocket = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
+        val serverSocket = ServerSocket(0, 8)
         val port = serverSocket.localPort
         val running = java.util.concurrent.atomic.AtomicBoolean(true)
         val serverThread = thread(isDaemon = true) {
