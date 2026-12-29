@@ -208,11 +208,11 @@ class BrowserViewModel(
         var shouldPersistNormalTabsOnStart = false
 
         _uiState.update { state ->
-            val prefBase = BrowserPreferencesStore.applyFirstRunRamDefaults(
+            val snapshotBase = com.example.data.BrowserUiCacheManager.loadSnapshot(appContext, state) ?: state
+            val appliedBase = BrowserPreferencesStore.applyFirstRunRamDefaults(
                 appContext,
-                BrowserPreferencesStore.applyToState(state)
+                BrowserPreferencesStore.applyToState(snapshotBase)
             )
-            val appliedBase = com.example.data.BrowserUiCacheManager.loadSnapshot(appContext, prefBase) ?: prefBase
             val validWallpapers = HomeWallpaperStore.pruneMissingWallpapers(appContext, appliedBase.homeWallpapers)
             val validSelectedWallpaperId = appliedBase.selectedHomeWallpaperId
                 ?.takeIf { id ->
@@ -401,7 +401,7 @@ class BrowserViewModel(
                 if (restored.isNotEmpty()) {
                     _tabPreviews.update { current -> restored + current }
                 }
-                com.example.data.BrowserUiCacheManager.saveSnapshotIfChanged(appContext, _uiState.value, async = false)
+                com.example.data.BrowserUiCacheManager.saveSnapshotIfChanged(appContext, _uiState.value)
             }
             launch {
                 histRepo.allHistory

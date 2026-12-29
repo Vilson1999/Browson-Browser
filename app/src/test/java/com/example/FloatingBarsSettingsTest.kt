@@ -18,6 +18,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.BrowserPreferencesStore
+import com.example.data.BrowserUiCacheManager
 import com.example.model.UiDesignTier
 import com.example.ui.BrowserHeaderBar
 import com.example.ui.BrowserUiState
@@ -26,6 +27,7 @@ import com.example.ui.SettingsMenuPage
 import com.example.ui.SettingsScreen
 import com.example.ui.components.BottomToolbar
 import com.example.ui.theme.BrowsonTheme
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -36,6 +38,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
@@ -49,11 +52,21 @@ class FloatingBarsSettingsTest {
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
+        BrowserPreferencesStore.flushPendingWrites()
+        BrowserUiCacheManager.resetInMemoryStateForTests()
+        File(context.filesDir, "ui_cache").deleteRecursively()
         context.getSharedPreferences("browson_app_preferences", Context.MODE_PRIVATE)
             .edit()
             .clear()
             .commit()
         BrowserPreferencesStore.init(context)
+    }
+
+    @After
+    fun tearDown() {
+        BrowserPreferencesStore.flushPendingWrites()
+        BrowserUiCacheManager.resetInMemoryStateForTests()
+        File(context.filesDir, "ui_cache").deleteRecursively()
     }
 
     @Test
@@ -194,21 +207,26 @@ class FloatingBarsSettingsTest {
 
         val vm1 = BrowserViewModel()
         vm1.attachPersistence(context)
-        Thread.sleep(150L)
+        BrowserPreferencesStore.flushPendingWrites()
+        BrowserUiCacheManager.flushPendingWrites()
         Shadows.shadowOf(Looper.getMainLooper()).idle()
-        assertFalse(vm1.uiState.value.narrowBarsEnabled)
+        assertFalse("Expected narrowBarsEnabled default false", vm1.uiState.value.narrowBarsEnabled)
 
         vm1.setNarrowBarsEnabled(true)
         BrowserPreferencesStore.flushPendingWrites()
+        BrowserUiCacheManager.flushPendingWrites()
 
         val vm2 = BrowserViewModel()
         vm2.attachPersistence(context)
-        Thread.sleep(150L)
+        BrowserPreferencesStore.flushPendingWrites()
+        BrowserUiCacheManager.flushPendingWrites()
         Shadows.shadowOf(Looper.getMainLooper()).idle()
-        assertTrue(vm2.uiState.value.narrowBarsEnabled)
+        assertTrue("Expected narrowBarsEnabled to persist as true", vm2.uiState.value.narrowBarsEnabled)
 
         vm2.resetAllSettings()
-        assertFalse(vm2.uiState.value.narrowBarsEnabled)
+        BrowserPreferencesStore.flushPendingWrites()
+        BrowserUiCacheManager.flushPendingWrites()
+        assertFalse("Expected narrowBarsEnabled reset to false", vm2.uiState.value.narrowBarsEnabled)
     }
 
     @Test
@@ -295,38 +313,45 @@ class FloatingBarsSettingsTest {
     fun floatingToolbarAndAddressBarPersistIndependentlyAndReset() {
         val vm1 = BrowserViewModel()
         vm1.attachPersistence(context)
-        Thread.sleep(150L)
+        BrowserPreferencesStore.flushPendingWrites()
+        BrowserUiCacheManager.flushPendingWrites()
         Shadows.shadowOf(Looper.getMainLooper()).idle()
 
-        assertFalse(vm1.uiState.value.floatingToolbarEnabled)
-        assertFalse(vm1.uiState.value.floatingAddressBarEnabled)
+        assertFalse("Expected floatingToolbarEnabled default false", vm1.uiState.value.floatingToolbarEnabled)
+        assertFalse("Expected floatingAddressBarEnabled default false", vm1.uiState.value.floatingAddressBarEnabled)
 
         vm1.setFloatingToolbarEnabled(true)
         BrowserPreferencesStore.flushPendingWrites()
-        assertTrue(vm1.uiState.value.floatingToolbarEnabled)
-        assertFalse(vm1.uiState.value.floatingAddressBarEnabled)
+        BrowserUiCacheManager.flushPendingWrites()
+        assertTrue("Expected floatingToolbarEnabled true after set", vm1.uiState.value.floatingToolbarEnabled)
+        assertFalse("Expected floatingAddressBarEnabled still false", vm1.uiState.value.floatingAddressBarEnabled)
 
         val vm2 = BrowserViewModel()
         vm2.attachPersistence(context)
-        Thread.sleep(150L)
+        BrowserPreferencesStore.flushPendingWrites()
+        BrowserUiCacheManager.flushPendingWrites()
         Shadows.shadowOf(Looper.getMainLooper()).idle()
-        assertTrue(vm2.uiState.value.floatingToolbarEnabled)
-        assertFalse(vm2.uiState.value.floatingAddressBarEnabled)
+        assertTrue("Expected floatingToolbarEnabled to persist as true", vm2.uiState.value.floatingToolbarEnabled)
+        assertFalse("Expected floatingAddressBarEnabled to persist as false", vm2.uiState.value.floatingAddressBarEnabled)
 
         vm2.setFloatingToolbarEnabled(false)
         vm2.setFloatingAddressBarEnabled(true)
         BrowserPreferencesStore.flushPendingWrites()
+        BrowserUiCacheManager.flushPendingWrites()
 
         val vm3 = BrowserViewModel()
         vm3.attachPersistence(context)
-        Thread.sleep(150L)
+        BrowserPreferencesStore.flushPendingWrites()
+        BrowserUiCacheManager.flushPendingWrites()
         Shadows.shadowOf(Looper.getMainLooper()).idle()
-        assertFalse(vm3.uiState.value.floatingToolbarEnabled)
-        assertTrue(vm3.uiState.value.floatingAddressBarEnabled)
+        assertFalse("Expected floatingToolbarEnabled to persist as false", vm3.uiState.value.floatingToolbarEnabled)
+        assertTrue("Expected floatingAddressBarEnabled to persist as true", vm3.uiState.value.floatingAddressBarEnabled)
 
         vm3.resetAllSettings()
-        assertFalse(vm3.uiState.value.floatingToolbarEnabled)
-        assertFalse(vm3.uiState.value.floatingAddressBarEnabled)
+        BrowserPreferencesStore.flushPendingWrites()
+        BrowserUiCacheManager.flushPendingWrites()
+        assertFalse("Expected floatingToolbarEnabled reset to false", vm3.uiState.value.floatingToolbarEnabled)
+        assertFalse("Expected floatingAddressBarEnabled reset to false", vm3.uiState.value.floatingAddressBarEnabled)
     }
 
     @Test
@@ -457,19 +482,31 @@ class FloatingBarsSettingsTest {
             }
         }
 
+        composeRule.waitForIdle()
         val homeBounds = composeRule.onNodeWithTag("classic_top_address_bar").fetchSemanticsNode().boundsInRoot
-        assertTrue(homeBounds.left > 0f)
-        assertTrue(homeBounds.top > 0f)
+        assertTrue("Expected homeBounds.left > 0 but was ${homeBounds.left}", homeBounds.left > 0f)
+        assertTrue("Expected homeBounds.top > 0 but was ${homeBounds.top}", homeBounds.top > 0f)
 
         composeRule.runOnIdle { morphProgress = 0.5f }
+        composeRule.waitForIdle()
         val midBounds = composeRule.onNodeWithTag("classic_top_address_bar").fetchSemanticsNode().boundsInRoot
-        assertTrue(midBounds.left < homeBounds.left && midBounds.left > 0f)
-        assertTrue(midBounds.height < homeBounds.height)
+        assertTrue(
+            "Expected 0 < midBounds.left (${midBounds.left}) < homeBounds.left (${homeBounds.left})",
+            midBounds.left < homeBounds.left && midBounds.left > 0f
+        )
+        assertTrue(
+            "Expected midBounds.height (${midBounds.height}) < homeBounds.height (${homeBounds.height})",
+            midBounds.height < homeBounds.height
+        )
 
         composeRule.runOnIdle { morphProgress = 1f }
+        composeRule.waitForIdle()
         val webBounds = composeRule.onNodeWithTag("classic_top_address_bar").fetchSemanticsNode().boundsInRoot
         assertEquals(0f, webBounds.left, 0.5f)
         assertEquals(0f, webBounds.top, 0.5f)
-        assertTrue(webBounds.height < midBounds.height)
+        assertTrue(
+            "Expected webBounds.height (${webBounds.height}) < midBounds.height (${midBounds.height})",
+            webBounds.height < midBounds.height
+        )
     }
 }

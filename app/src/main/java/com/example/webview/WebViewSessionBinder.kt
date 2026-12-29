@@ -543,12 +543,11 @@ object WebViewSessionBinder {
                 if (stage == 1) {
                     session.previewFirstSnapshotTaken = true
                     session.previewFirstSnapshotWaitingForScrollStop = false
-                    if (session.previewSecondSnapshotTaken || session.previewSecondSnapshotCancelledByScroll) {
-                        session.previewLockedForCurrentPage = true
-                        session.lastPreviewProgressCaptured = 100
-                        session.previewPendingProgress = 0
-                        session.previewLoad100Active = false
-                    }
+                    session.previewSecondSnapshotCancelledByScroll = true
+                    session.previewLockedForCurrentPage = true
+                    session.lastPreviewProgressCaptured = 100
+                    session.previewPendingProgress = 0
+                    session.previewLoad100Active = false
                 } else {
                     session.previewFirstSnapshotTaken = true
                     session.previewSecondSnapshotTaken = true
@@ -623,7 +622,7 @@ object WebViewSessionBinder {
             session.previewRetryCount = 0
             val gen = ++session.previewCaptureGeneration
 
-            // 1st snapshot: 1 sec after 100% load (deferred until scroll stops if user scrolls first).
+            // Single snapshot once the top of the page finishes loading (deferred until scroll stops if user scrolls first).
             wv.postDelayed({
                 if (session.isDestroyed || session.previewCaptureGeneration != gen) return@postDelayed
                 if (session.previewFirstSnapshotTaken) return@postDelayed
@@ -642,21 +641,6 @@ object WebViewSessionBinder {
                     fromScrollStop = false
                 )
             }, SystemWebViewEngine.PREVIEW_CAPTURE_FIRST_DELAY_MS)
-
-            // 2nd snapshot: 4 sec after 100% load (skipped completely if user scrolled before it was taken).
-            wv.postDelayed({
-                if (session.isDestroyed || session.previewCaptureGeneration != gen) return@postDelayed
-                executeSinglePreviewCapture(
-                    view = wv,
-                    resolvedUrl = wv.url?.takeUnless { isBlankOrAboutBlank(it) } ?: resolvedUrl,
-                    pageKey = pageKey,
-                    captureGen = gen,
-                    targetProgress = 100,
-                    attempt = 0,
-                    stage = 2,
-                    fromScrollStop = false
-                )
-            }, SystemWebViewEngine.PREVIEW_CAPTURE_SECOND_DELAY_MS)
         }
 
         fun injectLoginScriptsAndDetectAutofill(wv: WebView?, targetUrl: String) {
@@ -1673,27 +1657,35 @@ object WebViewSessionBinder {
             val scrollStopSnapshotRunnable = Runnable {
                 if (session.isDestroyed) return@Runnable
                 session.previewIsCurrentlyScrolling = false
-                if (session.previewLoad100Active &&
-                    !session.previewFirstSnapshotTaken &&
-                    session.previewFirstSnapshotWaitingForScrollStop
+                if (!session.previewLoad100Active ||
+                    session.previewLockedForCurrentPage ||
+                    session.previewFirstSnapshotTaken ||
+                    !session.previewFirstSnapshotWaitingForScrollStop ||
+                    !session.hasPageCommitted ||
+                    session.pageError != null
                 ) {
-                    session.previewFirstSnapshotWaitingForScrollStop = false
-                    val snapUrl = url?.takeUnless { isBlankOrAboutBlank(it) }
-                        ?: session.currentDisplayUrl.takeUnless { isBlankOrAboutBlank(it) }
-                        ?: session.pageUrlRef.get().orEmpty()
-                    val snapKey = session.previewCapturedPageKey
-                        ?: SystemWebViewEngine.normalizePreviewPageKey(snapUrl)
-                    executeSinglePreviewCapture(
-                        view = this,
-                        resolvedUrl = snapUrl,
-                        pageKey = snapKey,
-                        captureGen = session.previewCaptureGeneration,
-                        targetProgress = 100,
-                        attempt = 0,
-                        stage = 1,
-                        fromScrollStop = true
-                    )
+                    return@Runnable
                 }
+                val liveCfg = cfg()
+                if (liveCfg != null && !liveCfg.isScreenActive) return@Runnable
+                if (ui()?.isCurrentCommittedTab(tabKey) == false) return@Runnable
+
+                session.previewFirstSnapshotWaitingForScrollStop = false
+                val snapUrl = url?.takeUnless { isBlankOrAboutBlank(it) }
+                    ?: session.currentDisplayUrl.takeUnless { isBlankOrAboutBlank(it) }
+                    ?: session.pageUrlRef.get().orEmpty()
+                val snapKey = session.previewCapturedPageKey
+                    ?: SystemWebViewEngine.normalizePreviewPageKey(snapUrl)
+                executeSinglePreviewCapture(
+                    view = this,
+                    resolvedUrl = snapUrl,
+                    pageKey = snapKey,
+                    captureGen = session.previewCaptureGeneration,
+                    targetProgress = 100,
+                    attempt = 0,
+                    stage = 1,
+                    fromScrollStop = true
+                )
             }
             var cachedScrollUrl: String? = null
             var cachedIsPureBenchmark = false
@@ -1704,17 +1696,18 @@ object WebViewSessionBinder {
                 val withinResizeEchoGuard = nowScrollMs - lastWebViewResizeMs < 220L
                 if (session.previewLoad100Active &&
                     !session.previewLockedForCurrentPage &&
+                    !session.previewFirstSnapshotTaken &&
+                    session.hasPageCommitted &&
+                    session.pageError == null &&
                     !withinResizeEchoGuard &&
                     scrollY != oldScrollY
                 ) {
                     session.previewScrolledSinceLoad100 = true
                     session.previewIsCurrentlyScrolling = true
                     session.previewSecondSnapshotCancelledByScroll = true
-                    if (!session.previewFirstSnapshotTaken) {
-                        session.previewFirstSnapshotWaitingForScrollStop = true
-                        removeCallbacks(scrollStopSnapshotRunnable)
-                        postDelayed(scrollStopSnapshotRunnable, SystemWebViewEngine.PREVIEW_CAPTURE_SCROLL_IDLE_MS)
-                    }
+                    session.previewFirstSnapshotWaitingForScrollStop = true
+                    removeCallbacks(scrollStopSnapshotRunnable)
+                    postDelayed(scrollStopSnapshotRunnable, SystemWebViewEngine.PREVIEW_CAPTURE_SCROLL_IDLE_MS)
                 }
                 if (session.hasPageCommitted &&
                     session.pageError == null &&

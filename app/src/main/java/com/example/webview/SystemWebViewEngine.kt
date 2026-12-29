@@ -974,7 +974,7 @@ object SystemWebViewEngine {
     const val PREVIEW_CAPTURE_MIN_PROGRESS: Int = 100
     const val PREVIEW_CAPTURE_FIRST_DELAY_MS: Long = 1_000L
     const val PREVIEW_CAPTURE_SECOND_DELAY_MS: Long = 4_000L
-    const val PREVIEW_CAPTURE_SCROLL_IDLE_MS: Long = 350L
+    const val PREVIEW_CAPTURE_SCROLL_IDLE_MS: Long = 500L
     const val PREVIEW_CAPTURE_STATIC_DELAY_MS: Long = PREVIEW_CAPTURE_FIRST_DELAY_MS
     const val PREVIEW_CAPTURE_DELAY_MS: Long = PREVIEW_CAPTURE_SECOND_DELAY_MS
     const val PREVIEW_CAPTURE_RETRY_DELAY_MS: Long = 1_200L
@@ -1201,27 +1201,10 @@ object SystemWebViewEngine {
         return true
     }
 
-    private fun compressToRgb565Preview(source: Bitmap, jpegQuality: Int): Bitmap? {
+    private fun toRgb565Preview(source: Bitmap): Bitmap? {
         if (source.isRecycled) return null
         return runCatching {
-            if (jpegQuality in 1..99) {
-                val baos = ByteArrayOutputStream()
-                if (source.compress(Bitmap.CompressFormat.JPEG, jpegQuality, baos)) {
-                    val bytes = baos.toByteArray()
-                    val opts = BitmapFactory.Options().apply {
-                        inPreferredConfig = Bitmap.Config.RGB_565
-                    }
-                    val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
-                    if (decoded != null && !decoded.isRecycled) {
-                        return@runCatching decoded
-                    }
-                }
-            }
-            if (source.config == Bitmap.Config.RGB_565) {
-                source.copy(Bitmap.Config.RGB_565, false)
-            } else {
-                source.copy(Bitmap.Config.RGB_565, false)
-            }
+            source.copy(Bitmap.Config.RGB_565, false)
         }.getOrNull()
     }
 
@@ -1241,23 +1224,21 @@ object SystemWebViewEngine {
     ): Bitmap? {
         if (webView.width <= 0 || webView.height <= 0) return null
         if (requireAtTop && webView.scrollY > 4) return null
+        var rawBitmap: Bitmap? = null
         return runCatching {
             val targetWidth = minOf(webView.width, maxWidthPx).coerceAtLeast(1)
             val scale = targetWidth.toFloat() / webView.width.toFloat()
             val targetHeight = (webView.height * scale).toInt().coerceAtLeast(1)
-            val rawBitmap = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.RGB_565)
-            val canvas = Canvas(rawBitmap)
+            val bmp = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.RGB_565)
+            rawBitmap = bmp
+            val canvas = Canvas(bmp)
             canvas.drawColor(backgroundColor)
             canvas.scale(scale, scale)
             webView.draw(canvas)
-
-            val compressed = compressToRgb565Preview(rawBitmap, jpegQuality)
-            if (compressed != null && !compressed.isRecycled) {
-                rawBitmap.recycle()
-                compressed
-            } else {
-                rawBitmap.takeIf { !it.isRecycled }
-            }
+            // Keep the direct RGB_565 bitmap as-is; BrowserUiCacheManager compresses to WebP off-thread.
+            bmp.takeIf { !it.isRecycled }
+        }.onFailure {
+            rawBitmap?.let { if (!it.isRecycled) it.recycle() }
         }.getOrNull()
     }
 
@@ -1338,14 +1319,14 @@ object SystemWebViewEngine {
                                     return@request
                                 }
                                 if (copyResult == PixelCopy.SUCCESS) {
-                                    val compressed = compressToRgb565Preview(copyBitmap, jpegQuality)
+                                    val rgb565 = toRgb565Preview(copyBitmap)
                                     if (!copyBitmap.isRecycled) copyBitmap.recycle()
-                                    if (compressed != null && !isBitmapVisuallyBlank(compressed)) {
-                                        onCaptured(compressed)
+                                    if (rgb565 != null && !isBitmapVisuallyBlank(rgb565)) {
+                                        onCaptured(rgb565)
                                         return@request
                                     }
-                                    if (compressed != null && !compressed.isRecycled) {
-                                        compressed.recycle()
+                                    if (rgb565 != null && !rgb565.isRecycled) {
+                                        rgb565.recycle()
                                     }
                                 } else if (!copyBitmap.isRecycled) {
                                     copyBitmap.recycle()

@@ -570,6 +570,37 @@ class DesktopAndTabPreviewTest {
     }
 
     @Test
+    fun `captureTabPreviewBitmap returns RGB_565 bitmap directly at top`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        var drawCalled = false
+        val webView = object : WebView(context) {
+            override fun draw(canvas: android.graphics.Canvas) {
+                drawCalled = true
+                canvas.drawColor(android.graphics.Color.BLUE)
+            }
+        }
+        webView.left = 0
+        webView.top = 0
+        webView.right = 720
+        webView.bottom = 1280
+        webView.scrollTo(0, 0)
+
+        val result = SystemWebViewEngine.captureTabPreviewBitmap(
+            webView = webView,
+            maxWidthPx = 360,
+            requireAtTop = true
+        )
+        assertNotNull(
+            "Expected bitmap but got null (w=${webView.width}, h=${webView.height}, scrollY=${webView.scrollY}, drawCalled=$drawCalled)",
+            result
+        )
+        assertTrue("Expected webView.draw to be called", drawCalled)
+        assertEquals(Bitmap.Config.RGB_565, result!!.config)
+        assertEquals(360, result.width)
+        assertEquals(640, result.height)
+    }
+
+    @Test
     fun `viewmodel caches top page previews per url and restores them cleanly on back or forward`() {
         val viewModel = BrowserViewModel()
         val tabId = viewModel.uiState.value.activeTabId
@@ -619,7 +650,7 @@ class DesktopAndTabPreviewTest {
         assertEquals(100, SystemWebViewEngine.PREVIEW_CAPTURE_MIN_PROGRESS)
         assertEquals(1_000L, SystemWebViewEngine.PREVIEW_CAPTURE_FIRST_DELAY_MS)
         assertEquals(4_000L, SystemWebViewEngine.PREVIEW_CAPTURE_SECOND_DELAY_MS)
-        assertEquals(350L, SystemWebViewEngine.PREVIEW_CAPTURE_SCROLL_IDLE_MS)
+        assertEquals(500L, SystemWebViewEngine.PREVIEW_CAPTURE_SCROLL_IDLE_MS)
         assertEquals(1_000L, SystemWebViewEngine.PREVIEW_CAPTURE_STATIC_DELAY_MS)
         assertEquals(4_000L, SystemWebViewEngine.PREVIEW_CAPTURE_DELAY_MS)
         assertEquals(360, SystemWebViewEngine.PREVIEW_MAX_WIDTH_PX)

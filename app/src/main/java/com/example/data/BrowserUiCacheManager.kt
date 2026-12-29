@@ -70,7 +70,12 @@ object BrowserUiCacheManager {
     private fun warmWallpaperDir(context: Context): File =
         File(rootDir(context), WALLPAPER_WARM_DIR_NAME).apply { if (!exists()) mkdirs() }
 
+    internal fun flushPendingWrites() {
+        runCatching { ioExecutor.submit { }.get() }
+    }
+
     internal fun resetInMemoryStateForTests() {
+        flushPendingWrites()
         lastSnapshotSignature = 0
         hasSavedSnapshotInProcess = false
     }
