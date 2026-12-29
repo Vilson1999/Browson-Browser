@@ -1259,7 +1259,10 @@ object PageMediaSniffer {
             .toSet()
 
         val filtered = mergedValues.filter { item ->
-            if (item.isMseBlob && hasHttpVideoOrStream) return@filter false
+            val isVideoOrStreamBlob = item.isMseBlob ||
+                (item.url.startsWith("blob:", ignoreCase = true) &&
+                    (item.kind == SniffedMediaKind.VIDEO || item.kind == SniffedMediaKind.STREAM))
+            if (isVideoOrStreamBlob && hasHttpVideoOrStream) return@filter false
             if (item.kind == SniffedMediaKind.STREAM) {
                 val itemParentKey = extractParentPathKey(item.url)
                 val looksLikeVariant = item.isVariantPlaylist ||
@@ -2822,7 +2825,11 @@ object PageMediaSniffer {
                 referer = effectiveReferer,
                 hasCookies = !cookieHeader.isNullOrBlank()
             )
-            for (profile in profiles) {
+            var idx = 0
+            var transientRetries = 0
+            val maxTransientRetries = 3
+            while (idx < profiles.size) {
+                val profile = profiles[idx]
                 val reqBuilder = Request.Builder().url(targetUrl).get()
                 com.example.downloads.DownloadHttpCompat.applyStreamHeaderProfile(
                     builder = reqBuilder,
@@ -2840,9 +2847,25 @@ object PageMediaSniffer {
                 } else {
                     probeClient
                 }
+                var jumpToHttp1 = false
+                var retryAfterMs: Long? = null
                 val outcome = runCatching {
                     client.newCall(reqBuilder.build()).execute().use { resp ->
                         if (resp.code == 403) return@use null
+                        if (com.example.downloads.DownloadHttpCompat.isRetryableHttpCode(resp.code)) {
+                            if (transientRetries < maxTransientRetries) {
+                                retryAfterMs = com.example.downloads.DownloadHttpCompat.parseRetryAfterMillis(
+                                    resp.header("Retry-After"),
+                                    maxMs = 1_500L
+                                ) ?: 300L
+                                if (resp.code == 502 || resp.code == 504 || resp.code in 520..526) {
+                                    jumpToHttp1 = true
+                                }
+                                transientRetries++
+                                return@use null
+                            }
+                            return@use "" to ""
+                        }
                         if (!resp.isSuccessful) return@use "" to ""
                         val respMime = resp.header("Content-Type")?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT)
                         val bodyText = resp.body?.source()?.let { src ->
@@ -2854,6 +2877,15 @@ object PageMediaSniffer {
                 }.getOrNull()
                 if (outcome != null) {
                     return if (outcome.second.isEmpty() && outcome.first.isNullOrEmpty()) null else outcome
+                }
+                if (retryAfterMs != null) {
+                    runCatching { Thread.sleep(retryAfterMs!!) }
+                }
+                idx = if (jumpToHttp1) {
+                    val http1Idx = profiles.indexOfFirst { it.forceHttp1 }
+                    if (http1Idx >= 0 && http1Idx > idx) http1Idx else idx + 1
+                } else {
+                    idx + 1
                 }
             }
             return null

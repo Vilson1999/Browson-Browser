@@ -85,6 +85,15 @@ interface TabWebViewPersistentCallbacks {
     fun savedLoginsForSite(url: String): List<com.example.model.SavedLoginEntry>
     fun onLoginCredentialsSubmitted(url: String, username: String, password: String)
     fun onEnqueueDownload(url: String, userAgent: String, contentDisposition: String?, mimeType: String?, contentLength: Long): Boolean
+    fun onEnqueueMediaDownload(
+        url: String,
+        userAgent: String,
+        contentDisposition: String?,
+        mimeType: String?,
+        contentLength: Long,
+        refererUrl: String? = null,
+        thumbnailUrl: String? = null
+    ): Boolean = onEnqueueDownload(url, userAgent, contentDisposition, mimeType, contentLength)
     fun onEnqueueLocalFileDownload(
         tempFilePath: String,
         fileName: String,

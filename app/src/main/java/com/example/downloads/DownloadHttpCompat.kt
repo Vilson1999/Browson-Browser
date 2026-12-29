@@ -11,9 +11,16 @@ import java.util.Locale
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
 
+internal enum class CrossHostRedirectRefererMode {
+    KEEP,
+    STRIP,
+    TARGET_ORIGIN
+}
+
 internal class DownloadRedirectState(
     val initialHost: String,
     val includeCookies: Boolean,
+    val crossHostRedirectRefererMode: CrossHostRedirectRefererMode = CrossHostRedirectRefererMode.KEEP,
     private val cookieLookup: (String) -> String? = { url ->
         runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull()
     }
@@ -86,6 +93,29 @@ internal object DownloadHttpCompat {
             val builder = req.newBuilder()
             // Avoid leaking the previous host's Origin or Cookies to a third-party storage CDN
             builder.removeHeader("Origin")
+            when (state.crossHostRedirectRefererMode) {
+                CrossHostRedirectRefererMode.KEEP -> Unit
+                CrossHostRedirectRefererMode.STRIP -> {
+                    builder.removeHeader("Referer")
+                    if (req.header("Sec-Fetch-Site") != null) {
+                        builder.header("Sec-Fetch-Site", "none")
+                    }
+                }
+                CrossHostRedirectRefererMode.TARGET_ORIGIN -> {
+                    val targetOrigin = deriveOriginHeader(hopUrl)
+                    if (!targetOrigin.isNullOrBlank()) {
+                        builder.header("Referer", "$targetOrigin/")
+                        if (req.header("Sec-Fetch-Site") != null) {
+                            builder.header("Sec-Fetch-Site", "same-origin")
+                        }
+                    } else {
+                        builder.removeHeader("Referer")
+                        if (req.header("Sec-Fetch-Site") != null) {
+                            builder.header("Sec-Fetch-Site", "none")
+                        }
+                    }
+                }
+            }
             if (state.includeCookies) {
                 val targetCookie = state.cookieHeaderFor(hopUrl, hopHost)
                 if (!targetCookie.isNullOrBlank()) {
@@ -195,7 +225,8 @@ internal object DownloadHttpCompat {
         val useTargetOriginReferer: Boolean = false,
         val includeCookies: Boolean = true,
         val useCorsHeaders: Boolean = false,
-        val forceHttp1: Boolean = false
+        val forceHttp1: Boolean = false,
+        val crossHostRedirectRefererMode: CrossHostRedirectRefererMode = CrossHostRedirectRefererMode.KEEP
     )
 
     fun buildStreamHeaderFallbackOrder(
@@ -211,6 +242,9 @@ internal object DownloadHttpCompat {
             if (hasReferer) {
                 add(StreamHeaderProfile(includeReferer = true, includeOrigin = false, includeCookies = hasCookies))
                 add(StreamHeaderProfile(includeReferer = true, includeOrigin = false, includeCookies = hasCookies, useCorsHeaders = true))
+                // 2b. Keep Referer for redirector hop, strip/rewrite after cross-host redirect to CDN
+                add(StreamHeaderProfile(includeReferer = true, includeOrigin = false, includeCookies = hasCookies, crossHostRedirectRefererMode = CrossHostRedirectRefererMode.STRIP))
+                add(StreamHeaderProfile(includeReferer = true, includeOrigin = false, includeCookies = hasCookies, crossHostRedirectRefererMode = CrossHostRedirectRefererMode.TARGET_ORIGIN))
                 if (hasDeepReferer) {
                     add(StreamHeaderProfile(includeReferer = true, includeOrigin = true, useOriginOnlyReferer = true, includeCookies = hasCookies))
                     add(StreamHeaderProfile(includeReferer = true, includeOrigin = false, useOriginOnlyReferer = true, includeCookies = hasCookies))
@@ -225,10 +259,15 @@ internal object DownloadHttpCompat {
                 add(StreamHeaderProfile(includeReferer = hasReferer, includeOrigin = false, includeCookies = false))
                 add(StreamHeaderProfile(includeReferer = false, includeOrigin = false, includeCookies = false))
             }
-            // 6. Final HTTP/1.1 fallback (avoids HTTP/2 WAF fingerprint 403s)
+            // 6. Final HTTP/1.1 fallbacks (avoids HTTP/2 WAF fingerprint 403s & gateway 502s)
             add(StreamHeaderProfile(includeReferer = hasReferer, includeOrigin = false, includeCookies = hasCookies, forceHttp1 = true))
             if (hasReferer) {
+                add(StreamHeaderProfile(includeReferer = true, includeOrigin = false, includeCookies = hasCookies, forceHttp1 = true, crossHostRedirectRefererMode = CrossHostRedirectRefererMode.STRIP))
+                add(StreamHeaderProfile(includeReferer = false, includeOrigin = false, useTargetOriginReferer = true, includeCookies = hasCookies, forceHttp1 = true))
                 add(StreamHeaderProfile(includeReferer = false, includeOrigin = false, includeCookies = hasCookies, forceHttp1 = true))
+            }
+            if (hasCookies) {
+                add(StreamHeaderProfile(includeReferer = false, includeOrigin = false, includeCookies = false, forceHttp1 = true))
             }
         }.distinct()
     }
@@ -279,7 +318,11 @@ internal object DownloadHttpCompat {
         if (initialHost.isNotBlank()) {
             builder.tag(
                 DownloadRedirectState::class.java,
-                DownloadRedirectState(initialHost = initialHost, includeCookies = profile.includeCookies)
+                DownloadRedirectState(
+                    initialHost = initialHost,
+                    includeCookies = profile.includeCookies,
+                    crossHostRedirectRefererMode = profile.crossHostRedirectRefererMode
+                )
             )
         }
     }

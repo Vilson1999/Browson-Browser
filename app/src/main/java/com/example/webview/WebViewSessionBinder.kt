@@ -1074,12 +1074,14 @@ object WebViewSessionBinder {
                                         val cd = "attachment; filename=\"$fallbackName\""
                                         val p = persistent()
                                         if (p != null) {
-                                            val handled = p.onEnqueueDownload(
-                                                fallbackItem.url,
-                                                ua,
-                                                cd,
-                                                fallbackMime,
-                                                fallbackItem.sizeBytes ?: -1L
+                                            val handled = p.onEnqueueMediaDownload(
+                                                url = fallbackItem.url,
+                                                userAgent = ua,
+                                                contentDisposition = cd,
+                                                mimeType = fallbackMime,
+                                                contentLength = fallbackItem.sizeBytes ?: -1L,
+                                                refererUrl = fallbackItem.refererUrl,
+                                                thumbnailUrl = fallbackItem.thumbnailUrl
                                             )
                                             if (!handled) {
                                                 val ext = BrowserDownloadManager.extractDownloadExtension(fallbackName).ifBlank { "mp4" }
@@ -1259,12 +1261,14 @@ object WebViewSessionBinder {
                                     val cd = "attachment; filename=\"$fallbackName\""
                                     val p = persistent()
                                     if (p != null) {
-                                        val handled = p.onEnqueueDownload(
-                                            fallbackItem.url,
-                                            ua,
-                                            cd,
-                                            fallbackMime,
-                                            fallbackItem.sizeBytes ?: -1L
+                                        val handled = p.onEnqueueMediaDownload(
+                                            url = fallbackItem.url,
+                                            userAgent = ua,
+                                            contentDisposition = cd,
+                                            mimeType = fallbackMime,
+                                            contentLength = fallbackItem.sizeBytes ?: -1L,
+                                            refererUrl = fallbackItem.refererUrl,
+                                            thumbnailUrl = fallbackItem.thumbnailUrl
                                         )
                                         if (!handled) {
                                             val ext = BrowserDownloadManager.extractDownloadExtension(fallbackName).ifBlank { "mp4" }

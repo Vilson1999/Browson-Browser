@@ -452,8 +452,11 @@ class DashToMp4Downloader(
         )
         var profileIdx = 0
         var attempt = 0
-        val maxAttempts = 3
-        while (attempt < maxAttempts) {
+        val maxAttempts = 4
+        var totalIterations = 0
+        val maxTotalIterations = headerProfiles.size + maxAttempts + 2
+        while (totalIterations < maxTotalIterations) {
+            totalIterations++
             currentCoroutineContext().ensureActive()
             if (!isStillActive()) throw CancellationException("Download paused or cancelled")
 
@@ -499,10 +502,18 @@ class DashToMp4Downloader(
                     if (retryable && attempt < maxAttempts - 1) {
                         if (code == 502 || code == 504 || code in 520..526) {
                             val http1Idx = headerProfiles.indexOfFirst { it.forceHttp1 }
-                            if (http1Idx >= 0) profileIdx = http1Idx
+                            if (http1Idx >= 0 && http1Idx > profileIdx) {
+                                profileIdx = http1Idx
+                            } else if (profileIdx < headerProfiles.lastIndex) {
+                                profileIdx++
+                            }
                         }
-                        retryDelayMs = DownloadHttpCompat.parseRetryAfterMillis(response.header("Retry-After"), maxMs = 3000L)
-                            ?: if (attempt == 0) 350L else 900L
+                        retryDelayMs = DownloadHttpCompat.parseRetryAfterMillis(response.header("Retry-After"), maxMs = 3_000L)
+                            ?: when (attempt) {
+                                0 -> 450L
+                                1 -> 1_100L
+                                else -> 2_000L
+                            }
                     }
                     throw IOException(msg)
                 }
@@ -514,7 +525,15 @@ class DashToMp4Downloader(
             } catch (t: Throwable) {
                 lastError = t
                 if (attempt >= maxAttempts - 1 || !isStillActive()) throw t
-                val waitMs = retryDelayMs ?: if (attempt == 0) 350L else 900L
+                if (!profile.forceHttp1 && DownloadHttpCompat.shouldRetryWithHttp1OnFailure(t)) {
+                    val http1Idx = headerProfiles.indexOfFirst { it.forceHttp1 }
+                    if (http1Idx >= 0 && http1Idx > profileIdx) profileIdx = http1Idx
+                }
+                val waitMs = retryDelayMs ?: when (attempt) {
+                    0 -> 450L
+                    1 -> 1_100L
+                    else -> 2_000L
+                }
                 delay(waitMs)
             } finally {
                 watcher?.dispose()

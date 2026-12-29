@@ -400,4 +400,66 @@ class HlsGrabberTest {
         assertEquals(com.example.model.DownloadKind.NORMAL, unknownNormal.kind)
         assertEquals("Unknown size", unknownNormal.displaySize)
     }
+
+    @Test
+    fun `HlsDownloader rotates past 3 HTTP 403s and recovers from HTTP 502`() = runBlocking {
+        val playlistHits = java.util.concurrent.atomic.AtomicInteger(0)
+        val serverSocket = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
+        val port = serverSocket.localPort
+        val serverThread = thread(isDaemon = true) {
+            while (!serverSocket.isClosed) {
+                val sock = runCatching { serverSocket.accept() }.getOrNull() ?: break
+                thread(isDaemon = true) {
+                    runCatching {
+                        sock.use { s ->
+                            val reader = s.getInputStream().bufferedReader()
+                            val path = reader.readLine()?.substringAfter(' ')?.substringBefore(' ').orEmpty()
+                            var ref: String? = null
+                            while (true) {
+                                val line = reader.readLine() ?: break
+                                if (line.isEmpty()) break
+                                if (line.startsWith("Referer:", ignoreCase = true)) {
+                                    ref = line.substringAfter(':').trim()
+                                }
+                            }
+                            val out = s.getOutputStream()
+                            when {
+                                path.endsWith("sub_403_502.m3u8") -> {
+                                    val hit = playlistHits.incrementAndGet()
+                                    if (hit == 1) {
+                                        out.write("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                                    } else if (ref != null) {
+                                        // Force rotation through profiles until no-Referer profile arrives (beyond attempt 3!)
+                                        out.write("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                                    } else {
+                                        val body = "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nRecovered\n".toByteArray()
+                                        out.write("HTTP/1.1 200 OK\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray())
+                                        out.write(body)
+                                    }
+                                }
+                                else -> out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                            }
+                            out.flush()
+                        }
+                    }
+                }
+            }
+        }
+        val tmpDir = kotlin.io.path.createTempDirectory("hls_403_502_test_").toFile()
+        try {
+            val outVtt = File(tmpDir, "recovered.vtt")
+            val result = HlsDownloader.downloadSubtitleVtt(
+                subtitleUrl = "http://127.0.0.1:$port/sub_403_502.m3u8",
+                outputVttFile = outVtt,
+                pageReferer = "https://toono.app/episode/sample-1x1/",
+                userAgent = "TestUA"
+            )
+            assertTrue("Expected success after 502 + repeated 403 rotations, hits=${playlistHits.get()}, err=${result.exceptionOrNull()}", result.isSuccess)
+            assertTrue(outVtt.readText().contains("Recovered"))
+        } finally {
+            runCatching { serverSocket.close() }
+            runCatching { serverThread.join(1000L) }
+            tmpDir.deleteRecursively()
+        }
+    }
 }

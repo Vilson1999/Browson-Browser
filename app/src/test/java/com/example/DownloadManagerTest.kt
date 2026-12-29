@@ -1180,4 +1180,115 @@ class DownloadManagerTest {
         }
         if (file.exists()) file.delete()
     }
+
+    @Test
+    fun `cross-host redirect keeps Referer on redirector and strips on CDN when configured`() {
+        val redirectorHost = "127.0.0.1"
+        val cdnHost = "localhost"
+        val redirectorSawReferer = java.util.concurrent.atomic.AtomicReference<String?>(null)
+        val cdnSawReferer = java.util.concurrent.atomic.AtomicReference<String?>("UNSET")
+        val cdnSawSecFetchSite = java.util.concurrent.atomic.AtomicReference<String?>(null)
+        val cdnServer = ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"))
+        val cdnPort = cdnServer.localPort
+        val redirectorServer = ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"))
+        val redirectorPort = redirectorServer.localPort
+        val cdnThread = thread(isDaemon = true) {
+            runCatching {
+                cdnServer.accept().use { sock ->
+                    val reader = sock.getInputStream().bufferedReader()
+                    reader.readLine()
+                    var ref: String? = null
+                    var sfs: String? = null
+                    while (true) {
+                        val line = reader.readLine() ?: break
+                        if (line.isEmpty()) break
+                        if (line.startsWith("Referer:", ignoreCase = true)) {
+                            ref = line.substringAfter(':').trim()
+                        } else if (line.startsWith("Sec-Fetch-Site:", ignoreCase = true)) {
+                            sfs = line.substringAfter(':').trim()
+                        }
+                    }
+                    cdnSawReferer.set(ref)
+                    cdnSawSecFetchSite.set(sfs)
+                    val out = sock.getOutputStream()
+                    if (ref != null) {
+                        out.write("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                    } else {
+                        val body = "MP4OK".toByteArray()
+                        out.write("HTTP/1.1 200 OK\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray())
+                        out.write(body)
+                    }
+                    out.flush()
+                }
+            }
+        }
+        val redirectorThread = thread(isDaemon = true) {
+            runCatching {
+                redirectorServer.accept().use { sock ->
+                    val reader = sock.getInputStream().bufferedReader()
+                    reader.readLine()
+                    var ref: String? = null
+                    while (true) {
+                        val line = reader.readLine() ?: break
+                        if (line.isEmpty()) break
+                        if (line.startsWith("Referer:", ignoreCase = true)) {
+                            ref = line.substringAfter(':').trim()
+                        }
+                    }
+                    redirectorSawReferer.set(ref)
+                    val out = sock.getOutputStream()
+                    if (ref == null) {
+                        out.write("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                    } else {
+                        val location = "http://$cdnHost:$cdnPort/video.mp4"
+                        out.write(
+                            ("HTTP/1.1 302 Found\r\nLocation: $location\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                                .toByteArray()
+                        )
+                    }
+                    out.flush()
+                }
+            }
+        }
+        try {
+            val profiles = BrowserDownloadManager.buildDownloadHeaderFallbackOrder(
+                referer = "https://toono.app/episode/sample-1x1/",
+                hasCookies = true
+            )
+            assertTrue(
+                profiles.any {
+                    it.includeReferer &&
+                        it.crossHostRedirectRefererMode == com.example.downloads.CrossHostRedirectRefererMode.STRIP
+                }
+            )
+            val req = BrowserDownloadManager.buildDownloadHttpRequest(
+                url = "http://$redirectorHost:$redirectorPort/?trdownload=0&trid=51712&t=ser",
+                userAgent = "TestUA",
+                referer = "https://toono.app/episode/sample-1x1/",
+                cookies = null,
+                headerProfile = BrowserDownloadManager.Companion.DownloadHeaderProfile(
+                    includeReferer = true,
+                    includeOrigin = false,
+                    includeCookies = false,
+                    useBrowserNavigationHeaders = true,
+                    crossHostRedirectRefererMode = com.example.downloads.CrossHostRedirectRefererMode.STRIP
+                )
+            )
+            val client = okhttp3.OkHttpClient.Builder()
+                .addNetworkInterceptor(com.example.downloads.DownloadHttpCompat.redirectCookieInterceptor)
+                .build()
+            client.newCall(req).execute().use { resp ->
+                assertEquals(200, resp.code)
+                assertEquals("MP4OK", resp.body?.string())
+            }
+            assertEquals("https://toono.app/episode/sample-1x1/", redirectorSawReferer.get())
+            org.junit.Assert.assertNull(cdnSawReferer.get())
+            assertEquals("none", cdnSawSecFetchSite.get())
+        } finally {
+            runCatching { redirectorServer.close() }
+            runCatching { cdnServer.close() }
+            runCatching { redirectorThread.join(1000L) }
+            runCatching { cdnThread.join(1000L) }
+        }
+    }
 }

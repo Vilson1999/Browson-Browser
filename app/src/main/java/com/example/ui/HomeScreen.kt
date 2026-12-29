@@ -199,7 +199,7 @@ fun HomeScreen(
     val isMaterialUi = appTheme.isMaterialDesignUi
     val effectiveIsIncognito = isIncognito || appTheme.isIncognito
     val hasAnyWallpaper = hasFullscreenWallpaper || wallpaperBitmap != null || effectiveIsIncognito
-    val wallpaperOverlayAlpha = if (hasAnyWallpaper) 0.7f else 1f
+    val wallpaperOverlayAlpha = HOME_ICON_TILE_BG_ALPHA
     val homeBgModifier = if (hasAnyWallpaper) {
         Modifier.background(Color.Transparent)
     } else {
@@ -901,6 +901,7 @@ fun HomeScreen(
 internal const val HOME_PILL_UNSELECTED_ALPHA = 0.50f
 internal const val HOME_PILL_SELECTED_ALPHA = 1f
 internal const val HOME_PILL_ICON_ALPHA = 1f
+internal const val HOME_ICON_TILE_BG_ALPHA = 0.30f
 internal const val HOME_ELEMENT_BLUR_ALPHA = 0.50f
 internal const val HOME_ELEMENT_BLUR_RADIUS_DP = 12f
 
@@ -936,6 +937,8 @@ private fun HomeThreePillMenuBar(
     modifier: Modifier = Modifier
 ) {
     val unselectedText = if (isDark) Color.White else Color.Black
+    val unselectedBaseBg = if (isDark) Color(0xFF141416) else Color.White
+    val unselectedPillColor = unselectedBaseBg.copy(alpha = HOME_PILL_UNSELECTED_ALPHA)
     val speedDialBaseBg = if (isDark) Color(0xFF3B1518) else Color(0xFFFFE4E6)
     val bookmarkBaseBg = if (isDark) Color(0xFF0E301C) else Color(0xFFDCFCE7)
     val recentBaseBg = if (isDark) Color(0xFF112640) else Color(0xFFDBEAFE)
@@ -953,7 +956,7 @@ private fun HomeThreePillMenuBar(
                     isSelected = selectedIndex == idx,
                     selectedTextColor = if (isDark) Color(0xFFFCA5A5) else Color(0xFF991B1B),
                     selectedPillColor = speedDialBaseBg.copy(alpha = HOME_PILL_SELECTED_ALPHA),
-                    unselectedBg = speedDialBaseBg.copy(alpha = HOME_PILL_UNSELECTED_ALPHA),
+                    unselectedBg = unselectedPillColor,
                     unselectedTextColor = unselectedText,
                     onClick = { onSelectIndex(idx) },
                     testTag = "pill_menu_speed_dial",
@@ -965,7 +968,7 @@ private fun HomeThreePillMenuBar(
                     isSelected = selectedIndex == idx,
                     selectedTextColor = if (isDark) Color(0xFF86EFAC) else Color(0xFF166534),
                     selectedPillColor = bookmarkBaseBg.copy(alpha = HOME_PILL_SELECTED_ALPHA),
-                    unselectedBg = bookmarkBaseBg.copy(alpha = HOME_PILL_UNSELECTED_ALPHA),
+                    unselectedBg = unselectedPillColor,
                     unselectedTextColor = unselectedText,
                     onClick = { onSelectIndex(idx) },
                     testTag = "pill_menu_bookmark",
@@ -977,7 +980,7 @@ private fun HomeThreePillMenuBar(
                     isSelected = selectedIndex == idx,
                     selectedTextColor = if (isDark) Color(0xFF93C5FD) else Color(0xFF1E40AF),
                     selectedPillColor = recentBaseBg.copy(alpha = HOME_PILL_SELECTED_ALPHA),
-                    unselectedBg = recentBaseBg.copy(alpha = HOME_PILL_UNSELECTED_ALPHA),
+                    unselectedBg = unselectedPillColor,
                     unselectedTextColor = unselectedText,
                     onClick = { onSelectIndex(idx) },
                     testTag = "pill_menu_recent",

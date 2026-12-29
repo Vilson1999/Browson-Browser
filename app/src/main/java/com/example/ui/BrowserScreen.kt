@@ -1055,6 +1055,25 @@ fun BrowserScreen(
                 return true
             }
 
+            override fun onEnqueueMediaDownload(
+                url: String,
+                userAgent: String,
+                contentDisposition: String?,
+                mimeType: String?,
+                contentLength: Long,
+                refererUrl: String?,
+                thumbnailUrl: String?
+            ): Boolean {
+                val mediaHandler = latestOnEnqueueMediaDownload
+                if (mediaHandler != null) {
+                    mediaHandler(url, userAgent, contentDisposition, mimeType, contentLength, refererUrl, thumbnailUrl)
+                    return true
+                }
+                val handler = latestOnEnqueueDownload ?: return false
+                handler(url, userAgent, contentDisposition, mimeType, contentLength)
+                return true
+            }
+
             override fun onEnqueueLocalFileDownload(
                 tempFilePath: String,
                 fileName: String,

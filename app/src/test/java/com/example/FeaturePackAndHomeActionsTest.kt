@@ -919,6 +919,18 @@ class FeaturePackAndHomeActionsTest {
         assertEquals("https://xanivsrc3.org/v1/a-master.m3u8?t=1", merged.first().url)
         assertEquals("https://xanime.app/title/92532/32060152-episode-16", merged.first().refererUrl)
 
+        // Even an un-flagged video blob (isMseBlob == false) is hidden once a real HTTP stream exists
+        val unflaggedBlob = SniffedMediaItem(
+            url = "blob:https://toono.app/unflagged-video-blob",
+            kind = SniffedMediaKind.VIDEO,
+            title = "Episode 1",
+            refererUrl = "https://toono.app/episode/1/",
+            isMseBlob = false
+        )
+        val mergedWithUnflaggedBlob = PageMediaSniffer.mergeMediaLists(listOf(unflaggedBlob), bridgeItems)
+        assertEquals(1, mergedWithUnflaggedBlob.size)
+        assertEquals("https://xanivsrc3.org/v1/a-master.m3u8?t=1", mergedWithUnflaggedBlob.first().url)
+
         // Single-variant media playlist parses duration fallback and AVERAGE-BANDWIDTH
         val singleVariant = """
             #EXTM3U

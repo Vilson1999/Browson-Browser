@@ -58,9 +58,13 @@ object HlsDownloader {
             hasCookies = !cookie.isNullOrBlank()
         )
         var profileIdx = 0
+        var transientAttempt = 0
         var lastError: Throwable? = null
-        val maxAttempts = 3
-        for (attempt in 0 until maxAttempts) {
+        val maxTransientAttempts = 3
+        var totalIterations = 0
+        val maxTotalIterations = profiles.size + maxTransientAttempts + 2
+        while (totalIterations < maxTotalIterations) {
+            totalIterations++
             currentCoroutineContext().ensureActive()
             if (!isStillActive()) throw CancellationException("Download paused or cancelled")
             val profile = profiles[profileIdx.coerceIn(0, profiles.lastIndex)]
@@ -93,16 +97,25 @@ object HlsDownloader {
                             profileIdx++
                             throw RetryProfileException("HTTP 403 retry with fallback profile")
                         }
-                        if (DownloadHttpCompat.isRetryableHttpCode(code) && attempt < maxAttempts - 1) {
+                        if (DownloadHttpCompat.isRetryableHttpCode(code) && transientAttempt < maxTransientAttempts) {
                             if (code == 502 || code == 504 || code in 520..526) {
                                 val http1Idx = profiles.indexOfFirst { it.forceHttp1 }
-                                if (http1Idx >= 0) profileIdx = http1Idx
+                                if (http1Idx >= 0 && http1Idx > profileIdx) {
+                                    profileIdx = http1Idx
+                                } else if (profileIdx < profiles.lastIndex) {
+                                    profileIdx++
+                                }
                             }
-                            throw RetryableHttpException(
-                                "HTTP $code for $url",
-                                DownloadHttpCompat.parseRetryAfterMillis(response.header("Retry-After"), maxMs = 2000L)
-                                    ?: if (attempt == 0) 250L else 600L
-                            )
+                            val backoff = DownloadHttpCompat.parseRetryAfterMillis(
+                                response.header("Retry-After"),
+                                maxMs = 3_000L
+                            ) ?: when (transientAttempt) {
+                                0 -> 450L
+                                1 -> 1_100L
+                                else -> 2_000L
+                            }
+                            transientAttempt++
+                            throw RetryableHttpException("HTTP $code for $url", backoff)
                         }
                         throw IOException("HTTP $code for $url")
                     }
@@ -133,13 +146,23 @@ object HlsDownloader {
                 lastError = IOException("HTTP 403 for $url")
             } catch (re: RetryableHttpException) {
                 lastError = re
-                if (attempt < maxAttempts - 1 && isStillActive()) {
+                if (isStillActive()) {
                     delay(re.delayMs)
                 }
             } catch (t: Throwable) {
                 lastError = t
-                if (attempt >= maxAttempts - 1 || !isStillActive()) throw t
-                delay(if (attempt == 0) 250L else 600L)
+                if (transientAttempt >= maxTransientAttempts || !isStillActive()) throw t
+                if (!profile.forceHttp1 && DownloadHttpCompat.shouldRetryWithHttp1OnFailure(t)) {
+                    val http1Idx = profiles.indexOfFirst { it.forceHttp1 }
+                    if (http1Idx >= 0 && http1Idx > profileIdx) profileIdx = http1Idx
+                }
+                val backoff = when (transientAttempt) {
+                    0 -> 450L
+                    1 -> 1_100L
+                    else -> 2_000L
+                }
+                transientAttempt++
+                delay(backoff)
             } finally {
                 watcher?.dispose()
                 unregisterCall(call)
