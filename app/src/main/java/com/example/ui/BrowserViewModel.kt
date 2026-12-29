@@ -110,6 +110,9 @@ class BrowserViewModel(
     private val previewBitmapCache = PreviewBitmapCache(maxBytes = MAX_TAB_PREVIEW_CACHE_BYTES)
     internal var clockMsProvider: () -> Long = { System.currentTimeMillis() }
     private val tabLastActiveAtMs = mutableMapOf<String, Long>()
+    private val tabUsageStats = mutableMapOf<String, TabWebViewPool.TabUsageMetrics>()
+    private var activeTabTrackedId: String? = null
+    private var activeTabSessionStartedAtMs: Long? = null
     private var tabFreezeTickerJob: Job? = null
     private var scrollPersistJob: Job? = null
     private var hasPendingScrollPersist: Boolean = false
@@ -511,6 +514,9 @@ class BrowserViewModel(
         downloadManager?.release()
         previewBitmapCache.clear()
         tabLastActiveAtMs.clear()
+        tabUsageStats.clear()
+        activeTabTrackedId = null
+        activeTabSessionStartedAtMs = null
         super.onCleared()
     }
 
@@ -556,22 +562,86 @@ class BrowserViewModel(
         val webTabIdSet = webTabIds.toSet()
 
         tabLastActiveAtMs.keys.retainAll(webTabIdSet)
+        tabUsageStats.keys.retainAll(webTabIdSet)
+
+        // Flush dwell time for the tab that was just active.
+        val trackedId = activeTabTrackedId
+        val sessionStart = activeTabSessionStartedAtMs
+        if (trackedId != null && sessionStart != null && trackedId in webTabIdSet && nowMs > sessionStart) {
+            val existing = tabUsageStats[trackedId]
+            if (existing != null) {
+                tabUsageStats[trackedId] = existing.copy(
+                    totalActiveMs = existing.totalActiveMs + (nowMs - sessionStart),
+                    lastActiveAtMs = nowMs
+                )
+            }
+            activeTabSessionStartedAtMs = if (trackedId == state.activeTabId && !state.showTabsSheet) nowMs else null
+        }
+
         if (previousActiveTabId != null &&
             previousActiveTabId != state.activeTabId &&
             previousActiveTabId in webTabIdSet
         ) {
             tabLastActiveAtMs[previousActiveTabId] = nowMs
+            tabUsageStats[previousActiveTabId]?.let { prev ->
+                tabUsageStats[previousActiveTabId] = prev.copy(lastActiveAtMs = nowMs)
+            }
         }
+        val newlyTrackedIds = webTabIds.filterTo(HashSet()) { it !in tabUsageStats }
+        val isActiveNewlyTracked = state.activeTabId in newlyTrackedIds
         webTabIds.forEach { id ->
             if (id !in tabLastActiveAtMs) {
                 tabLastActiveAtMs[id] = nowMs
             }
+            if (id !in tabUsageStats) {
+                tabUsageStats[id] = TabWebViewPool.TabUsageMetrics(
+                    tabId = id,
+                    openedAtMs = nowMs,
+                    lastActiveAtMs = nowMs,
+                    totalActiveMs = 0L,
+                    activationCount = 1
+                )
+            }
         }
+        val isActiveBecomingFocused = !state.showTabsSheet &&
+            state.activeTabId in webTabIdSet &&
+            (trackedId != state.activeTabId || activeTabSessionStartedAtMs == null)
+        var bumpedActiveTab = false
         if (!state.showTabsSheet && state.activeTabId in webTabIdSet) {
             tabLastActiveAtMs[state.activeTabId] = nowMs
+            val currentMetrics = tabUsageStats[state.activeTabId]
+            if (currentMetrics != null) {
+                val shouldBumpRevisit = !isActiveNewlyTracked && isActiveBecomingFocused &&
+                    (previousActiveTabId != null || (trackedId != null && trackedId != state.activeTabId))
+                bumpedActiveTab = shouldBumpRevisit
+                tabUsageStats[state.activeTabId] = currentMetrics.copy(
+                    lastActiveAtMs = nowMs,
+                    activationCount = if (shouldBumpRevisit) currentMetrics.activationCount + 1 else currentMetrics.activationCount
+                )
+            }
+            activeTabTrackedId = state.activeTabId
+            activeTabSessionStartedAtMs = nowMs
+        } else if (state.showTabsSheet) {
+            activeTabSessionStartedAtMs = null
         }
-        if (unfreezeTabId != null && unfreezeTabId in webTabIdSet) {
+        if (unfreezeTabId != null &&
+            unfreezeTabId in webTabIdSet &&
+            unfreezeTabId !in newlyTrackedIds &&
+            !(unfreezeTabId == state.activeTabId && bumpedActiveTab)
+        ) {
             tabLastActiveAtMs[unfreezeTabId] = nowMs
+            val wasInactiveOrFrozen = unfreezeTabId in state.frozenTabIds ||
+                unfreezeTabId in state.stoppedTabIds ||
+                unfreezeTabId in state.manualFrozenTabIds ||
+                unfreezeTabId in state.timedFrozenTabIds
+            if (wasInactiveOrFrozen) {
+                tabUsageStats[unfreezeTabId]?.let { metrics ->
+                    tabUsageStats[unfreezeTabId] = metrics.copy(
+                        lastActiveAtMs = nowMs,
+                        activationCount = metrics.activationCount + 1
+                    )
+                }
+            }
         }
 
         val nextOrder = if (bumpedTabId != null && bumpedTabId in allTabIds) {
@@ -593,6 +663,7 @@ class BrowserViewModel(
             emptySet()
         }
 
+        val usageSnapshot = tabUsageStats.toMap()
         val plan = TabWebViewPool.computeTabControlPolicy(
             allWebTabIds = webTabIds,
             activeTabId = state.activeTabId,
@@ -602,7 +673,9 @@ class BrowserViewModel(
             runningTabLimitCount = state.runningTabLimitCount,
             forcedFrozenTabIds = prunedManual + prunedTimed,
             allowFreezeActiveTab = state.showTabsSheet,
-            uiDesignTier = state.uiDesignTier
+            uiDesignTier = state.uiDesignTier,
+            tabUsageById = usageSnapshot,
+            nowMs = nowMs
         )
         val effectiveStopped = plan.stoppedTabIds - keepAliveIds
         val effectiveFrozen = (plan.frozenTabIds - keepAliveIds) - effectiveStopped
@@ -611,7 +684,8 @@ class BrowserViewModel(
             manualFrozenTabIds = prunedManual,
             timedFrozenTabIds = prunedTimed,
             frozenTabIds = effectiveFrozen,
-            stoppedTabIds = effectiveStopped
+            stoppedTabIds = effectiveStopped,
+            tabUsageStats = usageSnapshot
         )
     }
 
@@ -6659,36 +6733,54 @@ class BrowserViewModel(
 
     fun evaluateTimedTabFreeze(nowMs: Long = clockMsProvider()) {
         _uiState.update { state ->
-            if (!state.tabFreezeEnabled) {
+            val expiredIds = if (state.tabFreezeEnabled) {
+                val timeoutMs = state.tabFreezeTimeoutMinutes.coerceIn(
+                    TabWebViewPool.MIN_TAB_FREEZE_MINUTES,
+                    TabWebViewPool.MAX_TAB_FREEZE_MINUTES
+                ) * 60_000L
+                val keepAliveIds = computeKeepAliveBackgroundMediaTabIds(state)
+                val allTabs = state.tabs + state.incognitoTabs
+                allTabs
+                    .asSequence()
+                    .filter { !it.isHome && it.url.isNotBlank() && it.id != state.activeTabId && it.id !in keepAliveIds }
+                    .filter { tab ->
+                        val leftAt = tabLastActiveAtMs[tab.id] ?: nowMs.also { tabLastActiveAtMs[tab.id] = it }
+                        (nowMs - leftAt) >= timeoutMs
+                    }
+                    .map { it.id }
+                    .toSet()
+            } else {
+                emptySet()
+            }
+
+            if (!state.tabFreezeEnabled && !state.smartTabControlEnabled) {
                 if (state.timedFrozenTabIds.isEmpty()) return@update state
                 return@update recomputeTabPolicy(
                     state.copy(timedFrozenTabIds = emptySet()),
                     nowMs = nowMs
                 )
             }
-            val timeoutMs = state.tabFreezeTimeoutMinutes.coerceIn(
-                TabWebViewPool.MIN_TAB_FREEZE_MINUTES,
-                TabWebViewPool.MAX_TAB_FREEZE_MINUTES
-            ) * 60_000L
-            val keepAliveIds = computeKeepAliveBackgroundMediaTabIds(state)
-            val allTabs = state.tabs + state.incognitoTabs
-            val expiredIds = allTabs
-                .asSequence()
-                .filter { !it.isHome && it.url.isNotBlank() && it.id != state.activeTabId && it.id !in keepAliveIds }
-                .filter { tab ->
-                    val leftAt = tabLastActiveAtMs[tab.id] ?: nowMs.also { tabLastActiveAtMs[tab.id] = it }
-                    (nowMs - leftAt) >= timeoutMs
-                }
-                .map { it.id }
-                .toSet()
 
-            if (expiredIds == state.timedFrozenTabIds && state.timedFrozenTabIds.all { it in state.frozenTabIds }) {
+            if (!state.smartTabControlEnabled &&
+                expiredIds == state.timedFrozenTabIds &&
+                state.timedFrozenTabIds.all { it in state.frozenTabIds }
+            ) {
                 return@update state
             }
-            recomputeTabPolicy(
+
+            val updated = recomputeTabPolicy(
                 state = state.copy(timedFrozenTabIds = expiredIds),
                 nowMs = nowMs
             )
+            // Avoid emitting redundant UI state snapshots on idle ticks when policy sets didn't change
+            if (updated.frozenTabIds == state.frozenTabIds &&
+                updated.stoppedTabIds == state.stoppedTabIds &&
+                updated.timedFrozenTabIds == state.timedFrozenTabIds
+            ) {
+                state
+            } else {
+                updated
+            }
         }
     }
 
@@ -6704,7 +6796,7 @@ class BrowserViewModel(
             }
         } else {
             exitShutdownDone = false
-            if (_uiState.value.tabFreezeEnabled) {
+            if (_uiState.value.tabFreezeEnabled || _uiState.value.smartTabControlEnabled) {
                 evaluateTimedTabFreeze(clockMsProvider())
             }
             syncTabFreezeTicker()
@@ -6713,7 +6805,8 @@ class BrowserViewModel(
 
     private fun syncTabFreezeTicker() {
         tabFreezeTickerJob?.cancel()
-        if (!_uiState.value.tabFreezeEnabled || !isAppInForeground) {
+        val state = _uiState.value
+        if ((!state.tabFreezeEnabled && !state.smartTabControlEnabled) || !isAppInForeground) {
             tabFreezeTickerJob = null
             return
         }

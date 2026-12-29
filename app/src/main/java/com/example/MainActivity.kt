@@ -629,7 +629,9 @@ class MainActivity : FragmentActivity() {
                 uiState.timedFrozenTabIds,
                 uiState.showTabsSheet,
                 isSecondaryScreenOpen,
-                keepAliveTabIds
+                keepAliveTabIds,
+                uiState.frozenTabIds,
+                uiState.stoppedTabIds
             ) {
                 val forcedFrozen = uiState.manualFrozenTabIds + uiState.timedFrozenTabIds
                 val frozenIds = tabWebViewPool.applyTabControlPolicy(
@@ -645,7 +647,8 @@ class MainActivity : FragmentActivity() {
                     allowFreezeActiveTab = uiState.showTabsSheet,
                     deferBackgroundPause = true,
                     keepAliveTabIds = keepAliveTabIds,
-                    uiDesignTier = uiState.uiDesignTier
+                    uiDesignTier = uiState.uiDesignTier,
+                    tabUsageById = uiState.tabUsageStats
                 )
                 viewModel.updateFrozenTabIds(
                     frozenIds = frozenIds,

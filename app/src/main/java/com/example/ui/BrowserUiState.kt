@@ -311,6 +311,7 @@ data class BrowserUiState(
     val recentTabOrder: List<String> = listOf("tab-1"),
     val frozenTabIds: Set<String> = emptySet(),
     val stoppedTabIds: Set<String> = emptySet(),
+    val tabUsageStats: Map<String, TabWebViewPool.TabUsageMetrics> = emptyMap(),
     val smartCacheEnabled: Boolean = true,
     val clearUnnecessaryCacheOnExit: Boolean = true,
     val clearDataOnExitSelection: ClearDataSelection = ClearDataSelection.NONE,

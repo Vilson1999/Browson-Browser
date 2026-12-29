@@ -156,10 +156,10 @@ class PerformanceOptimizationUnitTest {
             uiDesignTier = com.example.model.UiDesignTier.NORMAL
         )
         assertTrue(planNormal6.activeTabIds.contains("tab-6"))
-        assertEquals(4, planNormal6.activeTabIds.size)
-        assertEquals(2, planNormal6.frozenTabIds.size)
+        assertEquals(3, planNormal6.activeTabIds.size)
+        assertEquals(3, planNormal6.frozenTabIds.size)
         assertEquals(0, planNormal6.stoppedTabIds.size)
-        assertEquals(7, planNormal6.maxLivePoolSize)
+        assertEquals(6, planNormal6.maxLivePoolSize)
 
         val ids12 = (1..12).map { "tab-$it" }
         val planSmooth12 = TabWebViewPool.computeTabControlPolicy(
@@ -227,10 +227,35 @@ class PerformanceOptimizationUnitTest {
     @Test
     fun `smart tab limit maps each ui tier to expected running tab count`() {
         assertEquals(2, TabWebViewPool.computeSmartTabLimit(totalWebTabs = 8, uiDesignTier = com.example.model.UiDesignTier.LITE))
-        assertEquals(3, TabWebViewPool.computeSmartTabLimit(totalWebTabs = 8, uiDesignTier = com.example.model.UiDesignTier.LITE_BALANCE))
-        assertEquals(4, TabWebViewPool.computeSmartTabLimit(totalWebTabs = 8, uiDesignTier = com.example.model.UiDesignTier.NORMAL))
-        assertEquals(5, TabWebViewPool.computeSmartTabLimit(totalWebTabs = 8, uiDesignTier = com.example.model.UiDesignTier.HIGH_BALANCE))
-        assertEquals(6, TabWebViewPool.computeSmartTabLimit(totalWebTabs = 8, uiDesignTier = com.example.model.UiDesignTier.HIGH))
+        assertEquals(2, TabWebViewPool.computeSmartTabLimit(totalWebTabs = 8, uiDesignTier = com.example.model.UiDesignTier.LITE_BALANCE))
+        assertEquals(3, TabWebViewPool.computeSmartTabLimit(totalWebTabs = 8, uiDesignTier = com.example.model.UiDesignTier.NORMAL))
+        assertEquals(4, TabWebViewPool.computeSmartTabLimit(totalWebTabs = 8, uiDesignTier = com.example.model.UiDesignTier.HIGH_BALANCE))
+        assertEquals(5, TabWebViewPool.computeSmartTabLimit(totalWebTabs = 8, uiDesignTier = com.example.model.UiDesignTier.HIGH))
+
+        val smooth = TabWebViewPool.smartTabLimitsForTier(com.example.model.UiDesignTier.LITE)
+        assertEquals(1, smooth.maxBackgroundRunningTabs)
+        assertEquals(1, smooth.maxFrozenTabs)
+        assertEquals(3, smooth.maxKeptTabs)
+
+        val lite = TabWebViewPool.smartTabLimitsForTier(com.example.model.UiDesignTier.LITE_BALANCE)
+        assertEquals(1, lite.maxBackgroundRunningTabs)
+        assertEquals(2, lite.maxFrozenTabs)
+        assertEquals(4, lite.maxKeptTabs)
+
+        val normal = TabWebViewPool.smartTabLimitsForTier(com.example.model.UiDesignTier.NORMAL)
+        assertEquals(2, normal.maxBackgroundRunningTabs)
+        assertEquals(3, normal.maxFrozenTabs)
+        assertEquals(6, normal.maxKeptTabs)
+
+        val balance = TabWebViewPool.smartTabLimitsForTier(com.example.model.UiDesignTier.HIGH_BALANCE)
+        assertEquals(3, balance.maxBackgroundRunningTabs)
+        assertEquals(3, balance.maxFrozenTabs)
+        assertEquals(7, balance.maxKeptTabs)
+
+        val high = TabWebViewPool.smartTabLimitsForTier(com.example.model.UiDesignTier.HIGH)
+        assertEquals(4, high.maxBackgroundRunningTabs)
+        assertEquals(4, high.maxFrozenTabs)
+        assertEquals(9, high.maxKeptTabs)
     }
 
     @Test

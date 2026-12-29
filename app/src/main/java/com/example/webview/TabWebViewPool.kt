@@ -448,7 +448,9 @@ class TabWebViewPool(
         allowFreezeActiveTab: Boolean = false,
         deferBackgroundPause: Boolean = false,
         keepAliveTabIds: Set<String> = emptySet(),
-        uiDesignTier: UiDesignTier = UiDesignTier.NORMAL
+        uiDesignTier: UiDesignTier = UiDesignTier.NORMAL,
+        tabUsageById: Map<String, TabUsageMetrics> = emptyMap(),
+        nowMs: Long = System.currentTimeMillis()
     ): Set<String> {
         val gen = ++policyGeneration
         pendingBackgroundPolicyRunnable?.let { mainHandlerOrNull()?.removeCallbacks(it) }
@@ -465,7 +467,9 @@ class TabWebViewPool(
             runningTabLimitCount = runningTabLimitCount,
             forcedFrozenTabIds = effectiveForcedFrozen,
             allowFreezeActiveTab = allowFreezeActiveTab,
-            uiDesignTier = uiDesignTier
+            uiDesignTier = uiDesignTier,
+            tabUsageById = tabUsageById,
+            nowMs = nowMs
         )
         val effectiveStopped = plan.stoppedTabIds - effectiveKeepAliveIds - setOfNotNull(activeTabId)
         val effectiveFrozen = (plan.frozenTabIds - effectiveKeepAliveIds) - effectiveStopped
@@ -930,6 +934,33 @@ class TabWebViewPool(
         }
     }
 
+    data class TabUsageMetrics(
+        val tabId: String,
+        val openedAtMs: Long,
+        val lastActiveAtMs: Long,
+        val totalActiveMs: Long = 0L,
+        val activationCount: Int = 1
+    ) {
+        val isActivelyReused: Boolean
+            get() = activationCount >= 3 || totalActiveMs >= 5L * 60_000L
+
+        val isBriefGlance: Boolean
+            get() = activationCount <= 1 && totalActiveMs < 30_000L
+    }
+
+    data class SmartTabLifecycleThresholds(
+        val forgetFreezeIdleMs: Long,
+        val forgetStopIdleMs: Long
+    )
+
+    data class SmartTabTierLimits(
+        val maxBackgroundRunningTabs: Int,
+        val maxFrozenTabs: Int
+    ) {
+        val maxRunningTabs: Int get() = 1 + maxBackgroundRunningTabs
+        val maxKeptTabs: Int get() = maxRunningTabs + maxFrozenTabs
+    }
+
     companion object {
         private const val POWER_STATE_ACTIVE_FOREGROUND = 0
         private const val POWER_STATE_ACTIVE_BOUND = 1
@@ -963,21 +994,63 @@ class TabWebViewPool(
             }
         }
 
-        data class SmartTabTierLimits(
-            val maxBackgroundRunningTabs: Int,
-            val maxFrozenTabs: Int
-        ) {
-            val maxRunningTabs: Int get() = 1 + maxBackgroundRunningTabs
-            val maxKeptTabs: Int get() = maxRunningTabs + maxFrozenTabs
+        fun smartTabThresholdsForRam(deviceRamGib: Float = detectedDeviceRamGib): SmartTabLifecycleThresholds = when {
+            deviceRamGib < 3.0f -> SmartTabLifecycleThresholds(
+                forgetFreezeIdleMs = 3L * 60_000L,
+                forgetStopIdleMs = 10L * 60_000L
+            )
+            deviceRamGib < 6.0f -> SmartTabLifecycleThresholds(
+                forgetFreezeIdleMs = 8L * 60_000L,
+                forgetStopIdleMs = 25L * 60_000L
+            )
+            else -> SmartTabLifecycleThresholds(
+                forgetFreezeIdleMs = 15L * 60_000L,
+                forgetStopIdleMs = 45L * 60_000L
+            )
         }
 
-        fun smartTabLimitsForTier(uiDesignTier: UiDesignTier): SmartTabTierLimits {
-            return when (uiDesignTier) {
+        fun computeTabEngagementScore(
+            metrics: TabUsageMetrics,
+            mruIndex: Int,
+            nowMs: Long
+        ): Double {
+            val idleMinutes = ((nowMs - metrics.lastActiveAtMs).coerceAtLeast(0L)) / 60_000.0
+            val activeMinutes = metrics.totalActiveMs.coerceAtLeast(0L) / 60_000.0
+            val revisitBonus = kotlin.math.ln(metrics.activationCount.coerceAtLeast(1).toDouble() + 1.0) * 35.0
+            val durationBonus = kotlin.math.ln(activeMinutes + 1.0) * 25.0
+            val recencyBonus = 100.0 / (1.0 + idleMinutes / 5.0)
+            val mruBonus = (20.0 - mruIndex * 3.0).coerceAtLeast(0.0)
+            val forgetPenalty = if (idleMinutes >= 5.0) {
+                val basePenalty = (idleMinutes - 5.0) * 1.5
+                if (metrics.isBriefGlance) basePenalty * 2.0 else basePenalty
+            } else {
+                0.0
+            }
+            return revisitBonus + durationBonus + recencyBonus + mruBonus - forgetPenalty
+        }
+
+        fun smartTabLimitsForTier(
+            uiDesignTier: UiDesignTier,
+            deviceRamGib: Float = detectedDeviceRamGib
+        ): SmartTabTierLimits {
+            val base = when (uiDesignTier) {
                 UiDesignTier.LITE -> SmartTabTierLimits(maxBackgroundRunningTabs = 1, maxFrozenTabs = 1)
-                UiDesignTier.LITE_BALANCE -> SmartTabTierLimits(maxBackgroundRunningTabs = 2, maxFrozenTabs = 2)
-                UiDesignTier.NORMAL -> SmartTabTierLimits(maxBackgroundRunningTabs = 3, maxFrozenTabs = 3)
-                UiDesignTier.HIGH_BALANCE -> SmartTabTierLimits(maxBackgroundRunningTabs = 4, maxFrozenTabs = 4)
-                UiDesignTier.HIGH -> SmartTabTierLimits(maxBackgroundRunningTabs = 5, maxFrozenTabs = 5)
+                UiDesignTier.LITE_BALANCE -> SmartTabTierLimits(maxBackgroundRunningTabs = 1, maxFrozenTabs = 2)
+                UiDesignTier.NORMAL -> SmartTabTierLimits(maxBackgroundRunningTabs = 2, maxFrozenTabs = 3)
+                UiDesignTier.HIGH_BALANCE -> SmartTabTierLimits(maxBackgroundRunningTabs = 3, maxFrozenTabs = 3)
+                UiDesignTier.HIGH -> SmartTabTierLimits(maxBackgroundRunningTabs = 4, maxFrozenTabs = 4)
+            }
+            // Tighten limits only under low device RAM so normal/flagship RAM keeps exact UI design tier caps.
+            return when {
+                deviceRamGib < 2.0f -> SmartTabTierLimits(
+                    maxBackgroundRunningTabs = 0,
+                    maxFrozenTabs = 1
+                )
+                deviceRamGib < 3.0f -> SmartTabTierLimits(
+                    maxBackgroundRunningTabs = (base.maxBackgroundRunningTabs - 1).coerceAtLeast(if (base.maxBackgroundRunningTabs > 0) 1 else 0),
+                    maxFrozenTabs = (base.maxFrozenTabs - 1).coerceAtLeast(1)
+                )
+                else -> base
             }
         }
 
@@ -986,7 +1059,7 @@ class TabWebViewPool(
             deviceRamGib: Float = detectedDeviceRamGib,
             uiDesignTier: UiDesignTier = UiDesignTier.NORMAL
         ): Int {
-            return smartTabLimitsForTier(uiDesignTier).maxRunningTabs
+            return smartTabLimitsForTier(uiDesignTier, deviceRamGib).maxRunningTabs
         }
 
         fun computeTabControlPolicy(
@@ -999,14 +1072,16 @@ class TabWebViewPool(
             forcedFrozenTabIds: Set<String> = emptySet(),
             allowFreezeActiveTab: Boolean = false,
             deviceRamGib: Float = detectedDeviceRamGib,
-            uiDesignTier: UiDesignTier = UiDesignTier.NORMAL
+            uiDesignTier: UiDesignTier = UiDesignTier.NORMAL,
+            tabUsageById: Map<String, TabUsageMetrics> = emptyMap(),
+            nowMs: Long = System.currentTimeMillis()
         ): TabControlPolicyPlan {
             val distinctWebIds = allWebTabIds.distinct()
             val webSet = distinctWebIds.toSet()
             val validForcedFrozen = forcedFrozenTabIds.filter { id ->
                 id in webSet && (allowFreezeActiveTab || id != activeTabId)
             }.toSet()
-            val prioritized = buildList {
+            val mruPrioritized = buildList {
                 if (activeTabId != null && activeTabId in webSet && activeTabId !in validForcedFrozen) {
                     add(activeTabId)
                 }
@@ -1026,8 +1101,8 @@ class TabWebViewPool(
             val clampedRunningLimit = runningTabLimitCount.coerceIn(MIN_RUNNING_TABS, MAX_RUNNING_TABS)
 
             if (runningTabLimitEnabled) {
-                val activeTabIds = prioritized.take(clampedRunningLimit).toSet()
-                val frozenTabIds = validForcedFrozen + prioritized.drop(clampedRunningLimit)
+                val activeTabIds = mruPrioritized.take(clampedRunningLimit).toSet()
+                val frozenTabIds = validForcedFrozen + mruPrioritized.drop(clampedRunningLimit)
                 return TabControlPolicyPlan(
                     activeTabIds = activeTabIds,
                     frozenTabIds = frozenTabIds,
@@ -1037,21 +1112,71 @@ class TabWebViewPool(
             }
 
             if (smartTabControlEnabled) {
-                val limits = smartTabLimitsForTier(uiDesignTier)
-                val activeTabIds = prioritized.take(limits.maxRunningTabs).toSet()
-                val keptFrozenTabIds = prioritized.drop(limits.maxRunningTabs).take(limits.maxFrozenTabs).toSet()
-                val stoppedTabIds = prioritized.drop(limits.maxKeptTabs).toSet()
+                val limits = smartTabLimitsForTier(uiDesignTier, deviceRamGib)
+                val thresholds = smartTabThresholdsForRam(deviceRamGib)
+                val activeHead = if (activeTabId != null && activeTabId in webSet && activeTabId !in validForcedFrozen) {
+                    listOf(activeTabId)
+                } else {
+                    emptyList()
+                }
+                val backgroundCandidates = mruPrioritized.filter { it != activeTabId }
+                val rankedBackground = if (tabUsageById.isEmpty()) {
+                    backgroundCandidates
+                } else {
+                    backgroundCandidates.withIndex().sortedByDescending { (idx, id) ->
+                        val metrics = tabUsageById[id]
+                        if (metrics != null) {
+                            computeTabEngagementScore(metrics, mruIndex = idx + 1, nowMs = nowMs)
+                        } else {
+                            // Unrecorded tabs fall back cleanly to MRU ordering
+                            100.0 / (1.0 + idx)
+                        }
+                    }.map { it.value }
+                }
+
+                // Separate forgotten tabs (idle beyond RAM-scaled stop/freeze thresholds).
+                val autoStoppedIds = LinkedHashSet<String>()
+                val autoFrozenIds = LinkedHashSet<String>()
+                if (tabUsageById.isNotEmpty()) {
+                    rankedBackground.forEach { id ->
+                        val metrics = tabUsageById[id] ?: return@forEach
+                        val idleMs = (nowMs - metrics.lastActiveAtMs).coerceAtLeast(0L)
+                        val graceMultiplier = if (metrics.isActivelyReused) 1.5 else 1.0
+                        val freezeCutoff = (thresholds.forgetFreezeIdleMs * graceMultiplier).toLong()
+                        val stopCutoff = (thresholds.forgetStopIdleMs * graceMultiplier).toLong()
+                        when {
+                            idleMs >= stopCutoff -> autoStoppedIds.add(id)
+                            idleMs >= freezeCutoff -> autoFrozenIds.add(id)
+                        }
+                    }
+                }
+
+                val activeEligible = activeHead + rankedBackground.filter { it !in autoStoppedIds && it !in autoFrozenIds }
+                val activeTabIds = activeEligible.take(limits.maxRunningTabs).toSet()
+                val overflowActive = activeEligible.drop(limits.maxRunningTabs)
+
+                val frozenCandidates = buildList {
+                    addAll(overflowActive)
+                    rankedBackground.forEach { id ->
+                        if (id in autoFrozenIds && id !in this) add(id)
+                    }
+                }
+                val keptFrozenTabIds = frozenCandidates.take(limits.maxFrozenTabs).toSet()
+                val overflowStoppedTabIds = frozenCandidates.drop(limits.maxFrozenTabs).toSet()
+                val stoppedTabIds = autoStoppedIds + overflowStoppedTabIds
+                val finalFrozenTabIds = (validForcedFrozen + keptFrozenTabIds) - stoppedTabIds
+
                 return TabControlPolicyPlan(
                     activeTabIds = activeTabIds,
-                    frozenTabIds = validForcedFrozen + keptFrozenTabIds,
+                    frozenTabIds = finalFrozenTabIds,
                     maxLivePoolSize = limits.maxKeptTabs,
                     stoppedTabIds = stoppedTabIds
                 )
             }
 
             val allowedActiveCount = totalWebTabs.coerceAtLeast(1)
-            val activeTabIds = prioritized.take(allowedActiveCount).toSet()
-            val frozenTabIds = validForcedFrozen + prioritized.drop(allowedActiveCount)
+            val activeTabIds = mruPrioritized.take(allowedActiveCount).toSet()
+            val frozenTabIds = validForcedFrozen + mruPrioritized.drop(allowedActiveCount)
             return TabControlPolicyPlan(
                 activeTabIds = activeTabIds,
                 frozenTabIds = frozenTabIds,
