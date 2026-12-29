@@ -487,6 +487,13 @@ class BrowserViewModel(
                     }
             }
             launch {
+                dlMgr.liveRecordingIdsFlow
+                    .catch { }
+                    .collect { liveIds ->
+                        _uiState.update { it.copy(liveRecordingIds = liveIds) }
+                    }
+            }
+            launch {
                 dlMgr.perFileSpeedLimitsFlow
                     .catch { }
                     .collect { limits ->
@@ -1996,6 +2003,11 @@ class BrowserViewModel(
                 ids.forEach { downloadRepository?.deleteById(it) }
             }
         }
+    }
+
+    fun stopAndSaveLiveDownload(id: String) {
+        val mgr = downloadManager ?: return
+        viewModelScope.launch(Dispatchers.IO) { mgr.stopAndSaveLiveDownload(id) }
     }
 
     fun pauseOrResumeDownload(id: String) {

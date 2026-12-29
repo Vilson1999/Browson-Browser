@@ -168,6 +168,7 @@ class BrowserDownloadManager(
         val id: String,
         val token: String = UUID.randomUUID().toString(),
         val cancelledByControl: AtomicBoolean = AtomicBoolean(false),
+        val stopAndSaveLive: AtomicBoolean = AtomicBoolean(false),
         val activeCall: AtomicReference<Call?> = AtomicReference(null),
         val activeResponse: AtomicReference<Response?> = AtomicReference(null),
         val activeCalls: MutableSet<Call> = ConcurrentHashMap.newKeySet(),
@@ -228,6 +229,8 @@ class BrowserDownloadManager(
     private val waitForWifiIds: MutableSet<String> = ConcurrentHashMap.newKeySet<String>()
     private val _turtleModeDownloadIdsFlow = kotlinx.coroutines.flow.MutableStateFlow<Set<String>>(emptySet())
     val turtleModeDownloadIdsFlow: kotlinx.coroutines.flow.StateFlow<Set<String>> = _turtleModeDownloadIdsFlow
+    private val _liveRecordingIdsFlow = kotlinx.coroutines.flow.MutableStateFlow<Set<String>>(emptySet())
+    val liveRecordingIdsFlow: kotlinx.coroutines.flow.StateFlow<Set<String>> = _liveRecordingIdsFlow
     private val _turtleExcludedDownloadIdsFlow = kotlinx.coroutines.flow.MutableStateFlow<Set<String>>(emptySet())
     val turtleExcludedDownloadIdsFlow: kotlinx.coroutines.flow.StateFlow<Set<String>> = _turtleExcludedDownloadIdsFlow
     private val _waitForWifiDownloadIdsFlow = kotlinx.coroutines.flow.MutableStateFlow<Set<String>>(emptySet())
@@ -2517,6 +2520,7 @@ class BrowserDownloadManager(
             stageLabel = "hlsStart",
             audioOnly = isAudioOnly
         ) { currentItem, workDir, muxedTempMp4, reportProgress ->
+            val subtitleTempFile = if (!isAudioOnly) File(workDir, "subtitles.vtt") else null
             try {
                 hlsDownloader.downloadAndConvertToMp4(
                     playlistUrl = playlistUrlOverride,
@@ -2534,6 +2538,15 @@ class BrowserDownloadManager(
                         streamChoice.selectedAudioOption.label
                     },
                     audioOnly = isAudioOnly,
+                    subtitleOutputFile = subtitleTempFile,
+                    shouldStopLive = { handle.stopAndSaveLive.get() },
+                    onLiveRecordingStateChanged = { recording ->
+                        _liveRecordingIdsFlow.value = if (recording) {
+                            _liveRecordingIdsFlow.value + initialItem.id
+                        } else {
+                            _liveRecordingIdsFlow.value - initialItem.id
+                        }
+                    },
                     onThrottleBytes = { bytes -> acquireDownloadBandwidth(initialItem.id, bytes) },
                     onProgress = reportProgress
                 )
@@ -2812,6 +2825,7 @@ class BrowserDownloadManager(
         val resolvedDest = destination ?: resolveDestination(initialItem.id)
         val workDir = hlsWorkDirFor(downloadsDir, initialItem.id).apply { mkdirs() }
         val muxedTempMp4 = File(workDir, "muxed_output.$targetExt")
+        var cleanupWorkDir = false
 
         try {
             val directDest = prepareDirectDestination(
@@ -2893,6 +2907,17 @@ class BrowserDownloadManager(
                 runCatching { result.outputFile.delete() }
             }
 
+            // Copy extracted sidecar WebVTT subtitles next to the saved MP4 when present.
+            val sidecarVtt = File(workDir, "subtitles.vtt")
+            if (sidecarVtt.exists() && sidecarVtt.length() > 0L) {
+                runCatching {
+                    val baseName = directDest.resolvedName.substringBeforeLast('.')
+                    val targetParent = directDest.fallbackFile?.parentFile ?: downloadsDir
+                    if (!targetParent.exists()) targetParent.mkdirs()
+                    sidecarVtt.copyTo(File(targetParent, "$baseName.vtt"), overwrite = true)
+                }
+            }
+
             finalizeDirectDownload(
                 handle = handle,
                 currentItem = currentItem,
@@ -2902,8 +2927,12 @@ class BrowserDownloadManager(
                 resolvedTotalBytes = result.outputBytes,
                 downloaded = result.outputBytes
             )
+            cleanupWorkDir = true
         } finally {
-            runCatching { workDir.deleteRecursively() }
+            _liveRecordingIdsFlow.value = _liveRecordingIdsFlow.value - initialItem.id
+            if (cleanupWorkDir) {
+                runCatching { workDir.deleteRecursively() }
+            }
         }
     }
 
@@ -3596,6 +3625,16 @@ class BrowserDownloadManager(
 
     suspend fun pauseOrResume(item: DownloadItem) {
         pauseOrResumeById(item.id, item)
+    }
+
+    /**
+     * Signals an active live HLS recording to stop polling and finalize a playable MP4
+     * without aborting the muxer.
+     */
+    suspend fun stopAndSaveLiveDownload(downloadId: String) {
+        val handle = synchronized(jobLock) { activeHandles[downloadId] } ?: return
+        handle.stopAndSaveLive.set(true)
+        _liveRecordingIdsFlow.value = _liveRecordingIdsFlow.value - downloadId
     }
 
     suspend fun pauseOrResumeById(downloadId: String, fallbackItem: DownloadItem? = null) {

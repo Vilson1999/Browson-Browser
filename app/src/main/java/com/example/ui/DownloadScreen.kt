@@ -8,6 +8,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -90,6 +91,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -118,6 +120,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.example.R
 import com.example.downloads.BrowserDownloadManager
+import com.example.model.DownloadKind
 import com.example.model.DownloadCategory
 import com.example.model.DownloadItem
 import com.example.model.DownloadStatus
@@ -154,6 +157,8 @@ fun DownloadScreen(
     turtleModeDownloadIds: Set<String> = emptySet(),
     turtleExcludedDownloadIds: Set<String> = emptySet(),
     waitForWifiDownloadIds: Set<String> = emptySet(),
+    liveRecordingIds: Set<String> = emptySet(),
+    onStopAndSaveLive: (String) -> Unit = {},
     downloadSpeedLimitKbps: Int = BrowserDownloadManager.UNLIMITED_SPEED_LIMIT_KBPS,
     perFileSpeedLimitsKbps: Map<String, Int> = emptyMap(),
     onToggleDownloadTurtleMode: (String, Boolean) -> Unit = { _, _ -> },
@@ -166,6 +171,7 @@ fun DownloadScreen(
     val context = LocalContext.current
     var showOverflowMenu by remember { mutableStateOf(false) }
     var selectedCategory by remember { mutableStateOf<DownloadCategory?>(null) }
+    var selectedKind by remember { mutableStateOf<DownloadKind?>(null) }
     var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var pendingUndo by remember { mutableStateOf<PendingDownloadUndo?>(null) }
     var pendingUndoSeq by remember { mutableIntStateOf(0) }
@@ -225,8 +231,15 @@ fun DownloadScreen(
     val existingCategories = remember(visibleDownloadItems) {
         DownloadCategory.values().filter { it != DownloadCategory.ALL && visibleDownloadItems.any { item -> matchesCategory(item, it) } }
     }
-    val filteredItems = remember(visibleDownloadItems, selectedCategory, searchQuery, sortOrder) {
-        val byCategory = selectedCategory?.let { cat -> visibleDownloadItems.filter { matchesCategory(it, cat) } } ?: visibleDownloadItems
+    val hasStreamItems = remember(visibleDownloadItems) {
+        visibleDownloadItems.any { it.kind == DownloadKind.STREAM }
+    }
+    val hasNormalItems = remember(visibleDownloadItems) {
+        visibleDownloadItems.any { it.kind == DownloadKind.NORMAL }
+    }
+    val filteredItems = remember(visibleDownloadItems, selectedCategory, selectedKind, searchQuery, sortOrder) {
+        val byKind = selectedKind?.let { kind -> visibleDownloadItems.filter { it.kind == kind } } ?: visibleDownloadItems
+        val byCategory = selectedCategory?.let { cat -> byKind.filter { matchesCategory(it, cat) } } ?: byKind
         val normalizedQuery = searchQuery.trim().lowercase()
         val bySearch = if (normalizedQuery.isEmpty()) {
             byCategory
@@ -729,11 +742,34 @@ fun DownloadScreen(
                 ) {
                     ExtensionPill(
                         text = "all",
-                        isSelected = selectedCategory == null,
-                        onClick = { selectedCategory = null },
+                        isSelected = selectedCategory == null && selectedKind == null,
+                        onClick = {
+                            selectedCategory = null
+                            selectedKind = null
+                        },
                         testTag = "pill_all",
                         category = DownloadCategory.ALL
                     )
+                    if (hasStreamItems && hasNormalItems) {
+                        ExtensionPill(
+                            text = "streaming",
+                            isSelected = selectedKind == DownloadKind.STREAM,
+                            onClick = {
+                                selectedKind = if (selectedKind == DownloadKind.STREAM) null else DownloadKind.STREAM
+                            },
+                            testTag = "pill_kind_streaming",
+                            category = DownloadCategory.VIDEO
+                        )
+                        ExtensionPill(
+                            text = "files",
+                            isSelected = selectedKind == DownloadKind.NORMAL,
+                            onClick = {
+                                selectedKind = if (selectedKind == DownloadKind.NORMAL) null else DownloadKind.NORMAL
+                            },
+                            testTag = "pill_kind_files",
+                            category = DownloadCategory.ALL
+                        )
+                    }
                     existingCategories.forEach { category ->
                         val isSelected = selectedCategory == category
                         ExtensionPill(
@@ -785,6 +821,8 @@ fun DownloadScreen(
                         isSelectionMode = isSelectionMode,
                         isTurtleMode = isTurtleEnabled,
                         isWaitForWifi = isWaitForWifi,
+                        isLiveRecording = item.id in liveRecordingIds,
+                        onStopAndSaveLive = { onStopAndSaveLive(item.id) },
                         speedLimitLabel = effectiveSpeedLimitLabel,
                         onSelectToggle = {
                             selectedIds = if (item.id in selectedIds) selectedIds - item.id else selectedIds + item.id
@@ -1102,6 +1140,8 @@ private fun DownloadItemCard(
     isSelectionMode: Boolean = false,
     isTurtleMode: Boolean = false,
     isWaitForWifi: Boolean = false,
+    isLiveRecording: Boolean = false,
+    onStopAndSaveLive: () -> Unit = {},
     speedLimitLabel: String = "Unlimited",
     onSelectToggle: () -> Unit = {},
     onTogglePause: () -> Unit,
@@ -1222,8 +1262,9 @@ private fun DownloadItemCard(
                     ) {
                         val isWaitingState = item.errorReason == BrowserDownloadManager.CONNECTION_WAIT_REASON ||
                             item.errorReason == "Waiting for Wi-Fi"
+                        val qualityPrefix = if (item.qualityLabel.isNotBlank()) "${item.qualityLabel} • " else ""
                         Text(
-                            text = when {
+                            text = qualityPrefix + when {
                                 isComplete -> "Completed • ${BrowserDownloadManager.formatBytes(maxOf(item.totalBytes, item.downloadedBytes))}"
                                 isFailed -> "${item.errorReason ?: "Download failed"} • ${BrowserDownloadManager.formatBytes(item.downloadedBytes)}"
                                 item.status == DownloadStatus.PAUSED && !item.errorReason.isNullOrBlank() ->
@@ -1241,6 +1282,7 @@ private fun DownloadItemCard(
                                     "${item.errorReason ?: "Queued"} • ${BrowserDownloadManager.formatBytes(item.downloadedBytes)}" +
                                         if (item.totalBytes > 0L) " / ${BrowserDownloadManager.formatBytes(item.totalBytes)}" else ""
                                 item.totalBytes > 0 -> "${BrowserDownloadManager.formatBytes(item.downloadedBytes)} / ${BrowserDownloadManager.formatBytes(item.totalBytes)}"
+                                item.estimatedBytes > 0L -> "${BrowserDownloadManager.formatBytes(item.downloadedBytes)} / ${item.displaySize}"
                                 else -> "Downloading • ${BrowserDownloadManager.formatBytes(item.downloadedBytes)}"
                             },
                             fontSize = 11.sp,
@@ -1286,7 +1328,24 @@ private fun DownloadItemCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(0.dp)
                 ) {
-                    if (!isComplete) {
+                    if (isLiveRecording) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clickable(onClick = onStopAndSaveLive)
+                                .testTag("download_stop_save_${item.id}")
+                        ) {
+                            Text(
+                                text = "Stop & Save",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                            )
+                        }
+                    } else if (!isComplete) {
                         CompactBouncyActionIcon(
                             onClick = if (isFailed) onRetry else onTogglePause,
                             modifier = Modifier.width(34.dp).height(34.dp).testTag("download_pause_resume_${item.id}")

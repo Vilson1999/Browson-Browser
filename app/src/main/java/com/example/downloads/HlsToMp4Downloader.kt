@@ -16,6 +16,14 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import com.example.grabber.hls.Aes128
+import com.example.grabber.hls.AesKeyInfo
+import com.example.grabber.hls.HlsDownloader
+import com.example.grabber.hls.HlsResumeStore
+import com.example.grabber.hls.HlsSegment as GrabberHlsSegment
+import com.example.grabber.hls.InitMap
+import com.example.grabber.hls.SubtitleTrack
+import com.example.grabber.hls.TsToMp4Muxer
 import com.example.model.StreamAudioOption
 import com.example.model.StreamQualityOption
 import okhttp3.Call
@@ -681,6 +689,10 @@ class HlsToMp4Downloader(
         preferredAudioRenditionUrl: String? = null,
         preferredAudioLanguage: String? = null,
         audioOnly: Boolean = false,
+        subtitleOutputFile: File? = null,
+        preferredSubtitleLanguage: String? = null,
+        shouldStopLive: (() -> Boolean)? = null,
+        onLiveRecordingStateChanged: ((Boolean) -> Unit)? = null,
         onThrottleBytes: (suspend (Int) -> Unit)? = null,
         onProgress: suspend (downloadedBytes: Long, estimatedTotalBytes: Long) -> Unit
     ): ConversionResult = withContext(Dispatchers.IO) {
@@ -745,6 +757,177 @@ class HlsToMp4Downloader(
 
         val keyCache = ConcurrentHashMap<String, ByteArray>()
         val initCache = ConcurrentHashMap<String, ByteArray>()
+        val useDirectSegmentMuxer = muxerEngine === AndroidMediaMuxerEngine &&
+            videoPlaylist != null &&
+            videoPlaylist.segments.isNotEmpty() &&
+            (audioPlaylist == null || audioPlaylist.segments.isEmpty())
+
+        if (useDirectSegmentMuxer) {
+            val singlePlaylist = videoPlaylist!!
+
+            // Live stream recording mode: poll non-#EXT-X-ENDLIST playlists until Stop & Save.
+            if (!singlePlaylist.isEndList && shouldStopLive != null) {
+                val liveResult = HlsDownloader.downloadWithHooks(
+                    cacheParentDir = workDir,
+                    mediaPlaylistUrl = singlePlaylist.baseUrl,
+                    playlistBodyOverride = null,
+                    pageReferer = referer.orEmpty(),
+                    userAgent = userAgent,
+                    output = outputPartMp4File,
+                    httpClient = httpClient,
+                    audioOnly = audioOnly,
+                    resumeEnabled = false,
+                    shouldStopLive = shouldStopLive,
+                    onLiveRecordingStateChanged = onLiveRecordingStateChanged,
+                    cookieProvider = cookieProvider,
+                    isStillActive = isStillActive,
+                    registerCall = registerCall,
+                    unregisterCall = unregisterCall,
+                    onThrottleBytes = onThrottleBytes,
+                    onBytesProgress = onProgress
+                )
+                if (liveResult.isSuccess && outputPartMp4File.exists() && outputPartMp4File.length() > 0L) {
+                    maybeDownloadSubtitleSidecar(
+                        subtitleTracks = resolved.subtitleTracks,
+                        outputFile = subtitleOutputFile,
+                        preferredLanguage = preferredSubtitleLanguage,
+                        userAgent = userAgent,
+                        referer = referer,
+                        isStillActive = isStillActive,
+                        registerCall = registerCall,
+                        unregisterCall = unregisterCall
+                    )
+                    return@withContext ConversionResult(
+                        outputFile = outputPartMp4File,
+                        outputBytes = outputPartMp4File.length().coerceAtLeast(1L),
+                        segmentCount = liveResult.getOrDefault(totalSegments)
+                    )
+                }
+                throw HlsConversionException(
+                    liveResult.exceptionOrNull()?.message?.takeIf { it.isNotBlank() }
+                        ?: "Live recording contained no playable media frames",
+                    liveResult.exceptionOrNull()
+                )
+            }
+
+            val segmentFiles = downloadSegmentFiles(
+                trackPrefix = "video",
+                playlist = singlePlaylist,
+                workDir = workDir,
+                userAgent = userAgent,
+                referer = referer,
+                keyCache = keyCache,
+                initCache = initCache,
+                isStillActive = isStillActive,
+                registerCall = registerCall,
+                unregisterCall = unregisterCall,
+                fetchInitMap = true,
+                skipBrokenSegments = singlePlaylist.segments.size > 1,
+                onThrottleBytes = onThrottleBytes,
+                onChunkBytesDownloaded = { addedBytes, segCompleted ->
+                    downloadedBytesTotal.addAndGet(addedBytes)
+                    if (segCompleted) completedSegments.incrementAndGet()
+                    reportProgress(force = segCompleted && completedSegments.get() == totalSegments)
+                }
+            )
+            currentCoroutineContext().ensureActive()
+            if (!isStillActive()) throw CancellationException("Download paused or cancelled")
+
+            val finalDownloaded = downloadedBytesTotal.get().coerceAtLeast(1L)
+            onProgress(finalDownloaded, (finalDownloaded * 1.03).toLong())
+
+            val segMuxOk = muxSegmentsWithTsToMp4Muxer(
+                segments = singlePlaylist.segments,
+                segmentFiles = segmentFiles,
+                initCache = initCache,
+                workDir = workDir,
+                outputMp4File = outputPartMp4File,
+                audioOnly = audioOnly
+            )
+            if (segMuxOk) {
+                segmentFiles.forEach { file -> file?.let { runCatching { it.delete() } } }
+                HlsResumeStore.clear(workDir)
+                maybeDownloadSubtitleSidecar(
+                    subtitleTracks = resolved.subtitleTracks,
+                    outputFile = subtitleOutputFile,
+                    preferredLanguage = preferredSubtitleLanguage,
+                    userAgent = userAgent,
+                    referer = referer,
+                    isStillActive = isStillActive,
+                    registerCall = registerCall,
+                    unregisterCall = unregisterCall
+                )
+                val finalSize = outputPartMp4File.length().coerceAtLeast(1L)
+                return@withContext ConversionResult(
+                    outputFile = outputPartMp4File,
+                    outputBytes = finalSize,
+                    segmentCount = totalSegments
+                )
+            }
+
+            // Fallback: stitch contiguous runs and pass through AndroidMediaMuxerEngine
+            val fallbackRuns = buildTrackRunsFromSegmentFiles(
+                trackPrefix = "video",
+                segments = singlePlaylist.segments,
+                chunkFiles = segmentFiles,
+                workDir = workDir,
+                userAgent = userAgent,
+                referer = referer,
+                initCache = initCache,
+                isStillActive = isStillActive,
+                registerCall = registerCall,
+                unregisterCall = unregisterCall,
+                audioOnly = audioOnly,
+                onThrottleBytes = onThrottleBytes
+            )
+            if (fallbackRuns.isNotEmpty()) {
+                val runMuxResult = runCatching {
+                    muxerEngine.muxRunsToMp4(
+                        videoRuns = fallbackRuns,
+                        audioRuns = emptyList(),
+                        outputMp4File = outputPartMp4File,
+                        onProgress = { _ -> }
+                    )
+                }
+                if (runMuxResult.isSuccess && outputPartMp4File.exists() && outputPartMp4File.length() > 0L) {
+                    return@withContext ConversionResult(
+                        outputFile = outputPartMp4File,
+                        outputBytes = outputPartMp4File.length().coerceAtLeast(1L),
+                        segmentCount = totalSegments
+                    )
+                }
+            }
+
+            // Final fallback: direct HlsDownloader orchestrator with segment-by-segment skipping
+            val orchestratorResult = HlsDownloader.downloadWithHooks(
+                cacheParentDir = workDir,
+                mediaPlaylistUrl = singlePlaylist.baseUrl,
+                playlistBodyOverride = null,
+                pageReferer = referer.orEmpty(),
+                userAgent = userAgent,
+                output = outputPartMp4File,
+                httpClient = httpClient,
+                audioOnly = audioOnly,
+                cookieProvider = cookieProvider,
+                isStillActive = isStillActive,
+                registerCall = registerCall,
+                unregisterCall = unregisterCall,
+                onThrottleBytes = onThrottleBytes,
+                onBytesProgress = onProgress
+            )
+            if (orchestratorResult.isSuccess && outputPartMp4File.exists() && outputPartMp4File.length() > 0L) {
+                return@withContext ConversionResult(
+                    outputFile = outputPartMp4File,
+                    outputBytes = outputPartMp4File.length().coerceAtLeast(1L),
+                    segmentCount = orchestratorResult.getOrDefault(totalSegments)
+                )
+            }
+            throw HlsConversionException(
+                orchestratorResult.exceptionOrNull()?.message?.takeIf { it.isNotBlank() }
+                    ?: "Converted MP4 file is empty",
+                orchestratorResult.exceptionOrNull()
+            )
+        }
 
         val videoRuns = if (videoPlaylist != null && videoPlaylist.segments.isNotEmpty()) {
             downloadTrackRuns(
@@ -811,6 +994,17 @@ class HlsToMp4Downloader(
             throw HlsConversionException("Converted MP4 file is empty")
         }
 
+        HlsResumeStore.clear(workDir)
+        maybeDownloadSubtitleSidecar(
+            subtitleTracks = resolved.subtitleTracks,
+            outputFile = subtitleOutputFile,
+            preferredLanguage = preferredSubtitleLanguage,
+            userAgent = userAgent,
+            referer = referer,
+            isStillActive = isStillActive,
+            registerCall = registerCall,
+            unregisterCall = unregisterCall
+        )
         ConversionResult(
             outputFile = outputPartMp4File,
             outputBytes = finalSize,
@@ -818,9 +1012,59 @@ class HlsToMp4Downloader(
         )
     }
 
+    private suspend fun maybeDownloadSubtitleSidecar(
+        subtitleTracks: List<SubtitleTrack>,
+        outputFile: File?,
+        preferredLanguage: String?,
+        userAgent: String,
+        referer: String?,
+        isStillActive: () -> Boolean,
+        registerCall: (Call) -> Unit,
+        unregisterCall: (Call) -> Unit
+    ) {
+        if (outputFile == null || subtitleTracks.isEmpty() || !isStillActive()) return
+        val chosen = selectPreferredSubtitleTrack(subtitleTracks, preferredLanguage) ?: return
+        runCatching {
+            HlsDownloader.downloadSubtitleVtt(
+                subtitleUrl = chosen.url,
+                outputVttFile = outputFile,
+                pageReferer = referer.orEmpty(),
+                userAgent = userAgent,
+                httpClient = httpClient,
+                cookieProvider = cookieProvider,
+                isStillActive = isStillActive,
+                registerCall = registerCall,
+                unregisterCall = unregisterCall
+            )
+        }
+    }
+
+    private fun selectPreferredSubtitleTrack(
+        tracks: List<SubtitleTrack>,
+        preferredLanguage: String?
+    ): SubtitleTrack? {
+        if (tracks.isEmpty()) return null
+        val pref = preferredLanguage?.trim()?.lowercase(Locale.US).orEmpty()
+        if (pref.isNotEmpty()) {
+            tracks.firstOrNull {
+                it.language?.lowercase(Locale.US) == pref ||
+                    it.language?.lowercase(Locale.US)?.startsWith("$pref-") == true ||
+                    it.name?.lowercase(Locale.US) == pref
+            }?.let { return it }
+        }
+        return tracks.firstOrNull { it.isDefault }
+            ?: tracks.firstOrNull { it.isAutoSelect }
+            ?: tracks.firstOrNull {
+                val lang = it.language?.lowercase(Locale.US).orEmpty()
+                lang == "en" || lang.startsWith("en-") || it.name?.contains("english", ignoreCase = true) == true
+            }
+            ?: tracks.firstOrNull()
+    }
+
     private data class ResolvedPlaylists(
         val videoPlaylist: HlsMediaPlaylist?,
-        val audioPlaylist: HlsMediaPlaylist?
+        val audioPlaylist: HlsMediaPlaylist?,
+        val subtitleTracks: List<SubtitleTrack> = emptyList()
     )
 
     private suspend fun resolveMediaPlaylists(
@@ -970,9 +1214,22 @@ class HlsToMp4Downloader(
                             audioFetchError
                         )
                     }
+                    val subtitleTracks = parsed.master.mediaRenditions
+                        .filter { it.type == "SUBTITLES" && !it.uri.isNullOrBlank() }
+                        .map { r ->
+                            SubtitleTrack(
+                                url = r.uri!!,
+                                language = r.language,
+                                name = r.name,
+                                groupId = r.groupId,
+                                isDefault = r.isDefault,
+                                isAutoSelect = r.isAutoSelect
+                            )
+                        }
                     ResolvedPlaylists(
                         videoPlaylist = resolvedVideo.videoPlaylist,
-                        audioPlaylist = resolvedAudio ?: resolvedVideo.audioPlaylist
+                        audioPlaylist = resolvedAudio ?: resolvedVideo.audioPlaylist,
+                        subtitleTracks = subtitleTracks
                     )
                 }
             }
@@ -994,11 +1251,61 @@ class HlsToMp4Downloader(
         onThrottleBytes: (suspend (Int) -> Unit)? = null,
         onChunkBytesDownloaded: suspend (addedBytes: Long, segmentCompleted: Boolean) -> Unit
     ): List<HlsTrackRun> {
+        val chunkFiles = downloadSegmentFiles(
+            trackPrefix = trackPrefix,
+            playlist = playlist,
+            workDir = workDir,
+            userAgent = userAgent,
+            referer = referer,
+            keyCache = keyCache,
+            initCache = initCache,
+            isStillActive = isStillActive,
+            registerCall = registerCall,
+            unregisterCall = unregisterCall,
+            fetchInitMap = false,
+            skipBrokenSegments = false,
+            onThrottleBytes = onThrottleBytes,
+            onChunkBytesDownloaded = onChunkBytesDownloaded
+        )
+        return buildTrackRunsFromSegmentFiles(
+            trackPrefix = trackPrefix,
+            segments = playlist.segments,
+            chunkFiles = chunkFiles,
+            workDir = workDir,
+            userAgent = userAgent,
+            referer = referer,
+            initCache = initCache,
+            isStillActive = isStillActive,
+            registerCall = registerCall,
+            unregisterCall = unregisterCall,
+            audioOnly = audioOnly,
+            onThrottleBytes = onThrottleBytes
+        )
+    }
+
+    private suspend fun downloadSegmentFiles(
+        trackPrefix: String,
+        playlist: HlsMediaPlaylist,
+        workDir: File,
+        userAgent: String,
+        referer: String?,
+        keyCache: ConcurrentHashMap<String, ByteArray>,
+        initCache: ConcurrentHashMap<String, ByteArray>,
+        isStillActive: () -> Boolean,
+        registerCall: (Call) -> Unit,
+        unregisterCall: (Call) -> Unit,
+        fetchInitMap: Boolean,
+        skipBrokenSegments: Boolean,
+        onThrottleBytes: (suspend (Int) -> Unit)? = null,
+        onChunkBytesDownloaded: suspend (addedBytes: Long, segmentCompleted: Boolean) -> Unit
+    ): Array<File?> {
         val segments = playlist.segments
-        val chunkFiles = Array<File>(segments.size) { idx ->
-            File(workDir, "${trackPrefix}_seg_${idx}.bin")
-        }
+        val chunkFiles = arrayOfNulls<File>(segments.size)
         val semaphore = Semaphore(maxConcurrentSegments.coerceIn(1, 6))
+        val successCount = AtomicInteger(0)
+        val firstFailure = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
+        val resumeKey = "${trackPrefix}|${playlist.baseUrl}"
+        val resumeState = HlsResumeStore.load(workDir, resumeKey)
 
         coroutineScope {
             segments.mapIndexed { idx, seg ->
@@ -1007,68 +1314,190 @@ class HlsToMp4Downloader(
                         currentCoroutineContext().ensureActive()
                         if (!isStillActive()) throw CancellationException("Download paused or cancelled")
 
-                        val chunkFile = chunkFiles[idx]
-                        if (chunkFile.exists() && chunkFile.length() > 0L) {
+                        val chunkFile = File(workDir, "${trackPrefix}_seg_${idx}.bin")
+                        val alreadyDone = idx in resumeState.completedIndices ||
+                            (chunkFile.exists() && chunkFile.length() > 0L)
+                        if (alreadyDone && chunkFile.exists() && chunkFile.length() > 0L) {
+                            chunkFiles[idx] = chunkFile
+                            successCount.incrementAndGet()
                             onChunkBytesDownloaded(chunkFile.length(), true)
                             return@withPermit
                         }
 
-                        var rawBytes = fetchBytes(
-                            url = seg.url,
-                            userAgent = userAgent,
-                            referer = referer,
-                            byteRangeLength = seg.byteRangeLength,
-                            byteRangeOffset = seg.byteRangeOffset,
-                            isStillActive = isStillActive,
-                            registerCall = registerCall,
-                            unregisterCall = unregisterCall,
-                            onThrottleBytes = onThrottleBytes
-                        )
+                        try {
+                            var rawBytes = fetchBytes(
+                                url = seg.url,
+                                userAgent = userAgent,
+                                referer = referer,
+                                byteRangeLength = seg.byteRangeLength,
+                                byteRangeOffset = seg.byteRangeOffset,
+                                isStillActive = isStillActive,
+                                registerCall = registerCall,
+                                unregisterCall = unregisterCall,
+                                onThrottleBytes = onThrottleBytes
+                            )
 
-                        val segKey = seg.key
-                        if (segKey != null && !segKey.method.equals("NONE", ignoreCase = true)) {
-                            if (segKey.method.equals("AES-128", ignoreCase = true)) {
-                                val keyUri = segKey.uri?.takeIf { it.isNotBlank() }
-                                    ?: throw HlsConversionException("Missing AES-128 decryption key URL")
-                                val keyBytes = keyCache[keyUri] ?: fetchBytes(
-                                    url = keyUri,
-                                    userAgent = userAgent,
-                                    referer = referer,
-                                    byteRangeLength = null,
-                                    byteRangeOffset = null,
-                                    isStillActive = isStillActive,
-                                    registerCall = registerCall,
-                                    unregisterCall = unregisterCall
-                                ).also { fetched ->
-                                    if (fetched.size != 16) {
-                                        throw HlsConversionException("Invalid AES-128 key size (${fetched.size} bytes)")
+                            val segKey = seg.key
+                            if (segKey != null && !segKey.method.equals("NONE", ignoreCase = true)) {
+                                if (segKey.method.equals("AES-128", ignoreCase = true)) {
+                                    val keyUri = segKey.uri?.takeIf { it.isNotBlank() }
+                                        ?: throw HlsConversionException("Missing AES-128 decryption key URL")
+                                    val keyBytes = keyCache[keyUri] ?: fetchBytes(
+                                        url = keyUri,
+                                        userAgent = userAgent,
+                                        referer = referer,
+                                        byteRangeLength = null,
+                                        byteRangeOffset = null,
+                                        isStillActive = isStillActive,
+                                        registerCall = registerCall,
+                                        unregisterCall = unregisterCall
+                                    ).also { fetched ->
+                                        if (fetched.size != 16) {
+                                            throw HlsConversionException("Invalid AES-128 key size (${fetched.size} bytes)")
+                                        }
+                                        keyCache[keyUri] = fetched
                                     }
-                                    keyCache[keyUri] = fetched
+                                    val ivBytes = buildHlsIv(segKey.ivHex, seg.sequenceNumber)
+                                    rawBytes = Aes128.decrypt(rawBytes, keyBytes, ivBytes)
+                                } else {
+                                    throw HlsConversionException("DRM-protected stream (${segKey.method}) cannot be converted to MP4")
                                 }
-                                rawBytes = decryptAes128Cbc(
-                                    encrypted = rawBytes,
-                                    keyBytes = keyBytes,
-                                    ivBytes = buildHlsIv(segKey.ivHex, seg.sequenceNumber)
-                                )
-                            } else {
-                                throw HlsConversionException("DRM-protected stream (${segKey.method}) cannot be converted to MP4")
                             }
-                        }
 
-                        val cleanBytes = normalizeSegmentPayload(rawBytes)
-                        val tmpChunk = File(workDir, "${trackPrefix}_seg_${idx}.tmp")
-                        tmpChunk.writeBytes(cleanBytes)
-                        if (chunkFile.exists()) chunkFile.delete()
-                        if (!tmpChunk.renameTo(chunkFile)) {
-                            chunkFile.writeBytes(cleanBytes)
-                            tmpChunk.delete()
+                            val cleanBytes = normalizeSegmentPayload(rawBytes)
+                            if (fetchInitMap && seg.initMap != null) {
+                                val initMap = seg.initMap
+                                val initKey = "${initMap.uri}|${initMap.byteRangeLength ?: -1}|${initMap.byteRangeOffset ?: -1}"
+                                if (!initCache.containsKey(initKey)) {
+                                    val initBytes = fetchBytes(
+                                        url = initMap.uri,
+                                        userAgent = userAgent,
+                                        referer = referer,
+                                        byteRangeLength = initMap.byteRangeLength,
+                                        byteRangeOffset = initMap.byteRangeOffset,
+                                        isStillActive = isStillActive,
+                                        registerCall = registerCall,
+                                        unregisterCall = unregisterCall,
+                                        onThrottleBytes = onThrottleBytes
+                                    )
+                                    initCache[initKey] = initBytes
+                                }
+                            }
+
+                            val tmpChunk = File(workDir, "${trackPrefix}_seg_${idx}.tmp")
+                            tmpChunk.writeBytes(cleanBytes)
+                            if (chunkFile.exists()) chunkFile.delete()
+                            if (!tmpChunk.renameTo(chunkFile)) {
+                                chunkFile.writeBytes(cleanBytes)
+                                tmpChunk.delete()
+                            }
+                            chunkFiles[idx] = chunkFile
+                            HlsResumeStore.markCompleted(workDir, resumeKey, segments.size, idx)
+                            successCount.incrementAndGet()
+                            onChunkBytesDownloaded(cleanBytes.size.toLong(), true)
+                        } catch (ce: CancellationException) {
+                            throw ce
+                        } catch (t: Throwable) {
+                            val isDrmError = t is HlsConversionException &&
+                                t.message?.contains("DRM", ignoreCase = true) == true
+                            if (!skipBrokenSegments || isDrmError) {
+                                throw t
+                            }
+                            firstFailure.compareAndSet(null, t)
+                            onChunkBytesDownloaded(0L, true)
                         }
-                        onChunkBytesDownloaded(cleanBytes.size.toLong(), true)
                     }
                 }
             }.awaitAll()
         }
 
+        if (successCount.get() == 0) {
+            throw firstFailure.get() ?: HlsConversionException("Failed to download any HLS segments")
+        }
+        return chunkFiles
+    }
+
+    private fun muxSegmentsWithTsToMp4Muxer(
+        segments: List<HlsSegment>,
+        segmentFiles: Array<File?>,
+        initCache: ConcurrentHashMap<String, ByteArray>,
+        workDir: File,
+        outputMp4File: File,
+        audioOnly: Boolean
+    ): Boolean {
+        val parent = outputMp4File.parentFile
+        if (parent != null && !parent.exists()) parent.mkdirs()
+        if (outputMp4File.exists()) outputMp4File.delete()
+
+        val muxer = runCatching { TsToMp4Muxer(outputMp4File, audioOnly = audioOnly) }.getOrNull()
+            ?: return false
+        return try {
+            for (idx in segments.indices) {
+                val segFile = segmentFiles.getOrNull(idx) ?: continue
+                if (!segFile.exists() || segFile.length() <= 0L) continue
+                val seg = segments[idx]
+                val grabberSeg = GrabberHlsSegment(
+                    url = seg.url,
+                    durationSec = seg.durationSeconds,
+                    sequence = seg.sequenceNumber,
+                    key = seg.key?.takeIf { it.method.equals("AES-128", ignoreCase = true) && !it.uri.isNullOrBlank() }?.let {
+                        AesKeyInfo(
+                            keyUrl = it.uri!!,
+                            iv = it.ivHex?.let { hex -> buildHlsIv(hex, seg.sequenceNumber) }
+                        )
+                    },
+                    map = seg.initMap?.let {
+                        InitMap(url = it.uri, byteRangeLength = it.byteRangeLength, byteRangeOffset = it.byteRangeOffset)
+                    },
+                    discontinuity = seg.discontinuityBefore,
+                    byteRangeLength = seg.byteRangeLength,
+                    byteRangeOffset = seg.byteRangeOffset
+                )
+                val initBytes = seg.initMap?.let { initMap ->
+                    initCache["${initMap.uri}|${initMap.byteRangeLength ?: -1}|${initMap.byteRangeOffset ?: -1}"]
+                }
+                if (initBytes != null && initBytes.isNotEmpty()) {
+                    val tempFmp4 = File(workDir, "mux_tmp_$idx.mp4")
+                    try {
+                        FileOutputStream(tempFmp4, false).use { out ->
+                            out.write(initBytes)
+                            segFile.inputStream().use { input -> input.copyTo(out) }
+                        }
+                        muxer.appendSegment(tempFmp4, grabberSeg)
+                    } finally {
+                        runCatching { tempFmp4.delete() }
+                    }
+                } else {
+                    muxer.appendSegment(segFile, grabberSeg)
+                }
+            }
+            muxer.finish()
+            val ok = muxer.wroteAnySample && outputMp4File.exists() && outputMp4File.length() > 0L
+            if (!ok) {
+                runCatching { outputMp4File.delete() }
+            }
+            ok
+        } catch (_: Throwable) {
+            runCatching { muxer.finish() }
+            runCatching { outputMp4File.delete() }
+            false
+        }
+    }
+
+    private suspend fun buildTrackRunsFromSegmentFiles(
+        trackPrefix: String,
+        segments: List<HlsSegment>,
+        chunkFiles: Array<File?>,
+        workDir: File,
+        userAgent: String,
+        referer: String?,
+        initCache: ConcurrentHashMap<String, ByteArray>,
+        isStillActive: () -> Boolean,
+        registerCall: (Call) -> Unit,
+        unregisterCall: (Call) -> Unit,
+        audioOnly: Boolean,
+        onThrottleBytes: (suspend (Int) -> Unit)?
+    ): List<HlsTrackRun> {
         // Group segments by discontinuity / init map so timestamps remain monotonic across discontinuities
         val runs = mutableListOf<HlsTrackRun>()
         var currentRunIdx = 0
@@ -1092,8 +1521,9 @@ class HlsToMp4Downloader(
 
         try {
             for (idx in segments.indices) {
+                val chunkFile = chunkFiles.getOrNull(idx) ?: continue
+                if (!chunkFile.exists() || chunkFile.length() <= 0L) continue
                 val seg = segments[idx]
-                val chunkFile = chunkFiles[idx]
                 val initMap = seg.initMap
                 val initKey = initMap?.let { "${it.uri}|${it.byteRangeLength ?: -1}|${it.byteRangeOffset ?: -1}" }
                 val segLooksFmp4 = initMap != null || startsWithIsoBmffBox(chunkFile)
@@ -1724,21 +2154,8 @@ class HlsToMp4Downloader(
             return out
         }
 
-        fun decryptAes128Cbc(encrypted: ByteArray, keyBytes: ByteArray, ivBytes: ByteArray): ByteArray {
-            if (encrypted.isEmpty()) return encrypted
-            val keySpec = SecretKeySpec(keyBytes, "AES")
-            val ivSpec = IvParameterSpec(ivBytes)
-            return runCatching {
-                val cipher = Cipher.getInstance("AES/CBC/PKCS5Padding")
-                cipher.init(Cipher.DECRYPT_MODE, keySpec, ivSpec)
-                cipher.doFinal(encrypted)
-            }.getOrElse {
-                val cipher = Cipher.getInstance("AES/CBC/NoPadding")
-                cipher.init(Cipher.DECRYPT_MODE, keySpec, ivSpec)
-                val paddedLen = (encrypted.size / 16) * 16
-                if (paddedLen <= 0) encrypted else cipher.doFinal(encrypted, 0, paddedLen)
-            }
-        }
+        fun decryptAes128Cbc(encrypted: ByteArray, keyBytes: ByteArray, ivBytes: ByteArray): ByteArray =
+            Aes128.decrypt(encrypted, keyBytes, ivBytes)
 
         fun findMpegTsSyncOffset(bytes: ByteArray, length: Int = bytes.size): Int {
             if (length < 16) return -1

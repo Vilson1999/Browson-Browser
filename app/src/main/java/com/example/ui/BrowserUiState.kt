@@ -268,6 +268,7 @@ data class BrowserUiState(
     val turtleModeDownloadIds: Set<String> = emptySet(),
     val turtleExcludedDownloadIds: Set<String> = emptySet(),
     val waitForWifiDownloadIds: Set<String> = emptySet(),
+    val liveRecordingIds: Set<String> = emptySet(),
     val perFileSpeedLimitsKbps: Map<String, Int> = emptyMap(),
     val pendingDuplicateDownloadPrompt: PendingDuplicateDownloadPrompt? = null,
     val downloadNotificationPill: DownloadNotificationPill? = null,

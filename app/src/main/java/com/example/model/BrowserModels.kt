@@ -453,6 +453,11 @@ enum class DownloadCategory(val label: String, val extensions: List<String>) {
     OTHER("other", emptyList())
 }
 
+enum class DownloadKind {
+    STREAM,
+    NORMAL
+}
+
 enum class DownloadStatus {
     QUEUED,
     RUNNING,
@@ -481,10 +486,50 @@ data class DownloadItem(
     val directoryType: String? = null,
     val treeUri: String? = null,
     val etag: String? = null,
-    val lastModified: String? = null
+    val lastModified: String? = null,
+    val kind: DownloadKind = if (
+        url.contains(".m3u8", ignoreCase = true) ||
+        url.contains(".mpd", ignoreCase = true) ||
+        mimeType.contains("mpegurl", ignoreCase = true) ||
+        mimeType.contains("dash+xml", ignoreCase = true)
+    ) DownloadKind.STREAM else DownloadKind.NORMAL,
+    val qualityLabel: String = "",
+    val estimatedBytes: Long = -1L
 ) {
     val isCompleted: Boolean
         get() = status == DownloadStatus.COMPLETED
+
+    /** Percentage progress 0..100 when totalBytes is known, or -1f when indeterminate. */
+    val progress: Float
+        get() = if (totalBytes > 0L) (downloadedBytes * 100f / totalBytes).coerceIn(0f, 100f) else -1f
+
+    /** Exact size when completed or known, "~128 MB" while streaming an estimated size, else "Unknown size". */
+    val displaySize: String
+        get() = when {
+            status == DownloadStatus.COMPLETED && maxOf(totalBytes, downloadedBytes) > 0L ->
+                formatDownloadDisplaySize(maxOf(totalBytes, downloadedBytes))
+            totalBytes > 0L -> formatDownloadDisplaySize(totalBytes)
+            estimatedBytes > 0L -> "~" + formatDownloadDisplaySize(estimatedBytes)
+            else -> "Unknown size"
+        }
+
+    companion object {
+        private fun formatDownloadDisplaySize(bytes: Long): String {
+            if (bytes <= 0L) return "0 B"
+            val units = arrayOf("B", "KB", "MB", "GB", "TB")
+            var value = bytes.toDouble()
+            var unitIdx = 0
+            while (value >= 1024.0 && unitIdx < units.lastIndex) {
+                value /= 1024.0
+                unitIdx++
+            }
+            return if (unitIdx == 0) {
+                "$bytes B"
+            } else {
+                String.format(java.util.Locale.US, "%.1f %s", value, units[unitIdx])
+            }
+        }
+    }
 }
 
 enum class DownloadFolderPreset(val label: String, val directoryType: String) {

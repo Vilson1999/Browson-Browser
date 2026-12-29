@@ -181,6 +181,8 @@ fun BrowserSecondaryDestinationHost(
             turtleModeDownloadIds = uiState.turtleModeDownloadIds,
             turtleExcludedDownloadIds = uiState.turtleExcludedDownloadIds,
             waitForWifiDownloadIds = uiState.waitForWifiDownloadIds,
+            liveRecordingIds = uiState.liveRecordingIds,
+            onStopAndSaveLive = { viewModel.stopAndSaveLiveDownload(it) },
             downloadSpeedLimitKbps = uiState.downloadSpeedLimitKbps,
             perFileSpeedLimitsKbps = uiState.perFileSpeedLimitsKbps,
             onToggleDownloadTurtleMode = { id, enabled -> viewModel.setDownloadTurtleMode(id, enabled) },
