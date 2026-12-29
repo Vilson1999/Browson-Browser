@@ -340,7 +340,7 @@ class FullBrowserCapabilityTest {
             fakeRequest("https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js", isMainFrame = false)
         )
         assertNotNull(adResponse)
-        assertTrue(adResponse!!.statusCode in setOf(200, 204))
+        assertEquals(403, adResponse!!.statusCode)
 
         // Verify SSL error updates pageError state safely and renders retry UI
         val sslError = SslError(SslError.SSL_EXPIRED, SslCertificate("bad", "ca", java.util.Date(), java.util.Date()), "https://url.ru")

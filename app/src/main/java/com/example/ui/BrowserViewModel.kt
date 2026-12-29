@@ -1206,9 +1206,17 @@ class BrowserViewModel(
     fun createBookmarkFolder(name: String, colorHex: Long) {
         if (name.isBlank()) return
         val newFolder = BookmarkFolder("folder-${UUID.randomUUID().toString().take(8)}", name.trim(), colorHex)
-        _uiState.update { it.copy(bookmarkFolders = it.bookmarkFolders + newFolder, selectedBookmarkFolderId = newFolder.id) }
+        var updatedFolders: List<BookmarkFolder> = emptyList()
+        _uiState.update { state ->
+            updatedFolders = state.bookmarkFolders + newFolder
+            state.copy(bookmarkFolders = updatedFolders, selectedBookmarkFolderId = newFolder.id)
+        }
+        BrowserPreferencesStore.saveBookmarkFoldersCache(updatedFolders, sync = false)
         viewModelScope.launch(Dispatchers.IO) {
-            bookmarkRepository?.saveFolder(newFolder)
+            val repo = bookmarkRepository ?: appContextRef?.let {
+                BookmarkRepository(BrowsonDatabase.getInstance(it).bookmarkDao())
+            }
+            repo?.saveFolder(newFolder)
         }
     }
 
@@ -1249,9 +1257,17 @@ class BrowserViewModel(
             folderId = targetFolderId,
             folderName = targetFolderName
         )
-        _uiState.update { it.copy(bookmarks = it.bookmarks + newItem, showAddBookmarkDialog = false) }
+        var updatedBookmarks: List<BookmarkItem> = emptyList()
+        _uiState.update { state ->
+            updatedBookmarks = state.bookmarks + newItem
+            state.copy(bookmarks = updatedBookmarks, showAddBookmarkDialog = false)
+        }
+        BrowserPreferencesStore.saveBookmarksCache(updatedBookmarks, sync = false)
         viewModelScope.launch(Dispatchers.IO) {
-            bookmarkRepository?.saveBookmark(newItem)
+            val repo = bookmarkRepository ?: appContextRef?.let {
+                BookmarkRepository(BrowsonDatabase.getInstance(it).bookmarkDao())
+            }
+            repo?.saveBookmark(newItem)
         }
     }
 

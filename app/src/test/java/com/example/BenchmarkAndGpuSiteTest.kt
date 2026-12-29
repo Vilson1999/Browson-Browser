@@ -147,7 +147,7 @@ class BenchmarkAndGpuSiteTest {
             fakeRequest("https://www.google-analytics.com/analytics.js", headers = mapOf("Sec-Fetch-Dest" to "script", "Referer" to gpuUrl))
         )
         assertNotNull(blockedTracker)
-        assertEquals(200, blockedTracker!!.statusCode)
+        assertEquals(403, blockedTracker!!.statusCode)
 
         // Cosmetic CSS injection and Force Dark CSS invert must NOT run on GPUScore WebGL/WebGPU canvases
         assertNull(ContentBlockerEngine.buildCosmeticFilterJs(gpuUrl))
