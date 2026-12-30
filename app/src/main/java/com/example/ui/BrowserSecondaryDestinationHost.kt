@@ -205,6 +205,7 @@ fun BrowserSecondaryDestinationHost(
             onSelectFolder = { viewModel.selectBookmarkFolder(it) },
             onCreateFolder = { name, color -> viewModel.createBookmarkFolder(name, color) },
             onDeleteFolder = { viewModel.deleteBookmarkFolder(it) },
+            onDeleteFolders = { viewModel.deleteBookmarkFolders(it) },
             onNavigateToUrl = { url, title -> viewModel.navigateToUrl(url, title, skipAddressBarTransition = true) },
             onDeleteBookmarks = { viewModel.deleteBookmarks(it) },
             onAddToSpeedDial = { viewModel.addBookmarkToSpeedDial(it) },

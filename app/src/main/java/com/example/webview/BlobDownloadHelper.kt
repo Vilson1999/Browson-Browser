@@ -514,7 +514,7 @@ object BlobDownloadHelper {
                         return;
                     }
                     if (blob.size > MAX_BYTES) {
-                        if (tryVideoFallback(entry)) return;
+                        if ((isMseBlob() || isVideoHint()) && tryVideoFallback(entry)) return;
                         sendErr('File exceeds ' + Math.round(MAX_BYTES / (1024 * 1024)) + ' MB browser export limit.');
                         return;
                     }
@@ -638,6 +638,7 @@ object BlobDownloadHelper {
                 }
 
                 function tryVideoFallback(entry) {
+                    if (!isMseBlob() && !isVideoHint()) return false;
                     try {
                         var vids = document.querySelectorAll('video');
                         var matched = null;
@@ -700,7 +701,7 @@ object BlobDownloadHelper {
                 }
 
                 function tryHttpImageFallback(entry) {
-                    if (tryVideoFallback(entry)) return true;
+                    if ((isMseBlob() || isVideoHint()) && tryVideoFallback(entry)) return true;
                     try {
                         var host = String(location.hostname || '').toLowerCase();
                         var isGemini = host === 'gemini.google.com' || host.endsWith('.gemini.google.com');

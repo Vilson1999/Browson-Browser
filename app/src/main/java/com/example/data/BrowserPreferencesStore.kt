@@ -986,7 +986,8 @@ object BrowserPreferencesStore {
                             if (itemId.isNotEmpty()) add(itemId)
                         }
                     }.distinct()
-                    if (id.isNotBlank() && ids.size >= 2) {
+                    val minItems = if (com.example.model.isSyncedHomeFolderId(id)) 1 else 2
+                    if (id.isNotBlank() && ids.size >= minItems) {
                         add(HomeIconFolder(id = id, name = name, itemIds = ids, section = section))
                     }
                 }

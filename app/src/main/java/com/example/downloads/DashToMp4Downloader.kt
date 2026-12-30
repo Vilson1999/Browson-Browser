@@ -235,17 +235,26 @@ class DashToMp4Downloader(
 
         suspend fun downloadTrackFile(prefix: String, track: DashRepresentationTrack, markAudioOnly: Boolean): HlsTrackRun {
             val initBytes = track.initSegment?.let { initRef ->
-                val data = fetchBytesWithFinalUrl(
-                    url = initRef.url,
-                    userAgent = userAgent,
-                    referer = referer,
-                    rangeStart = initRef.byteRangeStart,
-                    rangeEnd = initRef.byteRangeEnd,
-                    isStillActive = isStillActive,
-                    registerCall = registerCall,
-                    unregisterCall = unregisterCall,
-                    onThrottleBytes = onThrottleBytes
-                ).second
+                val initCacheFile = File(workDir, "${prefix}_init.bin")
+                val data = if (initCacheFile.exists() && initCacheFile.length() > 0L) {
+                    initCacheFile.readBytes()
+                } else {
+                    val fetched = fetchBytesWithFinalUrl(
+                        url = initRef.url,
+                        userAgent = userAgent,
+                        referer = referer,
+                        rangeStart = initRef.byteRangeStart,
+                        rangeEnd = initRef.byteRangeEnd,
+                        isStillActive = isStillActive,
+                        registerCall = registerCall,
+                        unregisterCall = unregisterCall,
+                        onThrottleBytes = onThrottleBytes,
+                        rejectHtmlBody = true
+                    ).second
+                    if (fetched.isEmpty()) throw IOException("Empty DASH init segment")
+                    runCatching { initCacheFile.writeBytes(fetched) }
+                    fetched
+                }
                 downloadedBytes.addAndGet(data.size.toLong())
                 completedUnits.incrementAndGet()
                 reportProgress()
@@ -280,11 +289,16 @@ class DashToMp4Downloader(
                                     isStillActive = isStillActive,
                                     registerCall = registerCall,
                                     unregisterCall = unregisterCall,
-                                    onThrottleBytes = onThrottleBytes
+                                    onThrottleBytes = onThrottleBytes,
+                                    rejectHtmlBody = true
                                 ).second
                             } catch (t: Throwable) {
                                 runCatching { tmp.delete() }
                                 throw t
+                            }
+                            if (written <= 0L) {
+                                runCatching { tmp.delete() }
+                                throw IOException("Empty DASH media segment")
                             }
                             if (target.exists()) target.delete()
                             if (!tmp.renameTo(target)) {
@@ -312,6 +326,8 @@ class DashToMp4Downloader(
                 }
                 out.flush()
             }
+            val initCacheFile = File(workDir, "${prefix}_init.bin")
+            runCatching { initCacheFile.delete() }
             return HlsTrackRun(file = runFile, isFmp4 = !trackIsWebm, audioOnly = markAudioOnly)
         }
 
@@ -329,13 +345,25 @@ class DashToMp4Downloader(
         if (!isStillActive()) throw CancellationException("Download paused or cancelled")
 
         val finalDownloaded = downloadedBytes.get().coerceAtLeast(1L)
-        onProgress(finalDownloaded, (finalDownloaded * 1.03).toLong())
+        val estimatedMuxTotal = (finalDownloaded * 1.03).toLong().coerceAtLeast(finalDownloaded + 1L)
+        onProgress(finalDownloaded, estimatedMuxTotal)
 
+        val lastMuxProgressMs = AtomicLong(0L)
         muxerEngine.muxRunsToMp4(
             videoRuns = videoRuns,
             audioRuns = audioRuns,
             outputMp4File = outputPartMp4File,
-            onProgress = { _ -> }
+            onProgress = { muxFraction ->
+                val now = System.currentTimeMillis()
+                val prev = lastMuxProgressMs.get()
+                if (muxFraction >= 1f || (now - prev >= 200L && lastMuxProgressMs.compareAndSet(prev, now))) {
+                    val clamped = muxFraction.coerceIn(0f, 1f)
+                    val shown = finalDownloaded + ((estimatedMuxTotal - finalDownloaded) * clamped).toLong()
+                    kotlinx.coroutines.runBlocking {
+                        runCatching { onProgress(shown, estimatedMuxTotal) }
+                    }
+                }
+            }
         )
 
         val finalSize = outputPartMp4File.length().coerceAtLeast(1L)
@@ -359,7 +387,8 @@ class DashToMp4Downloader(
         isStillActive: () -> Boolean,
         registerCall: (Call) -> Unit,
         unregisterCall: (Call) -> Unit,
-        onThrottleBytes: (suspend (Int) -> Unit)? = null
+        onThrottleBytes: (suspend (Int) -> Unit)? = null,
+        rejectHtmlBody: Boolean = false
     ): Pair<String, ByteArray> {
         val baos = ByteArrayOutputStream()
         val finalUrl = executeWithRetries(
@@ -372,6 +401,9 @@ class DashToMp4Downloader(
             registerCall = registerCall,
             unregisterCall = unregisterCall
         ) { response ->
+            if (rejectHtmlBody && isHtmlErrorResponse(response)) {
+                throw NonRetryableDashHttpException("DASH segment returned an HTML error page")
+            }
             baos.reset()
             val body = response.body ?: throw IOException("Empty DASH response")
             if (onThrottleBytes == null) {
@@ -405,7 +437,8 @@ class DashToMp4Downloader(
         isStillActive: () -> Boolean,
         registerCall: (Call) -> Unit,
         unregisterCall: (Call) -> Unit,
-        onThrottleBytes: (suspend (Int) -> Unit)? = null
+        onThrottleBytes: (suspend (Int) -> Unit)? = null,
+        rejectHtmlBody: Boolean = false
     ): Pair<String, Long> {
         var bytesWritten = 0L
         val finalUrl = executeWithRetries(
@@ -418,6 +451,9 @@ class DashToMp4Downloader(
             registerCall = registerCall,
             unregisterCall = unregisterCall
         ) { response ->
+            if (rejectHtmlBody && isHtmlErrorResponse(response)) {
+                throw NonRetryableDashHttpException("DASH segment returned an HTML error page")
+            }
             bytesWritten = 0L
             val body = response.body ?: throw IOException("Empty DASH response")
             FileOutputStream(targetFile, false).use { out ->
@@ -507,7 +543,10 @@ class DashToMp4Downloader(
                     }
                     val retryable = DownloadHttpCompat.isRetryableHttpCode(code)
                     val msg = DownloadHttpCompat.formatHttpErrorMessage(code, notFoundLabel = "DASH segment not found")
-                    if (retryable && attempt < maxAttempts - 1) {
+                    if (!retryable) {
+                        throw NonRetryableDashHttpException(msg)
+                    }
+                    if (attempt < maxAttempts - 1) {
                         if (code == 502 || code == 504 || code in 520..526) {
                             val http1Idx = headerProfiles.indexOfFirst { it.forceHttp1 }
                             if (http1Idx >= 0 && http1Idx > profileIdx) {
@@ -530,6 +569,8 @@ class DashToMp4Downloader(
                 return finalUrl
             } catch (ce: CancellationException) {
                 throw ce
+            } catch (nr: NonRetryableDashHttpException) {
+                throw nr
             } catch (t: Throwable) {
                 lastError = t
                 if (attempt >= maxAttempts - 1 || !isStillActive()) throw t
@@ -553,7 +594,14 @@ class DashToMp4Downloader(
         throw lastError ?: IOException("DASH download failed")
     }
 
+    private class NonRetryableDashHttpException(message: String) : IOException(message)
+
     companion object {
+        internal fun isHtmlErrorResponse(response: Response): Boolean {
+            val ct = response.header("Content-Type")?.substringBefore(';')?.trim()?.lowercase(Locale.US).orEmpty()
+            return ct == "text/html" || ct == "application/xhtml+xml"
+        }
+
         private const val DEFAULT_UA =
             "Mozilla/5.0 (Linux; Android 15; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 

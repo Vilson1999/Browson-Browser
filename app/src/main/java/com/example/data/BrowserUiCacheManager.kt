@@ -706,7 +706,8 @@ object BrowserUiCacheManager {
                 val id = obj.optString("id").trim()
                 val name = obj.optString("name").trim().ifBlank { "Folder" }
                 val ids = decodeStringList(obj.optJSONArray("itemIds"))?.distinct().orEmpty()
-                if (id.isNotBlank() && ids.size >= 2) {
+                val minItems = if (com.example.model.isSyncedHomeFolderId(id)) 1 else 2
+                if (id.isNotBlank() && ids.size >= minItems) {
                     add(HomeIconFolder(id = id, name = name, itemIds = ids, section = section))
                 }
             }

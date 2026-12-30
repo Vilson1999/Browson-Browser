@@ -1294,7 +1294,8 @@ class MainActivity : FragmentActivity() {
                                                 contentDisposition = cd,
                                                 mimeType = mime,
                                                 contentLength = len,
-                                                referer = renderedWebUrl
+                                                referer = renderedWebUrl,
+                                                streamHint = com.example.model.DownloadStreamHint.NORMAL
                                             )
                                         },
                                         onEnqueueLocalFileDownload = { tempFilePath, fileName, mime, sourceUrl, sizeBytes ->
@@ -1394,7 +1395,7 @@ class MainActivity : FragmentActivity() {
                                         onTabScrollYChanged = { tabId, scrollY ->
                                             viewModel.updateTabScrollY(tabId, scrollY)
                                         },
-                                        onEnqueueMediaDownload = { dlUrl, ua, cd, mime, len, mediaReferer, thumbUrl ->
+                                        onEnqueueMediaDownload = { dlUrl, ua, cd, mime, len, mediaReferer, thumbUrl, streamHint ->
                                             viewModel.requestDownloadConfirmation(
                                                 url = dlUrl,
                                                 userAgent = ua,
@@ -1402,7 +1403,8 @@ class MainActivity : FragmentActivity() {
                                                 mimeType = mime,
                                                 contentLength = len,
                                                 referer = mediaReferer?.takeIf { it.isNotBlank() } ?: renderedWebUrl,
-                                                thumbnailUrl = thumbUrl
+                                                thumbnailUrl = thumbUrl,
+                                                streamHint = streamHint
                                             )
                                         },
                                         backgroundMediaPlaybackEnabled = uiState.backgroundMediaPlaybackEnabled,
@@ -1523,6 +1525,18 @@ class MainActivity : FragmentActivity() {
                                                 val added = viewModel.addBookmarkToSpeedDial(item)
                                                 AppNotificationBus.show(
                                                     if (added) "Added to Speed Dial" else "Already in Speed Dial"
+                                                )
+                                            },
+                                            onCopySpeedDialFolderToBookmark = { folder ->
+                                                val addedCount = viewModel.copyHomeSpeedDialFolderToBookmarks(folder.id)
+                                                AppNotificationBus.show(
+                                                    if (addedCount > 0) "Folder added to Bookmarks ($addedCount)" else "Already in Bookmarks"
+                                                )
+                                            },
+                                            onCopyBookmarkFolderToSpeedDial = { folder ->
+                                                val addedCount = viewModel.copyHomeBookmarkFolderToSpeedDial(folder.id)
+                                                AppNotificationBus.show(
+                                                    if (addedCount > 0) "Folder added to Speed Dial ($addedCount)" else "Already in Speed Dial"
                                                 )
                                             },
                                             onAddRecentToSpeedDial = { item ->

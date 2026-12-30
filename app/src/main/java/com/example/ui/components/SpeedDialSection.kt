@@ -61,6 +61,7 @@ fun SpeedDialSection(
     onDragActiveChange: (Boolean) -> Unit = {},
     columns: Int = 5,
     onAddToBookmarkClick: ((SpeedDialItem) -> Unit)? = null,
+    onCopyFolderToBookmark: ((HomeIconFolder) -> Unit)? = null,
     tileBackgroundAlpha: Float = 1f,
     dragState: HomeGridDragState = rememberHomeGridDragState(),
     showFloatingOverlay: Boolean = true
@@ -125,6 +126,9 @@ fun SpeedDialSection(
                                         onDragActiveChange = onDragActiveChange,
                                         tileTagPrefix = "speed_dial",
                                         tileBackgroundAlpha = tileBackgroundAlpha,
+                                        copyFolderLabel = stringResource(R.string.folder_add_to_bookmarks),
+                                        copyFolderIcon = Icons.Filled.BookmarkAdd,
+                                        onCopyFolder = onCopyFolderToBookmark?.let { handler -> { handler(entry.folder) } },
                                         modifier = Modifier.weight(1f)
                                     )
                                 }

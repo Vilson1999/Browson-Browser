@@ -378,4 +378,157 @@ class HomeFoldersAndPillTest {
         composeRule.onNodeWithText("Settings saved").assertIsDisplayed()
         AppNotificationBus.dismiss()
     }
+
+    @Test
+    fun `adding or moving bookmark into folder creates mirrored Home folder that persists even with one item and removes on folder delete`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        BrowserPreferencesStore.init(context)
+
+        val vm = BrowserViewModel()
+        vm.createBookmarkFolder("Research", 0xFF6366F1)
+        val researchFolder = vm.uiState.value.bookmarkFolders.first { it.name == "Research" }
+
+        vm.addBookmark("Kotlin Docs", "https://kotlinlang.org", researchFolder.id, researchFolder.name)
+        val addedBm = vm.uiState.value.bookmarks.first { it.url == "https://kotlinlang.org" }
+
+        val mirrored = vm.uiState.value.homeBookmarkFolders.firstOrNull { it.name == "Research" }
+        assertNotNull("Expected mirrored Home folder for Research", mirrored)
+        assertEquals(listOf(addedBm.id), mirrored!!.itemIds)
+
+        // Single-item mirrored folder must survive save & restore
+        vm.saveAllStateOnExit(sync = true)
+        val restored = BrowserPreferencesStore.applyToState(BrowserUiState())
+        val restoredFolder = restored.homeBookmarkFolders.firstOrNull { it.id == mirrored.id }
+        assertNotNull("Expected 1-item mirrored folder to survive reload", restoredFolder)
+        assertEquals(listOf(addedBm.id), restoredFolder!!.itemIds)
+
+        // Moving bookmark out to Mobile Bookmarks removes empty mirrored folder
+        vm.moveBookmarkToFolder(addedBm.id, "folder-mobile", "Mobile Bookmarks")
+        assertFalse(vm.uiState.value.homeBookmarkFolders.any { it.id == mirrored.id })
+
+        // Moving it back recreates the mirrored folder
+        vm.moveBookmarkToFolder(addedBm.id, researchFolder.id, researchFolder.name)
+        assertTrue(vm.uiState.value.homeBookmarkFolders.any { it.id == mirrored.id && addedBm.id in it.itemIds })
+
+        // Deleting the bookmark folder removes the mirrored Home folder and keeps bookmark in folder-mobile
+        vm.deleteBookmarkFolders(setOf(researchFolder.id))
+        assertFalse(vm.uiState.value.homeBookmarkFolders.any { it.id == mirrored.id })
+        assertEquals("folder-mobile", vm.uiState.value.bookmarks.first { it.id == addedBm.id }.folderId)
+    }
+
+    @Test
+    fun `copyHomeBookmarkFolderToSpeedDial and copyHomeSpeedDialFolderToBookmarks copy whole folder without duplicates`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        BrowserPreferencesStore.init(context)
+
+        val vm = BrowserViewModel()
+        vm.createBookmarkFolder("Design", 0xFFEC4899)
+        val designFolder = vm.uiState.value.bookmarkFolders.first { it.name == "Design" }
+        vm.addBookmark("Figma", "https://figma.com", designFolder.id, designFolder.name)
+        vm.addBookmark("Dribbble", "https://dribbble.com", designFolder.id, designFolder.name)
+
+        val mirroredBmFolder = vm.uiState.value.homeBookmarkFolders.first { it.name == "Design" }
+        val copiedToSd = vm.copyHomeBookmarkFolderToSpeedDial(mirroredBmFolder.id)
+        assertEquals(2, copiedToSd)
+        val sdFolder = vm.uiState.value.speedDialFolders.firstOrNull { it.name == "Design" }
+        assertNotNull(sdFolder)
+        assertEquals(2, sdFolder!!.itemIds.size)
+        assertTrue(vm.uiState.value.speedDials.any { it.url == "https://figma.com" })
+        assertTrue(vm.uiState.value.speedDials.any { it.url == "https://dribbble.com" })
+
+        // Repeat copy adds 0 duplicates
+        val dialsBeforeRepeat = vm.uiState.value.speedDials.size
+        assertEquals(0, vm.copyHomeBookmarkFolderToSpeedDial(mirroredBmFolder.id))
+        assertEquals(dialsBeforeRepeat, vm.uiState.value.speedDials.size)
+
+        // Now merge 2 unique speed dials and copy whole Speed Dial folder to Bookmarks
+        vm.addSpeedDial("Linear", "https://linear.app")
+        vm.addSpeedDial("Notion", "https://notion.so")
+        val linear = vm.uiState.value.speedDials.first { it.url == "https://linear.app" }
+        val notion = vm.uiState.value.speedDials.first { it.url == "https://notion.so" }
+        val workSdId = vm.mergeSpeedDialsIntoFolder(linear.id, notion.id)!!
+        vm.renameHomeFolder(workSdId, HomeFolderSection.SPEED_DIAL, "Workspace")
+
+        val copiedToBm = vm.copyHomeSpeedDialFolderToBookmarks(workSdId)
+        assertEquals(2, copiedToBm)
+        val createdBmFolder = vm.uiState.value.bookmarkFolders.firstOrNull { it.name == "Workspace" }
+        assertNotNull(createdBmFolder)
+        val mirroredWorkFolder = vm.uiState.value.homeBookmarkFolders.firstOrNull { it.name == "Workspace" }
+        assertNotNull(mirroredWorkFolder)
+        assertEquals(2, mirroredWorkFolder!!.itemIds.size)
+
+        // Repeat copy adds 0 duplicates
+        val bmsBeforeRepeat = vm.uiState.value.bookmarks.size
+        assertEquals(0, vm.copyHomeSpeedDialFolderToBookmarks(workSdId))
+        assertEquals(bmsBeforeRepeat, vm.uiState.value.bookmarks.size)
+    }
+
+    @Test
+    fun `long pressing speed dial or bookmark folder shows copy folder option and invokes callback`() {
+        val sd1 = SpeedDialItem("sd-1", "One", "https://one.example")
+        val sd2 = SpeedDialItem("sd-2", "Two", "https://two.example")
+        val sdFolder = HomeIconFolder("sd-folder-1", "Daily", listOf("sd-1", "sd-2"), HomeFolderSection.SPEED_DIAL)
+
+        val bm1 = BookmarkItem("bm-1", "Alpha", "https://alpha.example", folderId = "folder-news", folderName = "News")
+        val bmFolder = HomeIconFolder("bm-sync-folder-news", "News", listOf("bm-1"), HomeFolderSection.BOOKMARK)
+
+        var copiedSdFolder: HomeIconFolder? = null
+        var copiedBmFolder: HomeIconFolder? = null
+        var activePill by mutableStateOf(0)
+
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.LIGHT) {
+                Box(modifier = Modifier.width(360.dp).height(640.dp)) {
+                    HomeScreen(
+                        searchQuery = "",
+                        speedDials = listOf(sd1, sd2),
+                        speedDialFolders = listOf(sdFolder),
+                        bookmarks = listOf(bm1),
+                        bookmarkFoldersOnHome = listOf(bmFolder),
+                        onSearchQueryChange = {},
+                        onSearchSubmit = {},
+                        onSpeedDialClick = {},
+                        onEditSpeedDial = {},
+                        onRemoveSpeedDial = {},
+                        onBookmarkClick = {},
+                        onEditBookmark = {},
+                        onDeleteBookmark = {},
+                        onRemoveBookmark = {},
+                        showSpeedDials = true,
+                        showBookmarks = true,
+                        showRecent = false,
+                        selectedPillType = activePill,
+                        onSelectPillType = { activePill = it },
+                        onCopySpeedDialFolderToBookmark = { copiedSdFolder = it },
+                        onCopyBookmarkFolderToSpeedDial = { copiedBmFolder = it }
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Long press Speed Dial folder -> Add to Bookmarks
+        composeRule.onNodeWithTag("speed_dial_folder_sd-folder-1").performTouchInput {
+            down(center)
+            advanceEventTime(650L)
+            up()
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Add to Bookmarks").assertIsDisplayed()
+        composeRule.onNodeWithTag("folder_menu_copy").performClick()
+        assertEquals(sdFolder.id, copiedSdFolder?.id)
+
+        // Switch to Bookmarks pill -> single-item mirrored folder renders & long press shows Add to Speed Dial
+        composeRule.onNodeWithTag("pill_menu_bookmark").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("bookmark_folder_bm-sync-folder-news").assertIsDisplayed().performTouchInput {
+            down(center)
+            advanceEventTime(650L)
+            up()
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Add to Speed Dial").assertIsDisplayed()
+        composeRule.onNodeWithTag("folder_menu_copy").performClick()
+        assertEquals(bmFolder.id, copiedBmFolder?.id)
+    }
 }

@@ -92,7 +92,8 @@ interface TabWebViewPersistentCallbacks {
         mimeType: String?,
         contentLength: Long,
         refererUrl: String? = null,
-        thumbnailUrl: String? = null
+        thumbnailUrl: String? = null,
+        streamHint: com.example.model.DownloadStreamHint = com.example.model.DownloadStreamHint.NORMAL
     ): Boolean = onEnqueueDownload(url, userAgent, contentDisposition, mimeType, contentLength)
     fun onEnqueueLocalFileDownload(
         tempFilePath: String,

@@ -38,6 +38,7 @@ import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CreateNewFolder
@@ -66,6 +67,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -74,6 +76,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -127,11 +130,15 @@ fun BookmarkScreen(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
     onExportToFile: ((format: String) -> Unit)? = null,
-    onImportFromFile: ((targetFolderId: String, targetFolderName: String) -> Unit)? = null
+    onImportFromFile: ((targetFolderId: String, targetFolderName: String) -> Unit)? = null,
+    onDeleteFolders: (Set<String>) -> Unit = { ids -> ids.forEach(onDeleteFolder) }
 ) {
     val context = LocalContext.current
     var isSelectionMode by remember { mutableStateOf(false) }
     val selectedIds = remember { mutableStateListOf<String>() }
+    var isFolderSelectionMode by remember { mutableStateOf(false) }
+    val selectedFolderIds = remember { mutableStateListOf<String>() }
+    var pendingDeleteFolderIds by remember { mutableStateOf<Set<String>?>(null) }
     var searchQuery by remember { mutableStateOf("") }
     var isSearching by remember { mutableStateOf(false) }
     var showCreateFolderDialog by remember { mutableStateOf(false) }
@@ -141,6 +148,13 @@ fun BookmarkScreen(
     var showAddDialog by remember { mutableStateOf(false) }
     var showTopOverflowMenu by remember { mutableStateOf(false) }
     var bookmarkToMove by remember { mutableStateOf<BookmarkItem?>(null) }
+
+    val deletableFolders = remember(folders) {
+        folders.filter { it.id != "folder-all" && it.id != "folder-mobile" }
+    }
+    val fallbackFolderName = remember(folders) {
+        folders.firstOrNull { it.id == "folder-mobile" }?.name ?: "Mobile Bookmarks"
+    }
 
     val filteredBookmarks = remember(bookmarks, selectedFolderId, searchQuery) {
         bookmarks.filter { bm ->
@@ -158,6 +172,7 @@ fun BookmarkScreen(
         enabled = true,
         onBack = {
             when {
+                isFolderSelectionMode -> { isFolderSelectionMode = false; selectedFolderIds.clear() }
                 isSelectionMode -> { isSelectionMode = false; selectedIds.clear() }
                 isSearching -> { isSearching = false; searchQuery = "" }
                 else -> onClose()
@@ -177,6 +192,7 @@ fun BookmarkScreen(
                         BouncyIconButton(
                             onClick = {
                                 when {
+                                    isFolderSelectionMode -> { isFolderSelectionMode = false; selectedFolderIds.clear() }
                                     isSelectionMode -> { isSelectionMode = false; selectedIds.clear() }
                                     isSearching -> { isSearching = false; searchQuery = "" }
                                     else -> onClose()
@@ -184,9 +200,20 @@ fun BookmarkScreen(
                             },
                             modifier = Modifier.size(48.dp).testTag("bookmark_back_button")
                         ) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = if (isSelectionMode) "Cancel selection" else "Back", tint = appTheme.onSurface, modifier = Modifier.size(20.dp))
+                            Icon(
+                                Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = if (isSelectionMode || isFolderSelectionMode) "Cancel selection" else "Back",
+                                tint = appTheme.onSurface,
+                                modifier = Modifier.size(20.dp)
+                            )
                         }
                         when {
+                            isFolderSelectionMode -> Text(
+                                "${selectedFolderIds.size} folder${if (selectedFolderIds.size == 1) "" else "s"} selected",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 18.sp,
+                                color = MaterialTheme.colorScheme.primary
+                            )
                             isSelectionMode -> Text("${selectedIds.size} selected", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = MaterialTheme.colorScheme.primary)
                             isSearching -> OutlinedTextField(
                                 value = searchQuery,
@@ -210,7 +237,33 @@ fun BookmarkScreen(
                     }
 
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (isSelectionMode) {
+                        if (isFolderSelectionMode) {
+                            SquareIconButton(
+                                icon = Icons.Filled.SelectAll,
+                                contentDescription = "Select All Folders",
+                                onClick = {
+                                    if (selectedFolderIds.size == deletableFolders.size) {
+                                        selectedFolderIds.clear()
+                                    } else {
+                                        selectedFolderIds.clear()
+                                        selectedFolderIds.addAll(deletableFolders.map { it.id })
+                                    }
+                                },
+                                testTag = "bookmark_select_all_folders"
+                            )
+                            SquareIconButton(
+                                icon = Icons.Filled.Delete,
+                                contentDescription = "Delete Selected Folders",
+                                iconTint = MaterialTheme.colorScheme.error,
+                                bgColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.8f),
+                                onClick = {
+                                    if (selectedFolderIds.isNotEmpty()) {
+                                        pendingDeleteFolderIds = selectedFolderIds.toSet()
+                                    }
+                                },
+                                testTag = "bookmark_delete_selected_folders"
+                            )
+                        } else if (isSelectionMode) {
                             SquareIconButton(
                                 icon = Icons.Filled.SelectAll,
                                 contentDescription = "Select All",
@@ -264,14 +317,28 @@ fun BookmarkScreen(
                                         leadingIcon = { Icon(Icons.Filled.FileUpload, contentDescription = null, modifier = Modifier.size(18.dp)) },
                                         onClick = { showTopOverflowMenu = false; showExportDialog = true }
                                     )
+                                    if (deletableFolders.isNotEmpty()) {
+                                        BouncyDropdownMenuItem(
+                                            text = { Text(stringResource(R.string.bookmark_select_folders)) },
+                                            leadingIcon = { Icon(Icons.Filled.SelectAll, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                            onClick = {
+                                                showTopOverflowMenu = false
+                                                isSelectionMode = false
+                                                selectedIds.clear()
+                                                selectedFolderIds.clear()
+                                                isFolderSelectionMode = true
+                                            },
+                                            modifier = Modifier.testTag("bookmark_select_folders_menu_item")
+                                        )
+                                    }
                                     val selectedFolder = folders.firstOrNull { it.id == selectedFolderId }
-                                    if (selectedFolder != null && !selectedFolder.isDefault) {
+                                    if (selectedFolder != null && selectedFolder.id != "folder-all" && selectedFolder.id != "folder-mobile") {
                                         BouncyDropdownMenuItem(
                                             text = { Text("Delete Folder '${selectedFolder.name}'", color = MaterialTheme.colorScheme.error) },
                                             leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp)) },
                                             onClick = {
                                                 showTopOverflowMenu = false
-                                                onDeleteFolder(selectedFolder.id)
+                                                pendingDeleteFolderIds = setOf(selectedFolder.id)
                                             }
                                         )
                                     }
@@ -305,37 +372,113 @@ fun BookmarkScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                 folders.forEach { folder ->
-                    val isSelected = folder.id == selectedFolderId
+                    val isAnchor = folder.id == "folder-all" || folder.id == "folder-mobile"
+                    val isCheckedForDelete = isFolderSelectionMode && folder.id in selectedFolderIds
+                    val isActive = !isFolderSelectionMode && folder.id == selectedFolderId
                     val count = if (folder.id == "folder-all") bookmarks.size else bookmarks.count { it.folderId == folder.id }
-                    val chipBounce = rememberBouncyClickAnimation(pressedScale = 0.92f)
-                    FilterChip(
-                        selected = isSelected,
-                        onClick = chipBounce.wrap { onSelectFolder(folder.id) },
-                        label = {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(folder.name, fontSize = 12.sp, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium)
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Surface(
-                                    shape = CircleShape,
-                                    color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                                    modifier = Modifier.size(18.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Text("$count", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                    val chipContainerColor = when {
+                        isCheckedForDelete -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.85f)
+                        isActive -> MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                        else -> MaterialTheme.colorScheme.surface
+                    }
+                    val chipBorderColor = when {
+                        isCheckedForDelete -> MaterialTheme.colorScheme.error
+                        isActive -> MaterialTheme.colorScheme.primary
+                        else -> MaterialTheme.colorScheme.outlineVariant
+                    }
+                    val chipLabelColor = when {
+                        isCheckedForDelete -> MaterialTheme.colorScheme.onErrorContainer
+                        isActive -> MaterialTheme.colorScheme.primary
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                    Box(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .height(34.dp)
+                            .alpha(if (isFolderSelectionMode && isAnchor) 0.45f else 1f)
+                            .clip(RoundedCornerShape(16.dp))
+                            .bouncyCombinedClickable(
+                                pressedScale = 0.92f,
+                                onClick = {
+                                    if (isFolderSelectionMode) {
+                                        if (!isAnchor) {
+                                            if (folder.id in selectedFolderIds) selectedFolderIds.remove(folder.id)
+                                            else selectedFolderIds.add(folder.id)
+                                        }
+                                    } else {
+                                        onSelectFolder(folder.id)
+                                    }
+                                },
+                                onLongClick = {
+                                    if (!isAnchor) {
+                                        isSelectionMode = false
+                                        selectedIds.clear()
+                                        isFolderSelectionMode = true
+                                        if (folder.id in selectedFolderIds) selectedFolderIds.remove(folder.id)
+                                        else selectedFolderIds.add(folder.id)
                                     }
                                 }
+                            )
+                            .background(chipContainerColor, RoundedCornerShape(16.dp))
+                            .border(
+                                width = if (isCheckedForDelete || isActive) 1.5.dp else 1.dp,
+                                color = chipBorderColor,
+                                shape = RoundedCornerShape(16.dp)
+                            )
+                            .padding(horizontal = 10.dp)
+                            .testTag("folder_chip_${folder.id}"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (isCheckedForDelete) {
+                                Icon(
+                                    imageVector = Icons.Filled.CheckCircle,
+                                    contentDescription = "Selected for deletion",
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(folder.colorHex))
+                                )
                             }
-                        },
-                        leadingIcon = { Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(Color(folder.colorHex))) },
-                        shape = RoundedCornerShape(16.dp),
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
-                            selectedLabelColor = MaterialTheme.colorScheme.primary
-                        ),
-                        modifier = Modifier
-                            .bouncyScale(chipBounce)
-                            .testTag("folder_chip_${folder.id}")
-                    )
+                            Text(
+                                text = folder.name,
+                                fontSize = 12.sp,
+                                fontWeight = if (isActive || isCheckedForDelete) FontWeight.Bold else FontWeight.Medium,
+                                color = chipLabelColor,
+                                maxLines = 1
+                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = when {
+                                    isCheckedForDelete -> MaterialTheme.colorScheme.error.copy(alpha = 0.16f)
+                                    isActive -> MaterialTheme.colorScheme.primaryContainer
+                                    else -> MaterialTheme.colorScheme.surfaceVariant
+                                },
+                                modifier = Modifier.size(18.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        "$count",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = when {
+                                            isCheckedForDelete -> MaterialTheme.colorScheme.error
+                                            isActive -> MaterialTheme.colorScheme.primary
+                                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
 
                 Surface(
@@ -489,6 +632,55 @@ fun BookmarkScreen(
             },
             dismissButton = {
                 BouncyTextButton(onClick = { showClearConfirmDialog = false }) { Text(stringResource(R.string.dialog_cancel)) }
+            }
+        )
+    }
+
+    pendingDeleteFolderIds?.let { idsToDelete ->
+        val matchingFolders = folders.filter { it.id in idsToDelete && it.id != "folder-all" && it.id != "folder-mobile" }
+        val namesSummary = when {
+            matchingFolders.isEmpty() -> ""
+            matchingFolders.size == 1 -> "'${matchingFolders.first().name}'"
+            matchingFolders.size <= 5 -> matchingFolders.joinToString(", ") { "'${it.name}'" }
+            else -> "${matchingFolders.size} folders"
+        }
+        AlertDialog(
+            onDismissRequest = { pendingDeleteFolderIds = null },
+            title = {
+                Text(
+                    if (matchingFolders.size == 1) "Delete folder?"
+                    else stringResource(R.string.bookmark_delete_folders_confirm),
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                val hint = stringResource(R.string.bookmark_delete_folders_hint, fallbackFolderName)
+                Text(
+                    if (namesSummary.isNotBlank()) "Delete $namesSummary? $hint" else hint
+                )
+            },
+            confirmButton = {
+                BouncyTextButton(
+                    onClick = {
+                        val validIds = matchingFolders.map { it.id }.toSet()
+                        if (validIds.isNotEmpty()) {
+                            onDeleteFolders(validIds)
+                            AppNotificationBus.show(
+                                if (validIds.size == 1) "Deleted 1 folder"
+                                else "Deleted ${validIds.size} folders"
+                            )
+                        }
+                        selectedFolderIds.clear()
+                        isFolderSelectionMode = false
+                        pendingDeleteFolderIds = null
+                    },
+                    modifier = Modifier.testTag("confirm_delete_folders")
+                ) {
+                    Text(stringResource(R.string.action_delete), color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                BouncyTextButton(onClick = { pendingDeleteFolderIds = null }) { Text(stringResource(R.string.dialog_cancel)) }
             }
         )
     }

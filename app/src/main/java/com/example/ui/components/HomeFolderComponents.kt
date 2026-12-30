@@ -62,6 +62,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
@@ -728,6 +729,9 @@ internal fun HomeFolderTile(
     onDragActiveChange: (Boolean) -> Unit = {},
     tileTagPrefix: String,
     tileBackgroundAlpha: Float = 1f,
+    copyFolderLabel: String? = null,
+    copyFolderIcon: ImageVector? = null,
+    onCopyFolder: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var showFolderMenu by remember { mutableStateOf(false) }
@@ -851,6 +855,25 @@ internal fun HomeFolderTile(
                         },
                         modifier = Modifier.testTag("folder_menu_open")
                     )
+                    if (onCopyFolder != null && !copyFolderLabel.isNullOrBlank()) {
+                        BouncyDropdownMenuItem(
+                            text = { Text(copyFolderLabel, fontSize = 13.sp, fontWeight = FontWeight.Medium) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = copyFolderIcon ?: Icons.AutoMirrored.Filled.DriveFileMove,
+                                    contentDescription = copyFolderLabel,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            contentPadding = HomeContextMenuItemPadding,
+                            onClick = {
+                                showFolderMenu = false
+                                onCopyFolder()
+                            },
+                            modifier = Modifier.testTag("folder_menu_copy")
+                        )
+                    }
                     BouncyDropdownMenuItem(
                         text = { Text("Ungroup folder", fontSize = 13.sp, fontWeight = FontWeight.Medium) },
                         leadingIcon = {

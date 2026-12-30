@@ -1549,6 +1549,69 @@ class FeaturePackAndHomeActionsTest {
         assertEquals(1, dedupedAuto.size)
         assertEquals(dup3.url, dedupedAuto.first().url)
     }
+
+    @Test
+    fun `media grabber hides media smaller than 1 MB and keeps 1 MB or larger and unknown size items`() {
+        val under1MbDirect = SniffedMediaItem(
+            url = "https://cdn.example.com/tiny.mp4",
+            title = "Tiny Clip",
+            kind = SniffedMediaKind.VIDEO,
+            sizeBytes = PageMediaSniffer.MIN_VISIBLE_MEDIA_SIZE_BYTES - 1L
+        )
+        val under1MbEstimated = SniffedMediaItem(
+            url = "https://cdn.example.com/small-stream/master.m3u8",
+            title = "Small Stream",
+            kind = SniffedMediaKind.STREAM,
+            estimatedSizeBytes = 750_000L
+        )
+        val exact1Mb = SniffedMediaItem(
+            url = "https://cdn.example.com/exact.mp4",
+            title = "Exact One MB",
+            kind = SniffedMediaKind.VIDEO,
+            sizeBytes = PageMediaSniffer.MIN_VISIBLE_MEDIA_SIZE_BYTES
+        )
+        val unknownSize = SniffedMediaItem(
+            url = "https://cdn.example.com/pending.mp4",
+            title = "Pending Size",
+            kind = SniffedMediaKind.VIDEO,
+            sizeBytes = null
+        )
+
+        val merged = PageMediaSniffer.mergeMediaLists(
+            existing = emptyList(),
+            incoming = listOf(under1MbDirect, under1MbEstimated, exact1Mb, unknownSize)
+        )
+        assertEquals(2, merged.size)
+        assertTrue(merged.any { it.url == exact1Mb.url })
+        assertTrue(merged.any { it.url == unknownSize.url })
+        assertFalse(merged.any { it.url == under1MbDirect.url })
+        assertFalse(merged.any { it.url == under1MbEstimated.url })
+
+        // When a later probe reveals unknownSize is < 1 MB, it is removed from the merged list
+        val afterProbe = PageMediaSniffer.mergeMediaLists(
+            existing = merged,
+            incoming = listOf(unknownSize.copy(sizeBytes = 512_000L))
+        )
+        assertEquals(listOf(exact1Mb.url), afterProbe.map { it.url })
+
+        // PageMediaSheet also hides < 1 MB items directly from counts and cards
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.LIGHT) {
+                PageMediaSheet(
+                    host = "cdn.example.com",
+                    items = listOf(under1MbDirect, exact1Mb),
+                    onRescan = {},
+                    onDownloadItem = {},
+                    onOpenInNewTab = {},
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Video (1)").assertIsDisplayed()
+        composeRule.onNodeWithText("Exact One MB").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithText("Tiny Clip").fetchSemanticsNodes().size)
+    }
 }
 
 

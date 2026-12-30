@@ -413,4 +413,89 @@ class BrowserSuggestionsAndDownloadFolderTest {
         viewModel.resetAllSettings()
         assertEquals("Downloads/Browson", viewModel.uiState.value.downloadLocationLabel)
     }
+
+    @Test
+    fun `bookmark screen supports selecting multiple folders and deleting them with confirmation`() {
+        var deletedFolders: Set<String> = emptySet()
+
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.LIGHT) {
+                BookmarkScreen(
+                    bookmarks = listOf(
+                        BookmarkItem("b1", "Android", "https://developer.android.com", folderId = "folder-favorites", folderName = "Favorites"),
+                        BookmarkItem("b2", "Kotlin", "https://kotlinlang.org", folderId = "folder-custom", folderName = "Custom")
+                    ),
+                    folders = listOf(
+                        BookmarkFolder("folder-all", "All Bookmarks", isDefault = true),
+                        BookmarkFolder("folder-mobile", "Mobile Bookmarks", isDefault = true),
+                        BookmarkFolder("folder-favorites", "Favorites", isDefault = true),
+                        BookmarkFolder("folder-custom", "Custom", isDefault = false)
+                    ),
+                    selectedFolderId = "folder-all",
+                    onSelectFolder = {},
+                    onCreateFolder = { _, _ -> },
+                    onDeleteFolder = {},
+                    onDeleteFolders = { deletedFolders = it },
+                    onNavigateToUrl = { _, _ -> },
+                    onDeleteBookmarks = {},
+                    onAddToSpeedDial = { true },
+                    onAddBookmark = { _, _, _, _ -> },
+                    onEditBookmark = {},
+                    onMoveBookmark = { _, _, _ -> },
+                    onImportBookmarks = { _, _, _ -> 0 },
+                    onExportJson = { "[]" },
+                    onExportHtml = { "<HTML></HTML>" },
+                    onClose = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Enter folder selection mode via overflow menu
+        composeRule.onNodeWithTag("bookmark_top_overflow_menu").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("bookmark_select_folders_menu_item").performClick()
+        composeRule.waitForIdle()
+
+        // Clicking anchor folders must not select them; clicking deletable folders selects both
+        composeRule.onNodeWithTag("folder_chip_folder-all").performClick()
+        composeRule.onNodeWithTag("folder_chip_folder-mobile").performClick()
+        composeRule.onNodeWithTag("folder_chip_folder-favorites").performClick()
+        composeRule.onNodeWithTag("folder_chip_folder-custom").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("bookmark_delete_selected_folders").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("confirm_delete_folders").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(setOf("folder-favorites", "folder-custom"), deletedFolders)
+    }
+
+    @Test
+    fun `viewmodel deleteBookmarkFolders removes selected folders protects anchors and moves bookmarks`() {
+        val viewModel = BrowserViewModel()
+        viewModel.createBookmarkFolder("Temp A", 0xFF10B981)
+        val folderAId = viewModel.uiState.value.selectedBookmarkFolderId
+        viewModel.addBookmark("Site A", "https://a.example.com", folderAId, "Temp A")
+
+        viewModel.createBookmarkFolder("Temp B", 0xFF3B82F6)
+        val folderBId = viewModel.uiState.value.selectedBookmarkFolderId
+        viewModel.addBookmark("Site B", "https://b.example.com", folderBId, "Temp B")
+
+        viewModel.deleteBookmarkFolders(setOf("folder-all", "folder-mobile", "folder-favorites", folderAId, folderBId))
+
+        val remainingIds = viewModel.uiState.value.bookmarkFolders.map { it.id }.toSet()
+        assertTrue("folder-all" in remainingIds)
+        assertTrue("folder-mobile" in remainingIds)
+        assertFalse("folder-favorites" in remainingIds)
+        assertFalse(folderAId in remainingIds)
+        assertFalse(folderBId in remainingIds)
+        assertEquals("folder-all", viewModel.uiState.value.selectedBookmarkFolderId)
+
+        val siteA = viewModel.uiState.value.bookmarks.first { it.title == "Site A" }
+        val siteB = viewModel.uiState.value.bookmarks.first { it.title == "Site B" }
+        assertEquals("folder-mobile", siteA.folderId)
+        assertEquals("folder-mobile", siteB.folderId)
+    }
 }

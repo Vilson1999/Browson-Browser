@@ -22,9 +22,13 @@ class TsToMp4Muxer(
     private val muxTrackByFamily = mutableMapOf<String, Int>()
     private val accumUs = mutableMapOf<String, Long>()
     private val lastWrittenPtsUs = mutableMapOf<String, Long>()
+    private val observedFrameDeltaUs = mutableMapOf<String, Long>()
     private var started = false
     private var orientationApplied = false
     private var buffer = ByteBuffer.allocateDirect(2 * 1024 * 1024)
+
+    var finishedProperly: Boolean = false
+        private set
 
     var appendedSegmentCount: Int = 0
         private set
@@ -71,9 +75,10 @@ class TsToMp4Muxer(
                 if (segment.discontinuity && !discontinuityHandled) {
                     val maxLastPts = lastWrittenPtsUs.values.maxOrNull()
                     if (maxLastPts != null) {
+                        val gapUs = observedFrameDeltaUs.values.maxOrNull() ?: 33_333L
                         val commonBase = maxOf(
                             accumUs.values.maxOrNull() ?: 0L,
-                            maxLastPts + 33_333L
+                            maxLastPts + gapUs
                         )
                         muxTrackByFamily.keys.forEach { k -> accumUs[k] = commonBase }
                     }
@@ -108,6 +113,7 @@ class TsToMp4Muxer(
             val windowSizePerFamily = 24
 
             fun writeSample(family: String, rawPtsUs: Long, codecFlags: Int, dataBytes: ByteArray?, readSize: Int) {
+                if (readSize <= 0) return
                 val basePts = segBase.getOrPut(family) { rawPtsUs }
                 val relPts = (rawPtsUs - basePts).coerceAtLeast(0L)
                 val prevMax = segMaxDelta[family] ?: 0L
@@ -144,6 +150,13 @@ class TsToMp4Muxer(
                 val minByFamily = initialWindows.mapValues { (_, list) ->
                     computeSegmentBasePts(list.map { it.rawPtsUs })
                 }
+                initialWindows.forEach { (fam, list) ->
+                    val sortedPts = list.map { it.rawPtsUs }.sorted()
+                    val deltas = sortedPts.zipWithNext { a, b -> b - a }.filter { it in 1_000L..250_000L }
+                    if (deltas.isNotEmpty()) {
+                        observedFrameDeltaUs[fam] = deltas[deltas.size / 2]
+                    }
+                }
                 val resolvedBases = resolveSegmentTrackBases(minByFamily)
                 segBase.putAll(resolvedBases)
                 val merged = initialWindows.values.flatten().sortedBy { it.rawPtsUs }
@@ -162,12 +175,12 @@ class TsToMp4Muxer(
                     continue
                 }
                 val sampleSizeHint = ex.sampleSize
-                if (sampleSizeHint > buffer.capacity()) {
+                if (sampleSizeHint > buffer.capacity() && sampleSizeHint <= MAX_SAMPLE_ALLOC_BYTES) {
                     buffer = ByteBuffer.allocateDirect(sampleSizeHint.toInt() + 65_536)
                 }
                 buffer.clear()
                 val readSize = ex.readSampleData(buffer, 0)
-                if (readSize < 0) {
+                if (readSize <= 0) {
                     ex.advance()
                     continue
                 }
@@ -204,7 +217,7 @@ class TsToMp4Muxer(
             // Advance stitched timeline strictly forward and keep A/V tracks aligned across segments.
             var commonNextBase = 0L
             muxTrackByFamily.keys.forEach { family ->
-                val defaultFrameGap = if (family == "audio") 23_220L else 33_333L
+                val defaultFrameGap = observedFrameDeltaUs[family] ?: if (family == "audio") 23_220L else 33_333L
                 val actualSpanUs = (segMaxDelta[family] ?: 0L) + if (segMaxDelta.containsKey(family)) defaultFrameGap else 0L
                 val advanceUs = maxOf(segDurUs, actualSpanUs)
                 val nextBase = (accumUs[family] ?: 0L) + advanceUs
@@ -235,15 +248,30 @@ class TsToMp4Muxer(
     }
 
     fun finish() {
-        try {
-            if (started) muxer.stop()
-        } catch (_: Exception) {
+        finishedProperly = try {
+            if (started) {
+                muxer.stop()
+                true
+            } else {
+                false
+            }
+        } catch (e: Exception) {
+            Log.w("TsToMp4", "muxer stop failed: ${e.message}")
+            false
         }
         runCatching { muxer.release() }
     }
 
     companion object {
         private const val MAX_SHARED_AV_SKEW_US = 2_000_000L
+        private const val MAX_SAMPLE_ALLOC_BYTES = 16L * 1024L * 1024L
+
+        internal fun computeMedianFrameDeltaUs(windowPtsUs: List<Long>, fallbackUs: Long): Long {
+            if (windowPtsUs.size < 2) return fallbackUs
+            val sorted = windowPtsUs.sorted()
+            val deltas = sorted.zipWithNext { a, b -> b - a }.filter { it in 1_000L..250_000L }
+            return if (deltas.isNotEmpty()) deltas[deltas.size / 2] else fallbackUs
+        }
 
         /**
          * Returns the true minimum PTS across the initial sample window so H.264/HEVC

@@ -57,6 +57,15 @@ data class ParsedStreamManifestMetadata(
 )
 
 object PageMediaSniffer {
+    const val MIN_VISIBLE_MEDIA_SIZE_BYTES = 1024L * 1024L
+
+    fun isBelowMinVisibleSize(item: SniffedMediaItem): Boolean {
+        val knownSize = item.sizeBytes?.takeIf { it > 0L }
+            ?: item.estimatedSizeBytes?.takeIf { it > 0L }
+            ?: return false
+        return knownSize < MIN_VISIBLE_MEDIA_SIZE_BYTES
+    }
+
     private val VIDEO_EXTENSIONS = setOf("mp4", "webm", "mov", "m4v", "mkv", "3gp", "avi", "flv")
     private val AUDIO_EXTENSIONS = setOf("mp3", "m4a", "aac", "ogg", "opus", "flac", "wav", "weba")
     private val STREAM_EXTENSIONS = setOf("m3u8", "mpd", "m3u")
@@ -1139,7 +1148,7 @@ object PageMediaSniffer {
         incoming: List<SniffedMediaItem>,
         maxItems: Int = 40
     ): List<SniffedMediaItem> {
-        if (incoming.isEmpty()) return existing
+        if (incoming.isEmpty()) return existing.filterNot { isBelowMinVisibleSize(it) }
         val byKey = LinkedHashMap<String, SniffedMediaItem>()
 
         fun mergePair(prev: SniffedMediaItem, item: SniffedMediaItem): SniffedMediaItem {
@@ -1259,6 +1268,7 @@ object PageMediaSniffer {
             .toSet()
 
         val filtered = mergedValues.filter { item ->
+            if (isBelowMinVisibleSize(item)) return@filter false
             val isVideoOrStreamBlob = item.isMseBlob ||
                 (item.url.startsWith("blob:", ignoreCase = true) &&
                     (item.kind == SniffedMediaKind.VIDEO || item.kind == SniffedMediaKind.STREAM))
@@ -2547,8 +2557,12 @@ object PageMediaSniffer {
                     val attrs = HLS_ATTR_REGEX.findAll(line).associate {
                         it.groupValues[1].uppercase(Locale.ROOT) to (it.groupValues[2].ifEmpty { it.groupValues[3] }).trim()
                     }
+                    val peakBw = attrs["BANDWIDTH"]?.toLongOrNull() ?: 0L
                     val avgBw = attrs["AVERAGE-BANDWIDTH"]?.toLongOrNull() ?: 0L
-                    val bandwidth = HLS_BANDWIDTH_REGEX.find(line)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: avgBw
+                    val bandwidth = peakBw.takeIf { it > 0L }
+                        ?: avgBw.takeIf { it > 0L }
+                        ?: HLS_BANDWIDTH_REGEX.find(line)?.groupValues?.getOrNull(1)?.toLongOrNull()
+                        ?: 0L
                     val resMatch = HLS_RESOLUTION_REGEX.find(line)
                     val w = resMatch?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
                     val rawH = resMatch?.groupValues?.getOrNull(2)?.toIntOrNull() ?: 0
@@ -2645,6 +2659,30 @@ object PageMediaSniffer {
         )
     }
 
+    internal fun hasActualDashDrm(mpdText: String): Boolean {
+        val cpRegex = Regex("""<ContentProtection\b([^>]*)>""", RegexOption.IGNORE_CASE)
+        for (match in cpRegex.findAll(mpdText)) {
+            val attrs = MPD_ATTR_REGEX.findAll(match.groupValues[1])
+                .associate { it.groupValues[1].lowercase(Locale.ROOT) to it.groupValues[2].lowercase(Locale.ROOT) }
+            val scheme = attrs["schemeiduri"].orEmpty()
+            val value = attrs["value"].orEmpty()
+            if (scheme.contains("edef8ba9") || // Widevine
+                scheme.contains("9a04f079") || // PlayReady
+                scheme.contains("e2719d58") || // ClearKey
+                scheme.contains("94ce86fb") || // FairPlay
+                scheme.contains("f239e769") || // Adobe PrimeTime
+                scheme.contains("mp4protection") ||
+                value.contains("cenc") ||
+                value.contains("cbcs") ||
+                value.contains("cens") ||
+                value.contains("cbc1")
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
     fun parseDashManifest(mpdText: String): ParsedStreamManifestMetadata {
         if (mpdText.isBlank()) return ParsedStreamManifestMetadata()
         var bestHeight = 0
@@ -2652,11 +2690,18 @@ object PageMediaSniffer {
         var bestBandwidth = 0L
         val allHeights = linkedSetOf<Int>()
         val audioLanguages = linkedSetOf<String>()
-        val isDrmProtected = mpdText.contains("<ContentProtection", ignoreCase = true)
+        val isDrmProtected = hasActualDashDrm(mpdText)
         val isLive = MPD_TYPE_DYNAMIC_REGEX.containsMatchIn(mpdText)
-        val durationSeconds = MPD_DURATION_ATTR_REGEX.find(mpdText)
+        var durationSeconds = MPD_DURATION_ATTR_REGEX.find(mpdText)
             ?.groupValues?.getOrNull(1)
             ?.let { parseIsoDurationSeconds(it) } ?: 0.0
+        if (durationSeconds <= 0.0) {
+            val periodDurRegex = Regex("""<Period\b[^>]*\bduration\s*=\s*"([^"]+)"""", RegexOption.IGNORE_CASE)
+            durationSeconds = periodDurRegex.findAll(mpdText)
+                .map { parseIsoDurationSeconds(it.groupValues[1]) }
+                .filter { it > 0.0 }
+                .sum()
+        }
 
         val repRegex = Regex("""<Representation\b([^>]+)>""", RegexOption.IGNORE_CASE)
         for (match in repRegex.findAll(mpdText)) {
@@ -2679,13 +2724,17 @@ object PageMediaSniffer {
 
         val adaptationBlockRegex = Regex("""<AdaptationSet\b([^>]*)(?:>(.*?)</AdaptationSet>|/>)""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
         val childLabelRegex = Regex("""<Label[^>]*>([^<]+)</Label>""", RegexOption.IGNORE_CASE)
+        val childAudioMimeRegex = Regex("""mimeType\s*=\s*"audio/""", RegexOption.IGNORE_CASE)
         for (match in adaptationBlockRegex.findAll(mpdText)) {
             val attrs = MPD_ATTR_REGEX.findAll(match.groupValues[1])
                 .associate { it.groupValues[1].lowercase(Locale.ROOT) to it.groupValues[2] }
             val body = match.groupValues.getOrNull(2).orEmpty()
             val contentType = attrs["contenttype"]?.lowercase(Locale.ROOT).orEmpty()
             val mimeType = attrs["mimetype"]?.lowercase(Locale.ROOT).orEmpty()
-            if (contentType == "audio" || mimeType.startsWith("audio/")) {
+            val isAudioSet = contentType == "audio" ||
+                mimeType.startsWith("audio/") ||
+                (contentType.isEmpty() && mimeType.isEmpty() && childAudioMimeRegex.containsMatchIn(body))
+            if (isAudioSet) {
                 val childLabel = childLabelRegex.find(body)?.groupValues?.getOrNull(1)?.trim()
                 val lang = normalizeAudioLanguage(attrs["lang"])
                     ?: normalizeAudioLanguage(attrs["label"])

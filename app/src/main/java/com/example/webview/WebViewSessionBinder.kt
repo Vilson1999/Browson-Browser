@@ -249,8 +249,9 @@ object WebViewSessionBinder {
                 }
             }
             if (notifyIfWishlistFound &&
+                merged.isNotEmpty() &&
                 isMediaGrabberWishlisted(pageContextUrl, liveCfg) &&
-                filtered.any { !it.isMseBlob }
+                merged.any { !it.isMseBlob }
             ) {
                 val normalizedPageKey = PageMediaSniffer.normalizeMediaPageKey(pageContextUrl)
                 if (normalizedPageKey.isNotBlank() && session.lastAutoMediaScanUrl != normalizedPageKey) {
@@ -1058,6 +1059,16 @@ object WebViewSessionBinder {
                                         val cd = "attachment; filename=\"$fallbackName\""
                                         val p = persistent()
                                         if (p != null) {
+                                            val fallbackHint = when {
+                                                BrowserDownloadManager.isDashStream(fallbackItem.url, fallbackMime) ->
+                                                    com.example.model.DownloadStreamHint.MEDIA_GRABBER_DASH
+                                                BrowserDownloadManager.isMpegTsStream(fallbackItem.url, fallbackMime) ->
+                                                    com.example.model.DownloadStreamHint.MEDIA_GRABBER_MPEG_TS
+                                                fallbackItem.kind == SniffedMediaKind.STREAM ||
+                                                    BrowserDownloadManager.isHlsStream(fallbackItem.url, fallbackMime) ->
+                                                    com.example.model.DownloadStreamHint.MEDIA_GRABBER_HLS
+                                                else -> com.example.model.DownloadStreamHint.MEDIA_GRABBER_DIRECT
+                                            }
                                             val handled = p.onEnqueueMediaDownload(
                                                 url = fallbackItem.url,
                                                 userAgent = ua,
@@ -1065,7 +1076,8 @@ object WebViewSessionBinder {
                                                 mimeType = fallbackMime,
                                                 contentLength = fallbackItem.sizeBytes ?: -1L,
                                                 refererUrl = fallbackItem.refererUrl,
-                                                thumbnailUrl = fallbackItem.thumbnailUrl
+                                                thumbnailUrl = fallbackItem.thumbnailUrl,
+                                                streamHint = fallbackHint
                                             )
                                             if (!handled) {
                                                 val ext = BrowserDownloadManager.extractDownloadExtension(fallbackName).ifBlank { "mp4" }
@@ -1224,10 +1236,7 @@ object WebViewSessionBinder {
                             if (session.isDestroyed || !isCurrentTab()) return
                             val cleanMsg = message?.trim()?.take(240)?.takeIf { it.isNotBlank() }
                                 ?: BlobDownloadHelper.GENERIC_BLOB_ERROR_MESSAGE
-                            val fallbackItem = if (cleanMsg == BlobDownloadHelper.MSE_BLOB_ERROR_MESSAGE ||
-                                cleanMsg.contains("video", ignoreCase = true) ||
-                                cleanMsg.contains("blob", ignoreCase = true)
-                            ) {
+                            val fallbackItem = if (cleanMsg == BlobDownloadHelper.MSE_BLOB_ERROR_MESSAGE) {
                                 BlobDownloadHelper.selectBestFallbackMedia(pool.sniffedMediaByTab[tabKey].orEmpty())
                             } else null
                             post {
@@ -1245,6 +1254,16 @@ object WebViewSessionBinder {
                                     val cd = "attachment; filename=\"$fallbackName\""
                                     val p = persistent()
                                     if (p != null) {
+                                        val fallbackHint = when {
+                                            BrowserDownloadManager.isDashStream(fallbackItem.url, fallbackMime) ->
+                                                com.example.model.DownloadStreamHint.MEDIA_GRABBER_DASH
+                                            BrowserDownloadManager.isMpegTsStream(fallbackItem.url, fallbackMime) ->
+                                                com.example.model.DownloadStreamHint.MEDIA_GRABBER_MPEG_TS
+                                            fallbackItem.kind == SniffedMediaKind.STREAM ||
+                                                BrowserDownloadManager.isHlsStream(fallbackItem.url, fallbackMime) ->
+                                                com.example.model.DownloadStreamHint.MEDIA_GRABBER_HLS
+                                            else -> com.example.model.DownloadStreamHint.MEDIA_GRABBER_DIRECT
+                                        }
                                         val handled = p.onEnqueueMediaDownload(
                                             url = fallbackItem.url,
                                             userAgent = ua,
@@ -1252,7 +1271,8 @@ object WebViewSessionBinder {
                                             mimeType = fallbackMime,
                                             contentLength = fallbackItem.sizeBytes ?: -1L,
                                             refererUrl = fallbackItem.refererUrl,
-                                            thumbnailUrl = fallbackItem.thumbnailUrl
+                                            thumbnailUrl = fallbackItem.thumbnailUrl,
+                                            streamHint = fallbackHint
                                         )
                                         if (!handled) {
                                             val ext = BrowserDownloadManager.extractDownloadExtension(fallbackName).ifBlank { "mp4" }

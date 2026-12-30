@@ -13,6 +13,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -266,11 +267,12 @@ object AndroidMediaMuxerEngine : HlsMp4MuxerEngine {
 
                     if (trackMap.isEmpty()) continue
 
-                    var buffer = ByteBuffer.allocateDirect(maxBufSize)
+                    var buffer = ByteBuffer.allocateDirect(maxBufSize.coerceIn(65_536, 8 * 1024 * 1024))
                     val info = MediaCodec.BufferInfo()
                     val trackFamilyByMux = mimeToMuxTrack.entries.associate { (fam, idx) -> idx to fam }
                     val expectedMuxTracks = trackMap.values.toSet()
                     val runBaseByMux = mutableMapOf<Int, Long>()
+                    val observedDeltaByMux = mutableMapOf<Int, Long>()
                     data class BufferedRunSample(
                         val muxTrack: Int,
                         val data: ByteArray,
@@ -283,6 +285,7 @@ object AndroidMediaMuxerEngine : HlsMp4MuxerEngine {
                     var sampleCounter = 0
 
                     fun emitSample(muxTrack: Int, rawPts: Long, codecFlags: Int, dataBytes: ByteArray?, readSize: Int) {
+                        if (readSize <= 0) return
                         val basePts = runBaseByMux.getOrPut(muxTrack) { rawPts }
                         var adjustedPts = (rawPts - basePts).coerceAtLeast(0L) + runBaseOffsetUs
                         val prevPts = lastWrittenPts[muxTrack]
@@ -319,9 +322,14 @@ object AndroidMediaMuxerEngine : HlsMp4MuxerEngine {
                             fam to TsToMp4Muxer.computeSegmentBasePts(list.map { it.rawPtsUs })
                         }
                         val resolvedByFamily = TsToMp4Muxer.resolveSegmentTrackBases(minByFamily)
-                        initialWindows.keys.forEach { muxTrack ->
+                        initialWindows.forEach { (muxTrack, list) ->
                             val fam = trackFamilyByMux[muxTrack] ?: "track_$muxTrack"
                             runBaseByMux[muxTrack] = resolvedByFamily[fam] ?: (minByFamily[fam] ?: 0L)
+                            val fallbackDelta = if (fam == "audio") 23_220L else 33_333L
+                            observedDeltaByMux[muxTrack] = TsToMp4Muxer.computeMedianFrameDeltaUs(
+                                list.map { it.rawPtsUs },
+                                fallbackDelta
+                            )
                         }
                         val merged = initialWindows.values.flatten().sortedBy { it.rawPtsUs }
                         initialWindows.clear()
@@ -339,12 +347,12 @@ object AndroidMediaMuxerEngine : HlsMp4MuxerEngine {
                             continue
                         }
                         val sampleSizeHint = extractor.sampleSize
-                        if (sampleSizeHint > buffer.capacity()) {
+                        if (sampleSizeHint > buffer.capacity() && sampleSizeHint <= 16L * 1024L * 1024L) {
                             buffer = ByteBuffer.allocateDirect(sampleSizeHint.toInt() + 65536)
                         }
                         buffer.clear()
                         val readSize = extractor.readSampleData(buffer, 0)
-                        if (readSize < 0) {
+                        if (readSize <= 0) {
                             extractor.advance()
                             continue
                         }
@@ -373,7 +381,8 @@ object AndroidMediaMuxerEngine : HlsMp4MuxerEngine {
                     }
                     flushInitialWindows()
 
-                    runBaseOffsetUs = (lastWrittenPts.values.maxOrNull() ?: 0L) + 33_333L
+                    val nextRunGapUs = observedDeltaByMux.values.maxOrNull() ?: 33_333L
+                    runBaseOffsetUs = (lastWrittenPts.values.maxOrNull() ?: 0L) + nextRunGapUs
                     onProgress(((runIdx + 1).toFloat() / videoRuns.size.toFloat()).coerceIn(0f, 0.99f))
                 } finally {
                     runCatching { extractor.release() }
@@ -586,7 +595,7 @@ object AndroidMediaMuxerEngine : HlsMp4MuxerEngine {
             }
             outBuf.clear()
             val readSize = ext.readSampleData(outBuf, 0)
-            if (readSize < 0) {
+            if (readSize <= 0) {
                 ext.advance()
                 return null
             }
@@ -644,7 +653,9 @@ object AndroidMediaMuxerEngine : HlsMp4MuxerEngine {
             muxer.start()
             muxerStarted = true
 
-            var buffer = ByteBuffer.allocateDirect(maxOf(videoCursor.maxInputSize, audioCursor.maxInputSize))
+            val initialBufBytes = maxOf(videoCursor.maxInputSize, audioCursor.maxInputSize)
+                .coerceIn(65_536, 8 * 1024 * 1024)
+            var buffer = ByteBuffer.allocateDirect(initialBufBytes)
             val info = MediaCodec.BufferInfo()
             val totalRuns = (videoRuns.size + audioRuns.size).coerceAtLeast(1)
             var sampleCounter = 0
@@ -710,6 +721,10 @@ class HlsToMp4Downloader(
     },
     private val maxConcurrentSegments: Int = 4
 ) {
+    private val fetchMutexes = ConcurrentHashMap<String, Mutex>()
+
+    private fun fetchMutexFor(key: String): Mutex =
+        fetchMutexes.getOrPut(key) { Mutex() }
 
     data class ConversionResult(
         val outputFile: File,
@@ -1495,20 +1510,28 @@ class HlsToMp4Downloader(
                                     if (segKey.method.equals("AES-128", ignoreCase = true)) {
                                         val keyUri = segKey.uri?.takeIf { it.isNotBlank() }
                                             ?: throw HlsConversionException("Missing AES-128 decryption key URL")
-                                        val keyBytes = keyCache[keyUri] ?: fetchBytes(
-                                            url = keyUri,
-                                            userAgent = userAgent,
-                                            referer = referer,
-                                            byteRangeLength = null,
-                                            byteRangeOffset = null,
-                                            isStillActive = isStillActive,
-                                            registerCall = registerCall,
-                                            unregisterCall = unregisterCall
-                                        ).also { fetched ->
-                                            if (fetched.size != 16) {
-                                                throw HlsConversionException("Invalid AES-128 key size (${fetched.size} bytes)")
+                                        val keyBytes = keyCache[keyUri] ?: run {
+                                            val keyLock = fetchMutexFor("key:$keyUri")
+                                            keyLock.lock()
+                                            try {
+                                                keyCache[keyUri] ?: fetchBytes(
+                                                    url = keyUri,
+                                                    userAgent = userAgent,
+                                                    referer = referer,
+                                                    byteRangeLength = null,
+                                                    byteRangeOffset = null,
+                                                    isStillActive = isStillActive,
+                                                    registerCall = registerCall,
+                                                    unregisterCall = unregisterCall
+                                                ).also { fetched ->
+                                                    if (fetched.size != 16) {
+                                                        throw HlsConversionException("Invalid AES-128 key size (${fetched.size} bytes)")
+                                                    }
+                                                    keyCache[keyUri] = fetched
+                                                }
+                                            } finally {
+                                                keyLock.unlock()
                                             }
-                                            keyCache[keyUri] = fetched
                                         }
                                         val ivBytes = buildHlsIv(segKey.ivHex, seg.sequenceNumber)
                                         rawBytes = Aes128.decrypt(rawBytes, keyBytes, ivBytes)
@@ -1518,22 +1541,35 @@ class HlsToMp4Downloader(
                                 }
 
                                 val cleanBytes = normalizeSegmentPayload(rawBytes)
+                                if (cleanBytes.isEmpty()) {
+                                    throw IOException("Empty HLS media segment")
+                                }
                                 if (fetchInitMap && seg.initMap != null) {
                                     val initMap = seg.initMap
                                     val initKey = "${initMap.uri}|${initMap.byteRangeLength ?: -1}|${initMap.byteRangeOffset ?: -1}"
                                     if (!initCache.containsKey(initKey)) {
-                                        val initBytes = fetchBytes(
-                                            url = initMap.uri,
-                                            userAgent = userAgent,
-                                            referer = referer,
-                                            byteRangeLength = initMap.byteRangeLength,
-                                            byteRangeOffset = initMap.byteRangeOffset,
-                                            isStillActive = isStillActive,
-                                            registerCall = registerCall,
-                                            unregisterCall = unregisterCall,
-                                            onThrottleBytes = onThrottleBytes
-                                        )
-                                        initCache[initKey] = initBytes
+                                        val initLock = fetchMutexFor("init:$initKey")
+                                        initLock.lock()
+                                        try {
+                                            if (!initCache.containsKey(initKey)) {
+                                                val initBytes = fetchBytes(
+                                                    url = initMap.uri,
+                                                    userAgent = userAgent,
+                                                    referer = referer,
+                                                    byteRangeLength = initMap.byteRangeLength,
+                                                    byteRangeOffset = initMap.byteRangeOffset,
+                                                    isStillActive = isStillActive,
+                                                    registerCall = registerCall,
+                                                    unregisterCall = unregisterCall,
+                                                    onThrottleBytes = onThrottleBytes
+                                                )
+                                                if (initBytes.isNotEmpty()) {
+                                                    initCache[initKey] = initBytes
+                                                }
+                                            }
+                                        } finally {
+                                            initLock.unlock()
+                                        }
                                     }
                                 }
 
@@ -1634,7 +1670,7 @@ class HlsToMp4Downloader(
                 }
             }
             muxer.finish()
-            val ok = muxer.wroteAnySample && outputMp4File.exists() && outputMp4File.length() > 0L
+            val ok = muxer.finishedProperly && muxer.wroteAnySample && outputMp4File.exists() && outputMp4File.length() > 0L
             if (!ok) {
                 runCatching { outputMp4File.delete() }
             }

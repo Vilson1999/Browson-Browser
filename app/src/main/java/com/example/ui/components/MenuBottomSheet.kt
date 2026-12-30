@@ -253,8 +253,20 @@ fun MenuBottomSheet(
     val containerColor = appTheme.surface
     val tileBorder = appTheme.cardBorder
     val statPillAlpha = MENU_STAT_PILL_ALPHA
-    val topStatColors = remember(appTheme.primary, containerColor, statPillAlpha) {
-        resolveMenuStatPillColors(appTheme.primary, containerColor, statPillAlpha)
+    val statBackgrounds = remember(appTheme.isDark) {
+        resolveMenuStatPillBackgrounds(isDark = appTheme.isDark)
+    }
+    val adStatColors = remember(statBackgrounds.adBlocker, containerColor, statPillAlpha) {
+        resolveMenuStatPillColors(statBackgrounds.adBlocker, containerColor, statPillAlpha)
+    }
+    val trackerStatColors = remember(statBackgrounds.trackerBlocker, containerColor, statPillAlpha) {
+        resolveMenuStatPillColors(statBackgrounds.trackerBlocker, containerColor, statPillAlpha)
+    }
+    val popupStatColors = remember(statBackgrounds.popupBlocker, containerColor, statPillAlpha) {
+        resolveMenuStatPillColors(statBackgrounds.popupBlocker, containerColor, statPillAlpha)
+    }
+    val privacyStatColors = remember(statBackgrounds.security, containerColor, statPillAlpha) {
+        resolveMenuStatPillColors(statBackgrounds.security, containerColor, statPillAlpha)
     }
     val statIconColors = remember(appTheme.isDark) {
         resolveMenuStatIconColors(isDark = appTheme.isDark)
@@ -369,8 +381,8 @@ fun MenuBottomSheet(
                         label = "Ads",
                         count = blockedAdsCount,
                         accentColor = statIconColors.adBlocker,
-                        backgroundColor = topStatColors.background,
-                        textColor = topStatColors.foreground,
+                        backgroundColor = adStatColors.background,
+                        textColor = adStatColors.foreground,
                         testTag = "menu_stat_ad_blocker",
                         modifier = Modifier.weight(1f),
                         onClick = {
@@ -383,8 +395,8 @@ fun MenuBottomSheet(
                         label = "Tracker",
                         count = blockedTrackersCount,
                         accentColor = statIconColors.trackerBlocker,
-                        backgroundColor = topStatColors.background,
-                        textColor = topStatColors.foreground,
+                        backgroundColor = trackerStatColors.background,
+                        textColor = trackerStatColors.foreground,
                         testTag = "menu_stat_tracker_blocker",
                         modifier = Modifier.weight(1f),
                         onClick = {
@@ -397,8 +409,8 @@ fun MenuBottomSheet(
                         label = "Popups",
                         count = blockedPopupsCount,
                         accentColor = statIconColors.popupBlocker,
-                        backgroundColor = topStatColors.background,
-                        textColor = topStatColors.foreground,
+                        backgroundColor = popupStatColors.background,
+                        textColor = popupStatColors.foreground,
                         testTag = "menu_stat_popup_blocker",
                         modifier = Modifier.weight(1f),
                         onClick = {
@@ -411,8 +423,8 @@ fun MenuBottomSheet(
                         label = "Privacy",
                         count = blockedPrivacyCount,
                         accentColor = statIconColors.security,
-                        backgroundColor = topStatColors.background,
-                        textColor = topStatColors.foreground,
+                        backgroundColor = privacyStatColors.background,
+                        textColor = privacyStatColors.foreground,
                         testTag = "menu_stat_privacy_blocker",
                         modifier = Modifier.weight(1f),
                         onClick = {
@@ -702,7 +714,7 @@ private fun formatCompactStat(count: Int): String {
     }
 }
 
-internal const val MENU_STAT_PILL_ALPHA = 0.30f
+internal const val MENU_STAT_PILL_ALPHA = 1f
 internal const val TOOL_MENU_PILL_UNSELECTED_ALPHA = 0.10f
 internal const val TOOL_MENU_PILL_SELECTED_ALPHA = 0.80f
 
@@ -720,13 +732,38 @@ internal fun resolveMenuStatPillColors(
     val bg = baseColor.copy(alpha = alpha)
     val compositedBg = bg.compositeOver(sheetSurface)
     val whiteContrast = ColorUtils.calculateContrast(Color.White.toArgb(), compositedBg.toArgb())
-    val darkContrast = ColorUtils.calculateContrast(Color(0xFF0F172A).toArgb(), compositedBg.toArgb())
-    val fg = if (whiteContrast >= darkContrast) Color.White else Color(0xFF0F172A)
+    val blackContrast = ColorUtils.calculateContrast(Color.Black.toArgb(), compositedBg.toArgb())
+    val fg = if (whiteContrast >= blackContrast) Color.White else Color.Black
     return MenuStatPillColors(
         background = bg,
         border = Color.Transparent,
         foreground = fg
     )
+}
+
+internal data class MenuStatPillBackgrounds(
+    val adBlocker: Color,
+    val trackerBlocker: Color,
+    val popupBlocker: Color,
+    val security: Color
+)
+
+internal fun resolveMenuStatPillBackgrounds(isDark: Boolean): MenuStatPillBackgrounds {
+    return if (isDark) {
+        MenuStatPillBackgrounds(
+            adBlocker = Color(0xFF451A1E),
+            trackerBlocker = Color(0xFF172B4D),
+            popupBlocker = Color(0xFF3E3111),
+            security = Color(0xFF143524)
+        )
+    } else {
+        MenuStatPillBackgrounds(
+            adBlocker = Color(0xFFFEE2E2),
+            trackerBlocker = Color(0xFFDBEAFE),
+            popupBlocker = Color(0xFFFEF9C3),
+            security = Color(0xFFDCFCE7)
+        )
+    }
 }
 
 internal data class MenuStatIconColors(

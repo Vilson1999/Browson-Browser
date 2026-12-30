@@ -95,6 +95,7 @@ import com.example.data.SiteRule
 import com.example.data.SiteSettingsStore
 import com.example.dns.CustomDnsServer
 import com.example.downloads.BrowserDownloadManager
+import com.example.model.DownloadStreamHint
 import com.example.model.ExternalAppLinkMode
 import com.example.model.SavedLoginEntry
 import com.example.model.WebpageThemeOverride
@@ -291,7 +292,7 @@ fun BrowserScreen(
     onTabNavigationUpdate: ((tabId: String, url: String, title: String?, canGoBack: Boolean, canGoForward: Boolean, recordHistory: Boolean) -> Unit)? = null,
     savedScrollY: Int = 0,
     onTabScrollYChanged: (tabId: String, scrollY: Int) -> Unit = { _, _ -> },
-    onEnqueueMediaDownload: ((url: String, userAgent: String, contentDisposition: String?, mimeType: String?, contentLength: Long, refererUrl: String?, thumbnailUrl: String?) -> Unit)? = null,
+    onEnqueueMediaDownload: ((url: String, userAgent: String, contentDisposition: String?, mimeType: String?, contentLength: Long, refererUrl: String?, thumbnailUrl: String?, streamHint: DownloadStreamHint) -> Unit)? = null,
     backgroundMediaPlaybackEnabled: Boolean = true,
     youtubeBackgroundPlayEnabled: Boolean = true,
     onTabMediaPlaybackChanged: (
@@ -612,7 +613,7 @@ fun BrowserScreen(
                     if (tabKeySnapshot == currentTabKey) {
                         pageMediaSheetItems = merged
                     }
-                    if (notifyIfWishlistFound && isMediaGrabberWishlisted(targetUrlSnapshot)) {
+                    if (notifyIfWishlistFound && merged.isNotEmpty() && isMediaGrabberWishlisted(targetUrlSnapshot)) {
                         val normalizedPageKey = PageMediaSniffer.normalizeMediaPageKey(targetUrlSnapshot)
                         if (normalizedPageKey.isNotBlank() &&
                             activeSessionForScan != null &&
@@ -698,8 +699,14 @@ fun BrowserScreen(
                 mimeType = effectiveMime,
                 preferredTitle = suggestedTitle
             )
+            val streamHint = when {
+                isDash -> DownloadStreamHint.MEDIA_GRABBER_DASH
+                isMpegTs -> DownloadStreamHint.MEDIA_GRABBER_MPEG_TS
+                isHls -> DownloadStreamHint.MEDIA_GRABBER_HLS
+                else -> DownloadStreamHint.MEDIA_GRABBER_DIRECT
+            }
             if (mediaEnqueueHandler != null) {
-                mediaEnqueueHandler(cleanUrl, ua, syntheticDisposition, effectiveMime, -1L, refererUrl, thumbnailUrl)
+                mediaEnqueueHandler(cleanUrl, ua, syntheticDisposition, effectiveMime, -1L, refererUrl, thumbnailUrl, streamHint)
             } else if (enqueueHandler != null) {
                 enqueueHandler(cleanUrl, ua, syntheticDisposition, effectiveMime, -1L)
             } else {
@@ -1062,11 +1069,12 @@ fun BrowserScreen(
                 mimeType: String?,
                 contentLength: Long,
                 refererUrl: String?,
-                thumbnailUrl: String?
+                thumbnailUrl: String?,
+                streamHint: DownloadStreamHint
             ): Boolean {
                 val mediaHandler = latestOnEnqueueMediaDownload
                 if (mediaHandler != null) {
-                    mediaHandler(url, userAgent, contentDisposition, mimeType, contentLength, refererUrl, thumbnailUrl)
+                    mediaHandler(url, userAgent, contentDisposition, mimeType, contentLength, refererUrl, thumbnailUrl, streamHint)
                     return true
                 }
                 val handler = latestOnEnqueueDownload ?: return false
@@ -3553,7 +3561,7 @@ fun BrowserScreen(
                             current.url in remainingLoading -> current.copy(isMetadataLoading = true)
                             else -> current
                         }
-                    }
+                    }.filterNot { PageMediaSniffer.isBelowMinVisibleSize(it) }
                 }
             }
         }

@@ -182,6 +182,8 @@ fun HomeScreen(
     showStatusBarSpacer: Boolean = true,
     onAddSpeedDialToBookmark: ((SpeedDialItem) -> Unit)? = null,
     onAddBookmarkToSpeedDial: ((BookmarkItem) -> Unit)? = null,
+    onCopySpeedDialFolderToBookmark: ((HomeIconFolder) -> Unit)? = null,
+    onCopyBookmarkFolderToSpeedDial: ((HomeIconFolder) -> Unit)? = null,
     onAddRecentToSpeedDial: ((HistoryItem) -> Unit)? = null,
     onAddRecentToBookmark: ((HistoryItem) -> Unit)? = null,
     onDeleteRecentItem: ((HistoryItem) -> Unit)? = null,
@@ -636,6 +638,7 @@ fun HomeScreen(
                                                     onDragActiveChange = onPageDragActiveChange,
                                                     columns = gridColumns,
                                                     onAddToBookmarkClick = onAddSpeedDialToBookmark,
+                                                    onCopyFolderToBookmark = onCopySpeedDialFolderToBookmark,
                                                     tileBackgroundAlpha = wallpaperOverlayAlpha,
                                                     dragState = pageDragState,
                                                     showFloatingOverlay = false
@@ -659,6 +662,7 @@ fun HomeScreen(
                                                     onDragActiveChange = onPageDragActiveChange,
                                                     columns = gridColumns,
                                                     onAddToSpeedDialClick = onAddBookmarkToSpeedDial,
+                                                    onCopyFolderToSpeedDial = onCopyBookmarkFolderToSpeedDial,
                                                     tileBackgroundAlpha = wallpaperOverlayAlpha,
                                                     dragState = pageDragState,
                                                     showFloatingOverlay = false
@@ -827,7 +831,7 @@ fun HomeScreen(
                     folder.itemIds.mapNotNull { recentMap[it]?.toTileVisual(isDarkTheme) }
                 }
             }
-            if (visualItems.size >= 2) {
+            if (visualItems.size >= folder.minDisplayItemCount()) {
                 HomeFolderPopupDialog(
                     folder = folder,
                     items = visualItems,

@@ -105,14 +105,17 @@ fun PageMediaSheet(
 ) {
     val appTheme = LocalAppTheme.current
     val clipboardManager = LocalClipboardManager.current
-    val videoCount = remember(items) {
-        items.count { it.toMediaCategory() == PageMediaCategory.VIDEO }
+    val eligibleItems = remember(items) {
+        items.filterNot { PageMediaSniffer.isBelowMinVisibleSize(it) }
     }
-    val streamCount = remember(items) {
-        items.count { it.toMediaCategory() == PageMediaCategory.STREAM }
+    val videoCount = remember(eligibleItems) {
+        eligibleItems.count { it.toMediaCategory() == PageMediaCategory.VIDEO }
     }
-    val musicCount = remember(items) {
-        items.count { it.toMediaCategory() == PageMediaCategory.MUSIC }
+    val streamCount = remember(eligibleItems) {
+        eligibleItems.count { it.toMediaCategory() == PageMediaCategory.STREAM }
+    }
+    val musicCount = remember(eligibleItems) {
+        eligibleItems.count { it.toMediaCategory() == PageMediaCategory.MUSIC }
     }
     var selectedCategory by remember { mutableStateOf<PageMediaCategory?>(null) }
     val activeCategory = when {
@@ -124,8 +127,8 @@ fun PageMediaSheet(
         musicCount > 0 -> PageMediaCategory.MUSIC
         else -> PageMediaCategory.VIDEO
     }
-    val visibleItems = remember(items, activeCategory) {
-        items
+    val visibleItems = remember(eligibleItems, activeCategory) {
+        eligibleItems
             .filter { it.toMediaCategory() == activeCategory }
             .sortedBy { PageMediaSniffer.mediaPriorityRank(it) }
     }
@@ -240,7 +243,7 @@ fun PageMediaSheet(
                         }
                     }
                 }
-                if (!isBlacklisted && items.isNotEmpty()) {
+                if (!isBlacklisted && eligibleItems.isNotEmpty()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()

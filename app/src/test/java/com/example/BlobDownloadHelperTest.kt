@@ -237,4 +237,38 @@ class BlobDownloadHelperTest {
         )
         assertNull(BlobDownloadHelper.selectBestFallbackMedia(listOf(blobOnly, drmStream)))
     }
+
+    @Test
+    fun blobFallbackAndNonStreamDetection_doNotTreatNormalFilesAsHlsOrDash() {
+        val dlJs = BlobDownloadHelper.buildBlobDownloadJs(
+            blobUrl = "blob:https://example.com/archive",
+            fileName = "backup.zip",
+            mimeType = "application/zip"
+        )
+        assertTrue(dlJs.contains("if (!isMseBlob() && !isVideoHint()) return false;"))
+        assertTrue(dlJs.contains("if ((isMseBlob() || isVideoHint()) && tryVideoFallback(entry)) return;"))
+        assertTrue(dlJs.contains("if ((isMseBlob() || isVideoHint()) && tryVideoFallback(entry)) return true;"))
+
+        assertTrue(
+            com.example.downloads.DownloadMetadataUtils.isDefiniteNonStreamFile(
+                mimeType = "application/octet-stream",
+                fileName = "app-release.apk",
+                contentDisposition = null
+            )
+        )
+        assertTrue(
+            com.example.downloads.DownloadMetadataUtils.isDefiniteNonStreamFile(
+                mimeType = "application/zip",
+                fileName = "download.bin",
+                contentDisposition = "attachment; filename=\"archive.zip\""
+            )
+        )
+        assertFalse(
+            com.example.downloads.DownloadMetadataUtils.isDefiniteNonStreamFile(
+                mimeType = "application/vnd.apple.mpegurl",
+                fileName = "master.m3u8",
+                contentDisposition = null
+            )
+        )
+    }
 }

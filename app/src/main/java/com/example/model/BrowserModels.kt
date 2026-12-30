@@ -45,12 +45,24 @@ enum class HomeFolderSection {
     RECENT
 }
 
+const val MIRRORED_BOOKMARK_FOLDER_PREFIX = "bm-sync-"
+const val COPIED_SPEED_DIAL_FOLDER_PREFIX = "sd-sync-"
+
+fun isSyncedHomeFolderId(id: String): Boolean =
+    id.startsWith(MIRRORED_BOOKMARK_FOLDER_PREFIX) || id.startsWith(COPIED_SPEED_DIAL_FOLDER_PREFIX)
+
+fun shouldMirrorBookmarkFolderOnHome(folderId: String): Boolean =
+    folderId.isNotBlank() && folderId != "folder-all" && folderId != "folder-mobile"
+
 data class HomeIconFolder(
     val id: String,
     val name: String,
     val itemIds: List<String>,
     val section: HomeFolderSection
-)
+) {
+    fun allowsSingleItem(): Boolean = isSyncedHomeFolderId(id)
+    fun minDisplayItemCount(): Int = if (allowsSingleItem()) 1 else 2
+}
 
 sealed class HomeGridEntry<out T> {
     data class Single<T>(val item: T, val id: String) : HomeGridEntry<T>()
@@ -134,7 +146,7 @@ fun <T> buildHomeGridEntries(
         val resolved = folder.itemIds.distinct().mapNotNull { id ->
             if (id !in itemToFolder) itemMap[id]?.let { id to it } else null
         }
-        if (resolved.size >= 2) {
+        if (resolved.size >= folder.minDisplayItemCount()) {
             val validIds = resolved.map { it.first }
             val cleanedFolder = folder.copy(itemIds = validIds)
             resolvedFolders[folder.id] = cleanedFolder to resolved.map { it.second }
@@ -576,6 +588,25 @@ data class ExistingDownloadMatch(
     val existingBytes: Long = 0L
 )
 
+enum class DownloadStreamHint(val wireValue: String) {
+    NORMAL("normal"),
+    MEDIA_GRABBER_DIRECT("mg_direct"),
+    MEDIA_GRABBER_HLS("mg_hls"),
+    MEDIA_GRABBER_DASH("mg_dash"),
+    MEDIA_GRABBER_MPEG_TS("mg_mpegts");
+
+    val isFromMediaGrabber: Boolean
+        get() = this != NORMAL
+
+    val isAdaptiveStream: Boolean
+        get() = this == MEDIA_GRABBER_HLS || this == MEDIA_GRABBER_DASH || this == MEDIA_GRABBER_MPEG_TS
+
+    companion object {
+        fun fromWireValue(raw: String?): DownloadStreamHint =
+            entries.firstOrNull { it.wireValue.equals(raw?.trim(), ignoreCase = true) } ?: NORMAL
+    }
+}
+
 data class PendingDownloadRequest(
     val id: String,
     val url: String,
@@ -592,7 +623,8 @@ data class PendingDownloadRequest(
     val isProbingStreamQualities: Boolean = false,
     val thumbnailUrl: String? = null,
     val streamDurationSeconds: Double = 0.0,
-    val localTempFilePath: String? = null
+    val localTempFilePath: String? = null,
+    val streamHint: DownloadStreamHint = DownloadStreamHint.NORMAL
 )
 
 data class PendingDuplicateDownloadPrompt(

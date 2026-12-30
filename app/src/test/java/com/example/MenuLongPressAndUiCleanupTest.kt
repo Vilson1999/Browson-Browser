@@ -357,27 +357,39 @@ class MenuLongPressAndUiCleanupTest {
     }
 
     @Test
-    fun `tool menu top stat pills use browser accent background and red blue yellow green icon colors`() {
-        assertEquals(0.30f, com.example.ui.components.MENU_STAT_PILL_ALPHA, 0.001f)
-        val surfaces = listOf(Color(0xFFFFFCFC), Color(0xFF141B29))
-        val accents = listOf(
-            Color(0xFF2563EB),
-            Color(0xFFDC2626),
-            Color(0xFFFACC15),
-            Color(0xFF16A34A)
-        )
-        surfaces.forEach { surface ->
-            accents.forEach { accent ->
-                val resolved = com.example.ui.components.resolveMenuStatPillColors(
-                    baseColor = accent,
-                    sheetSurface = surface
-                )
-                assertEquals(0.30f, resolved.background.alpha, 0.005f)
-                assertEquals(Color.Transparent, resolved.border)
-                val bg = resolved.background.compositeOver(surface).toArgb()
-                val contrast = ColorUtils.calculateContrast(resolved.foreground.toArgb(), bg)
-                assertTrue("Expected readable contrast >= 4.0 for $accent on $surface, got $contrast", contrast >= 4.0)
-            }
+    fun `tool menu top stat pills use 100 percent opaque lite red blue yellow green backgrounds with normal icons and white or black text`() {
+        assertEquals(1f, com.example.ui.components.MENU_STAT_PILL_ALPHA, 0.001f)
+
+        val lightSurface = Color(0xFFFFFCFC)
+        val lightBgs = com.example.ui.components.resolveMenuStatPillBackgrounds(isDark = false)
+        assertEquals(Color(0xFFFEE2E2), lightBgs.adBlocker)
+        assertEquals(Color(0xFFDBEAFE), lightBgs.trackerBlocker)
+        assertEquals(Color(0xFFFEF9C3), lightBgs.popupBlocker)
+        assertEquals(Color(0xFFDCFCE7), lightBgs.security)
+        listOf(lightBgs.adBlocker, lightBgs.trackerBlocker, lightBgs.popupBlocker, lightBgs.security).forEach { bg ->
+            val resolved = com.example.ui.components.resolveMenuStatPillColors(
+                baseColor = bg,
+                sheetSurface = lightSurface
+            )
+            assertEquals(1f, resolved.background.alpha, 0.001f)
+            assertEquals(Color.Transparent, resolved.border)
+            assertEquals(Color.Black, resolved.foreground)
+            val contrast = ColorUtils.calculateContrast(resolved.foreground.toArgb(), resolved.background.toArgb())
+            assertTrue("Expected readable contrast >= 4.5 for $bg, got $contrast", contrast >= 4.5)
+        }
+
+        val darkSurface = Color(0xFF141B29)
+        val darkBgs = com.example.ui.components.resolveMenuStatPillBackgrounds(isDark = true)
+        listOf(darkBgs.adBlocker, darkBgs.trackerBlocker, darkBgs.popupBlocker, darkBgs.security).forEach { bg ->
+            val resolved = com.example.ui.components.resolveMenuStatPillColors(
+                baseColor = bg,
+                sheetSurface = darkSurface
+            )
+            assertEquals(1f, resolved.background.alpha, 0.001f)
+            assertEquals(Color.Transparent, resolved.border)
+            assertEquals(Color.White, resolved.foreground)
+            val contrast = ColorUtils.calculateContrast(resolved.foreground.toArgb(), resolved.background.toArgb())
+            assertTrue("Expected readable contrast >= 4.5 for $bg, got $contrast", contrast >= 4.5)
         }
 
         val lightIcons = com.example.ui.components.resolveMenuStatIconColors(isDark = false)

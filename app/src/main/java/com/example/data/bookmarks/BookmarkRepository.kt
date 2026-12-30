@@ -88,7 +88,16 @@ class BookmarkRepository(
         fallbackFolderId: String,
         fallbackFolderName: String
     ) {
-        bookmarkDao.deleteFolderAndMoveBookmarks(folderId, fallbackFolderId, fallbackFolderName)
+        deleteFolders(setOf(folderId), fallbackFolderId, fallbackFolderName)
+    }
+
+    suspend fun deleteFolders(
+        folderIds: Set<String>,
+        fallbackFolderId: String,
+        fallbackFolderName: String
+    ) {
+        if (folderIds.isEmpty()) return
+        bookmarkDao.deleteFoldersAndMoveBookmarks(folderIds.toList(), fallbackFolderId, fallbackFolderName)
     }
 
     suspend fun ensureDefaultFolders(defaultFolders: List<BookmarkFolder>) {

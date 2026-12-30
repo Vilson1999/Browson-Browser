@@ -335,7 +335,8 @@ class HlsToMp4DownloadTest {
         try {
             val queued = manager.enqueueWebDownload(
                 url = "http://127.0.0.1:$port/disguised/thumb.ico",
-                referer = "https://xanime.app/title/92532/32060152-episode-16"
+                referer = "https://xanime.app/title/92532/32060152-episode-16",
+                streamHint = com.example.model.DownloadStreamHint.MEDIA_GRABBER_HLS
             )
 
             val terminal = withTimeout(10_000L) {
@@ -1031,5 +1032,244 @@ class HlsToMp4DownloadTest {
         val parsed = com.example.webview.PageMediaSniffer.parseHlsMasterManifest(vodWithoutEndList)
         assertFalse("VOD playlist must not be flagged as live", parsed.isLive)
         assertEquals(12.0, parsed.durationSeconds, 0.01)
+    }
+
+    @Test
+    fun `NORMAL download does not trigger HLS conversion on disguised manifest`(): Unit = runBlocking {
+        val fakeManifest = "#EXTM3U\n#EXTINF:4.0,\nseg0.ts\n#EXT-X-ENDLIST".toByteArray(Charsets.UTF_8)
+        val serverSocket = ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"))
+        val port = serverSocket.localPort
+        val serverThread = thread(start = true) {
+            runCatching {
+                serverSocket.accept().use { sock ->
+                    val reader = sock.getInputStream().bufferedReader()
+                    while (true) {
+                        val line = reader.readLine() ?: break
+                        if (line.isEmpty()) break
+                    }
+                    val hdr = (
+                        "HTTP/1.1 200 OK\r\n" +
+                            "Content-Type: image/x-icon\r\n" +
+                            "Content-Length: ${fakeManifest.size}\r\n" +
+                            "Connection: close\r\n\r\n"
+                        ).toByteArray(Charsets.US_ASCII)
+                    sock.getOutputStream().apply {
+                        write(hdr)
+                        write(fakeManifest)
+                        flush()
+                    }
+                }
+            }
+        }
+
+        val muxerCalled = java.util.concurrent.atomic.AtomicBoolean(false)
+        val manager = BrowserDownloadManager(
+            context = context,
+            repository = repository,
+            hlsMuxerEngine = HlsMp4MuxerEngine { _, _, _, _ -> muxerCalled.set(true) }
+        )
+        try {
+            val queued = manager.enqueueWebDownload(
+                url = "http://127.0.0.1:$port/normal/thumb.ico",
+                streamHint = com.example.model.DownloadStreamHint.NORMAL
+            )
+            assertFalse("NORMAL download must not be renamed to .mp4", queued.fileName.endsWith(".mp4"))
+
+            val terminal = withTimeout(10_000L) {
+                repository.allDownloads.first { list ->
+                    val st = list.firstOrNull { it.id == queued.id }?.status
+                    st == DownloadStatus.COMPLETED || st == DownloadStatus.FAILED
+                }.first { it.id == queued.id }
+            }
+            assertEquals(DownloadStatus.COMPLETED, terminal.status)
+            assertFalse("Muxer must never run for NORMAL download without hint", muxerCalled.get())
+            assertArrayEquals(fakeManifest, readDownloadedBytes(terminal))
+            cleanupDownloadedItem(terminal)
+        } finally {
+            manager.release()
+            runCatching { serverSocket.close() }
+            runCatching { serverThread.join(1000L) }
+        }
+    }
+
+    @Test
+    fun `PageMediaSniffer parseDashManifest handles real vs non-DRM ContentProtection, period duration sum, and child audio mime`() {
+        val nonDrmMpd = """
+            <MPD type="static">
+              <Period duration="PT10S">
+                <AdaptationSet contentType="video" mimeType="video/mp4">
+                  <ContentProtection schemeIdUri="urn:example:custom-non-drm-metadata"/>
+                  <Representation id="v1" width="1920" height="1080" bandwidth="3200000"/>
+                </AdaptationSet>
+                <AdaptationSet lang="hi">
+                  <Representation id="a1" mimeType="audio/mp4" bandwidth="128000"/>
+                </AdaptationSet>
+              </Period>
+              <Period duration="PT20S">
+                <AdaptationSet contentType="video" mimeType="video/mp4">
+                  <Representation id="v2" width="1280" height="720" bandwidth="1800000"/>
+                </AdaptationSet>
+              </Period>
+            </MPD>
+        """.trimIndent()
+        val parsedNonDrm = com.example.webview.PageMediaSniffer.parseDashManifest(nonDrmMpd)
+        assertFalse("Non-DRM metadata ContentProtection must not trigger DRM", parsedNonDrm.isDrmProtected)
+        assertEquals(30.0, parsedNonDrm.durationSeconds, 0.01)
+        assertEquals("Hindi", parsedNonDrm.audioLanguage)
+        assertEquals(listOf("1080p", "720p"), parsedNonDrm.availableQualities)
+
+        val drmMpd = """
+            <MPD type="static" mediaPresentationDuration="PT10S">
+              <Period>
+                <AdaptationSet contentType="video" mimeType="video/mp4">
+                  <ContentProtection schemeIdUri="urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed"/>
+                  <Representation id="v1" width="1920" height="1080" bandwidth="3200000"/>
+                </AdaptationSet>
+              </Period>
+            </MPD>
+        """.trimIndent()
+        assertTrue(com.example.webview.PageMediaSniffer.parseDashManifest(drmMpd).isDrmProtected)
+    }
+
+    @Test
+    fun `PageMediaSniffer parseHlsMasterManifest prefers BANDWIDTH over AVERAGE-BANDWIDTH`() {
+        val manifest = """
+            #EXTM3U
+            #EXT-X-STREAM-INF:AVERAGE-BANDWIDTH=1500000,BANDWIDTH=3000000,RESOLUTION=1920x1080
+            1080p.m3u8
+        """.trimIndent()
+        val parsed = com.example.webview.PageMediaSniffer.parseHlsMasterManifest(manifest)
+        assertTrue(
+            "Expected peak 3 Mbps label, got ${parsed.qualityLabel}",
+            parsed.qualityLabel?.contains("3.0 Mbps") == true || parsed.qualityLabel?.contains("3 Mbps") == true
+        )
+    }
+
+    @Test
+    fun `DashToMp4Downloader fails fast on 404 and rejects HTML 200 segment responses`(): Unit = runBlocking {
+        val hitCount404 = java.util.concurrent.atomic.AtomicInteger(0)
+        val serverSocket = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
+        val port = serverSocket.localPort
+        val running = java.util.concurrent.atomic.AtomicBoolean(true)
+        val serverThread = thread(start = true, isDaemon = true) {
+            while (running.get()) {
+                val client = runCatching { serverSocket.accept() }.getOrNull() ?: break
+                thread(start = true, isDaemon = true) {
+                    runCatching {
+                        client.use { sock ->
+                            val reader = sock.getInputStream().bufferedReader()
+                            val path = reader.readLine()?.substringAfter(' ')?.substringBefore(' ').orEmpty()
+                            while (true) {
+                                val line = reader.readLine() ?: break
+                                if (line.isEmpty()) break
+                            }
+                            val out = sock.getOutputStream()
+                            fun respond(status: String, ct: String, body: ByteArray) {
+                                out.write(
+                                    ("HTTP/1.1 $status\r\nContent-Type: $ct\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n")
+                                        .toByteArray(Charsets.US_ASCII)
+                                )
+                                out.write(body)
+                                out.flush()
+                            }
+                            when {
+                                path.startsWith("/missing.m4s") -> {
+                                    hitCount404.incrementAndGet()
+                                    respond("404 Not Found", "text/plain", ByteArray(0))
+                                }
+                                path.startsWith("/html.m4s") -> {
+                                    respond("200 OK", "text/html; charset=utf-8", "<html>blocked</html>".toByteArray())
+                                }
+                                else -> respond("404 Not Found", "text/plain", ByteArray(0))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        val workDir = File(context.cacheDir, "dash_fail_fast_test").apply { mkdirs() }
+        val outFile = File(workDir, "out.mp4")
+        try {
+            val downloader = DashToMp4Downloader(httpClient = OkHttpClient.Builder().build())
+            val mpd404 = """
+                <MPD mediaPresentationDuration="PT4S"><Period><AdaptationSet contentType="video" mimeType="video/mp4">
+                  <Representation id="v1" width="1280" height="720" bandwidth="1000000">
+                    <BaseURL>http://127.0.0.1:$port/missing.m4s</BaseURL>
+                  </Representation>
+                </AdaptationSet></Period></MPD>
+            """.trimIndent()
+            var threw404 = false
+            try {
+                downloader.downloadAndConvertToMp4(
+                    mpdUrl = "http://127.0.0.1:$port/a.mpd",
+                    initialManifestBody = mpd404,
+                    userAgent = "Test",
+                    referer = null,
+                    workDir = workDir,
+                    outputPartMp4File = outFile,
+                    isStillActive = { true },
+                    registerCall = {},
+                    unregisterCall = {},
+                    onProgress = { _, _ -> }
+                )
+            } catch (_: Exception) {
+                threw404 = true
+            }
+            assertTrue("Expected 404 DASH download to throw", threw404)
+            assertEquals("Non-retryable 404 must not retry", 1, hitCount404.get())
+
+            val mpdHtml = """
+                <MPD mediaPresentationDuration="PT4S"><Period><AdaptationSet contentType="video" mimeType="video/mp4">
+                  <Representation id="v1" width="1280" height="720" bandwidth="1000000">
+                    <BaseURL>http://127.0.0.1:$port/html.m4s</BaseURL>
+                  </Representation>
+                </AdaptationSet></Period></MPD>
+            """.trimIndent()
+            var htmlErrorMsg = ""
+            try {
+                downloader.downloadAndConvertToMp4(
+                    mpdUrl = "http://127.0.0.1:$port/b.mpd",
+                    initialManifestBody = mpdHtml,
+                    userAgent = "Test",
+                    referer = null,
+                    workDir = workDir,
+                    outputPartMp4File = outFile,
+                    isStillActive = { true },
+                    registerCall = {},
+                    unregisterCall = {},
+                    onProgress = { _, _ -> }
+                )
+            } catch (e: Exception) {
+                htmlErrorMsg = e.message.orEmpty()
+            }
+            assertTrue("Expected HTML error rejection, got: $htmlErrorMsg", htmlErrorMsg.contains("HTML", ignoreCase = true))
+        } finally {
+            running.set(false)
+            workDir.deleteRecursively()
+            runCatching { serverSocket.close() }
+            runCatching { serverThread.join(1000L) }
+        }
+    }
+
+    @Test
+    fun `TsToMp4Muxer computeMedianFrameDeltaUs computes true cadence and handles outliers`() {
+        val pts60fps = listOf(0L, 16_666L, 33_333L, 50_000L, 66_666L, 500_000L)
+        assertEquals(16_667L, com.example.grabber.hls.TsToMp4Muxer.computeMedianFrameDeltaUs(pts60fps, 33_333L))
+        assertEquals(33_333L, com.example.grabber.hls.TsToMp4Muxer.computeMedianFrameDeltaUs(listOf(0L), 33_333L))
+    }
+
+    @Test
+    fun `DownloadStreamHint round-trips wire values safely`() {
+        com.example.model.DownloadStreamHint.entries.forEach { hint ->
+            assertEquals(hint, com.example.model.DownloadStreamHint.fromWireValue(hint.wireValue))
+        }
+        assertEquals(com.example.model.DownloadStreamHint.NORMAL, com.example.model.DownloadStreamHint.fromWireValue("unknown_value"))
+        assertEquals(com.example.model.DownloadStreamHint.NORMAL, com.example.model.DownloadStreamHint.fromWireValue(null))
+        assertFalse(com.example.model.DownloadStreamHint.NORMAL.isFromMediaGrabber)
+        assertTrue(com.example.model.DownloadStreamHint.MEDIA_GRABBER_DIRECT.isFromMediaGrabber)
+        assertFalse(com.example.model.DownloadStreamHint.MEDIA_GRABBER_DIRECT.isAdaptiveStream)
+        assertTrue(com.example.model.DownloadStreamHint.MEDIA_GRABBER_HLS.isAdaptiveStream)
+        assertTrue(com.example.model.DownloadStreamHint.MEDIA_GRABBER_DASH.isAdaptiveStream)
     }
 }
