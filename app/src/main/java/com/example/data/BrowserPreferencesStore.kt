@@ -27,7 +27,9 @@ object BrowserPreferencesStore {
     private const val KEY_AMOLED_MODE = "amoled_mode"
     private const val KEY_MATERIAL_DESIGN_UI = "material_design_ui"
     private const val KEY_UI_DESIGN_TIER = "ui_design_tier"
+    private const val KEY_BLUR_UI_ENABLED = "blur_ui_enabled"
     private const val KEY_FLOATING_TOOLBAR_ENABLED = "floating_toolbar_enabled"
+    private const val KEY_PILL_ADDRESS_BAR_ENABLED = "pill_address_bar_enabled"
     private const val KEY_FLOATING_ADDRESS_BAR_ENABLED = "floating_address_bar_enabled"
     private const val KEY_ADDRESS_BAR_POSITION = "address_bar_position"
     private const val KEY_NARROW_BARS_ENABLED = "narrow_bars_enabled"
@@ -112,8 +114,6 @@ object BrowserPreferencesStore {
     private const val KEY_DETECT_HLS_STREAMS_ENABLED = "detect_hls_streams_enabled"
     private const val KEY_DETECT_AUDIO_MEDIA_ENABLED = "detect_audio_media_enabled"
     private const val KEY_BACKGROUND_MEDIA_PLAYBACK_ENABLED = "background_media_playback_enabled"
-    private const val KEY_YOUTUBE_FULL_WIDTH_SEARCH_POSTERS = "youtube_full_width_search_posters"
-    private const val KEY_YOUTUBE_AUTOPLAY_NEXT_ENABLED = "youtube_autoplay_next_enabled"
     private const val KEY_MEDIA_GRABBER_WISHLIST = "media_grabber_wishlist"
     private const val KEY_MEDIA_GRABBER_BLACKLIST = "media_grabber_blacklist"
     private const val KEY_DEVICE_RAM_DEFAULTS_APPLIED = "device_ram_defaults_applied"
@@ -308,7 +308,9 @@ object BrowserPreferencesStore {
             uiDesignTier = safeString(p, KEY_UI_DESIGN_TIER, current.uiDesignTier.name)
                 ?.let { raw -> runCatching { UiDesignTier.valueOf(raw) }.getOrNull() }
                 ?: current.uiDesignTier,
+            blurUiEnabled = safeBoolean(p, KEY_BLUR_UI_ENABLED, current.blurUiEnabled),
             floatingToolbarEnabled = safeBoolean(p, KEY_FLOATING_TOOLBAR_ENABLED, current.floatingToolbarEnabled),
+            pillAddressBarEnabled = safeBoolean(p, KEY_PILL_ADDRESS_BAR_ENABLED, current.pillAddressBarEnabled),
             floatingAddressBarEnabled = safeBoolean(p, KEY_FLOATING_ADDRESS_BAR_ENABLED, current.floatingAddressBarEnabled),
             addressBarPosition = com.example.model.AddressBarPosition.fromStorageName(
                 safeString(p, KEY_ADDRESS_BAR_POSITION, current.addressBarPosition.name)
@@ -443,16 +445,6 @@ object BrowserPreferencesStore {
                 KEY_BACKGROUND_MEDIA_PLAYBACK_ENABLED,
                 current.backgroundMediaPlaybackEnabled
             ),
-            youtubeFullWidthSearchPosters = safeBoolean(
-                p,
-                KEY_YOUTUBE_FULL_WIDTH_SEARCH_POSTERS,
-                current.youtubeFullWidthSearchPosters
-            ),
-            youtubeAutoplayNextEnabled = safeBoolean(
-                p,
-                KEY_YOUTUBE_AUTOPLAY_NEXT_ENABLED,
-                current.youtubeAutoplayNextEnabled
-            ),
             mediaGrabberWishlist = loadPlainStringList(p, KEY_MEDIA_GRABBER_WISHLIST)
                 ?.mapNotNull { com.example.webview.PageMediaSniffer.normalizeSiteDomain(it).takeIf(String::isNotBlank) }
                 ?.distinct()
@@ -581,7 +573,9 @@ object BrowserPreferencesStore {
             putBoolean(KEY_AMOLED_MODE, state.amoledMode)
             putBoolean(KEY_MATERIAL_DESIGN_UI, state.materialDesignUi)
             putString(KEY_UI_DESIGN_TIER, state.uiDesignTier.name)
+            putBoolean(KEY_BLUR_UI_ENABLED, state.blurUiEnabled)
             putBoolean(KEY_FLOATING_TOOLBAR_ENABLED, state.floatingToolbarEnabled)
+            putBoolean(KEY_PILL_ADDRESS_BAR_ENABLED, state.pillAddressBarEnabled)
             putBoolean(KEY_FLOATING_ADDRESS_BAR_ENABLED, state.floatingAddressBarEnabled)
             putString(KEY_ADDRESS_BAR_POSITION, state.addressBarPosition.name)
             putBoolean(KEY_NARROW_BARS_ENABLED, state.narrowBarsEnabled)
@@ -668,8 +662,6 @@ object BrowserPreferencesStore {
             putBoolean(KEY_DETECT_HLS_STREAMS_ENABLED, state.detectHlsStreamsEnabled)
             putBoolean(KEY_DETECT_AUDIO_MEDIA_ENABLED, state.detectAudioMediaEnabled)
             putBoolean(KEY_BACKGROUND_MEDIA_PLAYBACK_ENABLED, state.backgroundMediaPlaybackEnabled)
-            putBoolean(KEY_YOUTUBE_FULL_WIDTH_SEARCH_POSTERS, state.youtubeFullWidthSearchPosters)
-            putBoolean(KEY_YOUTUBE_AUTOPLAY_NEXT_ENABLED, state.youtubeAutoplayNextEnabled)
             putString(KEY_MEDIA_GRABBER_WISHLIST, encodeStringList(state.mediaGrabberWishlist))
             putString(KEY_MEDIA_GRABBER_BLACKLIST, encodeStringList(state.mediaGrabberBlacklist))
             putBoolean(KEY_HOME_BG_WALLPAPER_ENABLED, state.homeWallpaperEnabled)

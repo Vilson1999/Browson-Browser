@@ -309,8 +309,6 @@ internal fun LazyListScope.settingsMediaVideosSubPage(
     onToggleDetectHlsStreams: (Boolean) -> Unit,
     onToggleDetectAudioMedia: (Boolean) -> Unit,
     onToggleBackgroundMediaPlayback: (Boolean) -> Unit,
-    onToggleYoutubeFullWidthSearchPosters: (Boolean) -> Unit = {},
-    onToggleYoutubeAutoplayNext: (Boolean) -> Unit = {},
     onOpenFolderPage: (SettingsMenuPage) -> Unit = {}
 ) {
     item {
@@ -406,26 +404,6 @@ internal fun LazyListScope.settingsMediaVideosSubPage(
                 checked = uiState.backgroundMediaPlaybackEnabled,
                 onCheckedChange = onToggleBackgroundMediaPlayback,
                 modifier = Modifier.testTag("settings_toggle_background_media_playback")
-            )
-            HorizontalDivider(color = appTheme.cardBorder, thickness = 1.dp)
-            SettingsIconToggleRow(
-                title = "Autoplay Next Media",
-                subtitle = "Automatically play the next playlist or related track when media ends on watch pages and Audio Mode",
-                icon = Icons.Filled.SkipNext,
-                iconTint = Color(0xFF2563EB),
-                checked = uiState.youtubeAutoplayNextEnabled,
-                onCheckedChange = onToggleYoutubeAutoplayNext,
-                modifier = Modifier.testTag("settings_toggle_yt_autoplay_next")
-            )
-            HorizontalDivider(color = appTheme.cardBorder, thickness = 1.dp)
-            SettingsIconToggleRow(
-                title = "Full-Width Search Posters",
-                subtitle = "Show 100% wide 16:9 posters in YouTube search results (off uses compact 65%)",
-                icon = Icons.Filled.AspectRatio,
-                iconTint = Color(0xFFEA580C),
-                checked = uiState.youtubeFullWidthSearchPosters,
-                onCheckedChange = onToggleYoutubeFullWidthSearchPosters,
-                modifier = Modifier.testTag("settings_toggle_yt_full_width_search_posters")
             )
         }
     }

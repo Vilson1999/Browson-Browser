@@ -111,6 +111,7 @@ import com.example.ui.components.computeWindowWidthClass
 import com.example.ui.components.extractDomain
 import com.example.ui.components.rememberBouncyClickAnimation
 import com.example.ui.theme.LocalAppTheme
+import com.example.ui.theme.frostedSurface
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -299,7 +300,12 @@ fun BookmarkScreen(
                             )
                             Box {
                                 SquareIconButton(Icons.Filled.MoreVert, "Bookmark Options", { showTopOverflowMenu = true }, testTag = "bookmark_top_overflow_menu")
-                                DropdownMenu(expanded = showTopOverflowMenu, onDismissRequest = { showTopOverflowMenu = false }) {
+                                DropdownMenu(
+                                    expanded = showTopOverflowMenu,
+                                    onDismissRequest = { showTopOverflowMenu = false },
+                                    containerColor = appTheme.surface.frostedSurface(appTheme.allowBlur, 0.86f),
+                                    border = if (appTheme.allowBlur) BorderStroke(1.dp, appTheme.cardBorder) else null
+                                ) {
                                     BouncyDropdownMenuItem(
                                         text = { Text(stringResource(R.string.bookmark_create_folder)) },
                                         leadingIcon = { Icon(Icons.Filled.CreateNewFolder, contentDescription = null, modifier = Modifier.size(18.dp)) },
@@ -794,7 +800,12 @@ private fun BookmarkRowItem(
                         modifier = Modifier.size(20.dp)
                     )
                 }
-                DropdownMenu(expanded = showItemMenu, onDismissRequest = { showItemMenu = false }) {
+                DropdownMenu(
+                    expanded = showItemMenu,
+                    onDismissRequest = { showItemMenu = false },
+                    containerColor = appTheme.surface.frostedSurface(appTheme.allowBlur, 0.86f),
+                    border = if (appTheme.allowBlur) BorderStroke(1.dp, appTheme.cardBorder) else null
+                ) {
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.bookmark_copy_link)) },
                         leadingIcon = { Icon(Icons.Filled.ContentCopy, null, Modifier.size(18.dp)) },

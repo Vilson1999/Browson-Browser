@@ -27,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.WrapText
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.BlurOn
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.BrightnessAuto
 import androidx.compose.material.icons.filled.Check
@@ -120,6 +121,7 @@ internal fun LazyListScope.settingsUiAndDesignSubPage(
     badgeBgColor: Color,
     onToggleMaterialDesignUi: (Boolean) -> Unit,
     onUiDesignTierChange: (UiDesignTier) -> Unit = {},
+    onToggleBlurUi: (Boolean) -> Unit = {},
     onToggleAnimationsEnabled: (Boolean) -> Unit,
     onToggleReduceAnimations: (Boolean) -> Unit,
     onAnimationScaleChange: (Float) -> Unit,
@@ -145,6 +147,23 @@ internal fun LazyListScope.settingsUiAndDesignSubPage(
             selectedTier = uiState.uiDesignTier,
             onSelectTier = onUiDesignTierChange
         )
+    }
+    item {
+        SettingsOptionCard {
+            SettingsIconToggleRow(
+                title = "Blur UI",
+                subtitle = if (uiState.blurUiEnabled) {
+                    "Frosted blur on bar backdrops, menus, sheets, settings & floating pills"
+                } else {
+                    "Solid backgrounds without backdrop blur"
+                },
+                checked = uiState.blurUiEnabled,
+                onCheckedChange = onToggleBlurUi,
+                icon = Icons.Filled.BlurOn,
+                iconTint = Color(0xFF0EA5E9),
+                modifier = Modifier.testTag("toggle_blur_ui")
+            )
+        }
     }
     item {
         val appTheme = LocalAppTheme.current
@@ -372,6 +391,7 @@ internal fun LazyListScope.settingsAppearanceSubPage(
     onToggleShowTabPreviews: (Boolean) -> Unit = {},
     onToggleForceDarkWeb: (Boolean) -> Unit,
     onToggleFloatingToolbar: (Boolean) -> Unit = {},
+    onTogglePillAddressBar: (Boolean) -> Unit = {},
     onToggleFloatingAddressBar: (Boolean) -> Unit = {},
     onAddressBarPositionChange: (com.example.model.AddressBarPosition) -> Unit = {},
     onToggleNarrowBars: (Boolean) -> Unit = {}
@@ -379,22 +399,33 @@ internal fun LazyListScope.settingsAppearanceSubPage(
     item {
         val appTheme = LocalAppTheme.current
         SettingsOptionCard(title = "Bars & Navigation") {
+            val isPillCombinedOn = uiState.floatingToolbarEnabled || uiState.pillAddressBarEnabled
             SettingsIconToggleRow(
-                title = "Pill Toolbar",
-                subtitle = if (uiState.floatingToolbarEnabled) "Floating pill bottom bar" else "Docked full-width bottom bar",
-                checked = uiState.floatingToolbarEnabled,
-                onCheckedChange = onToggleFloatingToolbar,
+                title = "Pill Toolbar / Address Bar",
+                subtitle = when {
+                    isPillCombinedOn && uiState.floatingAddressBarEnabled ->
+                        "Pill bottom bar • Address bar switched to Floating"
+                    isPillCombinedOn ->
+                        "Pill bottom bar & pill address bar"
+                    else ->
+                        "Docked full-width bars"
+                },
+                checked = isPillCombinedOn,
+                onCheckedChange = { enabled ->
+                    onToggleFloatingToolbar(enabled)
+                    onTogglePillAddressBar(enabled)
+                },
                 icon = Icons.Filled.ViewStream,
                 iconTint = Color(0xFF0EA5E9),
                 modifier = Modifier.testTag("toggle_floating_toolbar")
             )
             HorizontalDivider(color = appTheme.cardBorder)
             SettingsIconToggleRow(
-                title = "Pill Address Bar",
+                title = "Floating Address Bar",
                 subtitle = if (uiState.floatingAddressBarEnabled) {
                     "Floating pill over webpage • auto-hides after 3s"
                 } else {
-                    "Docked full-width top bar"
+                    "Docked top bar"
                 },
                 checked = uiState.floatingAddressBarEnabled,
                 onCheckedChange = onToggleFloatingAddressBar,

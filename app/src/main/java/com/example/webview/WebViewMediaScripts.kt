@@ -168,24 +168,11 @@ internal object WebViewMediaScripts {
     fun buildYouTubeBackgroundPlaySyncJs(allowed: Boolean): String =
         "(function(){window.__browsonYtBgPlayAllowed=${if (allowed) "true" else "false"};})();"
 
-    fun buildYouTubePreferencesSyncJs(
-        fullWidthSearchPosters: Boolean,
-        autoplayNextEnabled: Boolean
-    ): String {
-        val fullLit = if (fullWidthSearchPosters) "true" else "false"
-        val autoLit = if (autoplayNextEnabled) "true" else "false"
-        val compactLit = if (fullWidthSearchPosters) "false" else "true"
-        return "(function(){try{window.__browsonYtFullSearchPosters=$fullLit;window.__browsonYtAutoplayNext=$autoLit;var d=document.documentElement;if(d&&d.classList){d.classList.toggle('browson-yt-search-compact',$compactLit);}if(typeof window.__browsonYtSync==='function'){window.__browsonYtSync();}}catch(e){}})();"
-    }
-
     fun buildYouTubeBackgroundPlayHookJs(): String = """
         (function() {
             try {
                 if (typeof window.__browsonYtBgPlayAllowed !== 'boolean') {
                     window.__browsonYtBgPlayAllowed = true;
-                }
-                if (typeof window.__browsonYtAutoplayNext !== 'boolean') {
-                    window.__browsonYtAutoplayNext = true;
                 }
                 if (typeof window.__browsonKeepMediaPlaying !== 'boolean') {
                     window.__browsonKeepMediaPlaying = false;
@@ -398,7 +385,6 @@ internal object WebViewMediaScripts {
                 if (document && document.addEventListener) {
                     document.addEventListener('ended', function(ev) {
                         try {
-                            if (window.__browsonYtAutoplayNext === false) return;
                             var target = ev && ev.target;
                             if (!target || (target.tagName !== 'VIDEO' && target.tagName !== 'AUDIO')) return;
                             if (target.loop || (target.hasAttribute && target.hasAttribute('loop'))) return;
@@ -414,7 +400,6 @@ internal object WebViewMediaScripts {
                             autoNextTimer = setTimeout(function() {
                                 autoNextTimer = null;
                                 try {
-                                    if (window.__browsonYtAutoplayNext === false) return;
                                     if (isShortsRoute() || isNonWatchYouTubeRoute()) return;
                                     if (isYouTubeAdActive()) return;
                                     var nowHref = String(location.href || '');

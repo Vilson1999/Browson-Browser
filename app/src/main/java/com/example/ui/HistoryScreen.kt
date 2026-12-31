@@ -94,6 +94,7 @@ import com.example.ui.components.computeWindowWidthClass
 import com.example.ui.components.faviconForUrl
 import com.example.ui.components.rememberBouncyClickAnimation
 import com.example.ui.theme.LocalAppTheme
+import com.example.ui.theme.frostedSurface
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -621,7 +622,12 @@ private fun HistoryItemRow(
                             }
                         }
                     }
-                    DropdownMenu(expanded = showRowMenu, onDismissRequest = { showRowMenu = false }) {
+                    DropdownMenu(
+                        expanded = showRowMenu,
+                        onDismissRequest = { showRowMenu = false },
+                        containerColor = appTheme.surface.frostedSurface(appTheme.allowBlur, 0.86f),
+                        border = if (appTheme.allowBlur) BorderStroke(1.dp, appTheme.cardBorder) else null
+                    ) {
                         BouncyDropdownMenuItem(
                             text = { Text(stringResource(R.string.history_copy_link)) },
                             leadingIcon = { Icon(Icons.Filled.ContentCopy, null, Modifier.size(18.dp)) },

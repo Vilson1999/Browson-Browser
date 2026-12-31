@@ -45,6 +45,7 @@ import com.example.model.HomeIconFolder
 import com.example.model.SpeedDialItem
 import com.example.model.buildHomeGridEntries
 import com.example.ui.theme.LocalAppTheme
+import com.example.ui.theme.frostedSurface
 
 @Composable
 fun SpeedDialSection(
@@ -225,6 +226,8 @@ internal fun SquareRoundedSpeedDialItem(
                 DropdownMenu(
                     expanded = showContextMenu,
                     onDismissRequest = { showContextMenu = false },
+                    containerColor = appTheme.surface.frostedSurface(appTheme.allowBlur, 0.86f),
+                    border = if (appTheme.allowBlur) androidx.compose.foundation.BorderStroke(1.dp, appTheme.cardBorder) else null,
                     modifier = HomeContextMenuModifier.testTag("speed_dial_context_menu")
                 ) {
                     if (onAddToBookmark != null) {

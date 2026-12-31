@@ -444,7 +444,6 @@ internal object WebViewBinderHelpers {
                     var tag = targetEl && targetEl.tagName;
                     if (tag !== 'VIDEO' && tag !== 'AUDIO') return;
                     var isYtWatchAutoNextWindow = e.type === 'ended' &&
-                        window.__browsonYtAutoplayNext !== false &&
                         !targetEl.loop &&
                         isYouTubeWatchLikePage() &&
                         !isYouTubeNonWatchPage() &&

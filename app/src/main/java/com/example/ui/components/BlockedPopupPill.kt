@@ -43,6 +43,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import com.example.ui.theme.browsonBackdropBlur
+import com.example.ui.theme.frostedSurface
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -178,11 +180,21 @@ fun BlockedPopupPill(
                     }
                     .testTag("blocked_popup_pill"),
                 shape = RoundedCornerShape(24.dp),
-                color = appTheme.cardBg,
-                tonalElevation = 6.dp,
+                color = if (appTheme.allowBlur) Color.Transparent else appTheme.cardBg,
+                tonalElevation = if (appTheme.allowBlur) 0.dp else 6.dp,
                 shadowElevation = 10.dp,
                 border = BorderStroke(1.dp, appTheme.cardBorder)
             ) {
+                Box(modifier = Modifier.fillMaxWidth()) {
+                if (appTheme.allowBlur) {
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .clip(RoundedCornerShape(24.dp))
+                            .browsonBackdropBlur(enabled = true, radius = 14.dp)
+                            .background(appTheme.cardBg.frostedSurface(enabled = true, alphaFactor = 0.82f))
+                    )
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -246,6 +258,7 @@ fun BlockedPopupPill(
                             )
                         }
                     }
+                }
                 }
             }
         }

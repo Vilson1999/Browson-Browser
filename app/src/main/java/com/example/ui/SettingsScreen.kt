@@ -58,7 +58,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import com.example.ui.theme.browsonBackdropBlur
+import com.example.ui.theme.frostedSurface
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -137,7 +141,9 @@ fun SettingsScreen(
     onThemeModeChange: (ThemeMode) -> Unit,
     onToggleMaterialDesignUi: (Boolean) -> Unit,
     onUiDesignTierChange: (UiDesignTier) -> Unit = {},
+    onToggleBlurUi: (Boolean) -> Unit = {},
     onToggleFloatingToolbar: (Boolean) -> Unit = {},
+    onTogglePillAddressBar: (Boolean) -> Unit = {},
     onToggleFloatingAddressBar: (Boolean) -> Unit = {},
     onAddressBarPositionChange: (com.example.model.AddressBarPosition) -> Unit = {},
     onToggleNarrowBars: (Boolean) -> Unit = {},
@@ -305,8 +311,6 @@ fun SettingsScreen(
     onToggleDetectHlsStreams: (Boolean) -> Unit = {},
     onToggleDetectAudioMedia: (Boolean) -> Unit = {},
     onToggleBackgroundMediaPlayback: (Boolean) -> Unit = {},
-    onToggleYoutubeFullWidthSearchPosters: (Boolean) -> Unit = {},
-    onToggleYoutubeAutoplayNext: (Boolean) -> Unit = {},
     onAddMediaGrabberWishlistSite: (String) -> Result<String> = { Result.failure(IllegalStateException()) },
     onRemoveMediaGrabberWishlistSite: (String) -> Unit = {},
     onClearMediaGrabberWishlist: () -> Unit = {},
@@ -545,6 +549,7 @@ fun SettingsScreen(
                 badgeBgColor = badgeBgColor,
                 onToggleMaterialDesignUi = onToggleMaterialDesignUi,
                 onUiDesignTierChange = onUiDesignTierChange,
+                onToggleBlurUi = onToggleBlurUi,
                 onToggleAnimationsEnabled = onToggleAnimationsEnabled,
                 onToggleReduceAnimations = onToggleReduceAnimations,
                 onAnimationScaleChange = onAnimationScaleChange,
@@ -556,6 +561,7 @@ fun SettingsScreen(
                 uiState = uiState,
                 badgeBgColor = badgeBgColor,
                 onToggleFloatingToolbar = onToggleFloatingToolbar,
+                onTogglePillAddressBar = onTogglePillAddressBar,
                 onToggleFloatingAddressBar = onToggleFloatingAddressBar,
                 onAddressBarPositionChange = onAddressBarPositionChange,
                 onToggleNarrowBars = onToggleNarrowBars,
@@ -727,8 +733,6 @@ fun SettingsScreen(
                 onToggleDetectHlsStreams = onToggleDetectHlsStreams,
                 onToggleDetectAudioMedia = onToggleDetectAudioMedia,
                 onToggleBackgroundMediaPlayback = onToggleBackgroundMediaPlayback,
-                onToggleYoutubeFullWidthSearchPosters = onToggleYoutubeFullWidthSearchPosters,
-                onToggleYoutubeAutoplayNext = onToggleYoutubeAutoplayNext,
                 onOpenFolderPage = { folderPage -> currentSubPage = folderPage }
             )
             SettingsMenuPage.MEDIA_GRABBER_WISHLIST -> settingsMediaGrabberSiteListSubPage(
@@ -851,17 +855,39 @@ fun SettingsScreen(
                 val detailPage = currentSubPage ?: SettingsMenuPage.HOME_SCREEN
                 val detailParent = parentSubPageFor(detailPage)
                 val detailContentMaxWidth = adaptiveMaxContentWidth(widthClass, compactFallback = 860.dp)
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clipToBounds()
+                        .background(appTheme.background)
+                ) {
+                if (appTheme.allowBlur) {
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .browsonBackdropBlur(enabled = true, radius = 24.dp)
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        appTheme.primary.copy(alpha = if (appTheme.isDark) 0.14f else 0.10f),
+                                        appTheme.surfaceVariant.copy(alpha = if (appTheme.isDark) 0.18f else 0.22f),
+                                        appTheme.background.frostedSurface(enabled = true, alphaFactor = 0.86f)
+                                    )
+                                )
+                            )
+                    )
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(appTheme.background)
+                        .background(if (appTheme.allowBlur) Color.Transparent else appTheme.background)
                         .testTag("settings_screen")
                 ) {
                     Column(
                         modifier = Modifier
                             .width(320.dp)
                             .fillMaxHeight()
-                            .background(appTheme.background)
+                            .background(if (appTheme.allowBlur) Color.Transparent else appTheme.background)
                     ) {
                         if (isSearchingSettings) {
                             SettingsSearchTopBar(
@@ -933,15 +959,28 @@ fun SettingsScreen(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .background(appTheme.background)
+                            .background(if (appTheme.allowBlur) Color.Transparent else appTheme.background)
                             .testTag("settings_subpage_${detailPage.name.lowercase()}")
                     ) {
-                        Column(
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(appTheme.topBarBg)
-                                .statusBarsPadding()
+                                .clipToBounds()
+                                .then(if (!appTheme.allowBlur) Modifier.background(appTheme.topBarBg) else Modifier)
                         ) {
+                            if (appTheme.allowBlur) {
+                                Box(
+                                    modifier = Modifier
+                                        .matchParentSize()
+                                        .browsonBackdropBlur(enabled = true, radius = 16.dp)
+                                        .background(appTheme.topBarBg.frostedSurface(enabled = true, alphaFactor = 0.80f))
+                                )
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .statusBarsPadding()
+                            ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -974,6 +1013,7 @@ fun SettingsScreen(
                                 )
                             }
                             HorizontalDivider(thickness = 1.dp, color = appTheme.topBarBorder)
+                            }
                         }
                         Box(
                             modifier = Modifier
@@ -1001,6 +1041,7 @@ fun SettingsScreen(
                             )
                         }
                     }
+                }
                 }
             } else {
                 val contentMaxWidth = adaptiveMaxContentWidth(widthClass, compactFallback = maxWidth)
@@ -1035,9 +1076,31 @@ fun SettingsScreen(
                     val backDesc = if (targetPage != null) "Back" else stringResource(R.string.nav_back)
                     val backTag = if (targetPage != null) "settings_subpage_back_button" else "settings_back_button"
 
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clipToBounds()
+                            .background(appTheme.background)
+                    ) {
+                    if (appTheme.allowBlur) {
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .browsonBackdropBlur(enabled = true, radius = 24.dp)
+                                .background(
+                                    Brush.verticalGradient(
+                                        colors = listOf(
+                                            appTheme.primary.copy(alpha = if (appTheme.isDark) 0.14f else 0.10f),
+                                            appTheme.surfaceVariant.copy(alpha = if (appTheme.isDark) 0.18f else 0.22f),
+                                            appTheme.background.frostedSurface(enabled = true, alphaFactor = 0.86f)
+                                        )
+                                    )
+                                )
+                        )
+                    }
                     Scaffold(
                         modifier = Modifier.fillMaxSize().testTag(screenTag),
-                        containerColor = appTheme.background,
+                        containerColor = if (appTheme.allowBlur) Color.Transparent else appTheme.background,
                         contentWindowInsets = WindowInsets(0),
                         topBar = {
                             if (targetPage == null && isSearchingSettings) {
@@ -1138,6 +1201,7 @@ fun SettingsScreen(
                                 }
                             }
                         }
+                    }
                     }
                 }
             }

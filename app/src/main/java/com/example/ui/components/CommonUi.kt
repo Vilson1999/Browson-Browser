@@ -58,6 +58,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
+import androidx.compose.ui.draw.clipToBounds
+import com.example.ui.theme.browsonBackdropBlur
+import com.example.ui.theme.frostedSurface
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -624,10 +627,23 @@ fun LiteTopAppBar(
     actions: @Composable RowScope.() -> Unit = {}
 ) {
     val appTheme = LocalAppTheme.current
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clipToBounds()
+            .then(if (!appTheme.allowBlur) Modifier.background(appTheme.topBarBg) else Modifier)
+    ) {
+    if (appTheme.allowBlur) {
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .browsonBackdropBlur(enabled = true, radius = 16.dp)
+                .background(appTheme.topBarBg.frostedSurface(enabled = true, alphaFactor = 0.80f))
+        )
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(appTheme.topBarBg)
             .statusBarsPadding()
     ) {
         Row(
@@ -683,6 +699,7 @@ fun LiteTopAppBar(
             )
         }
         HorizontalDivider(thickness = 1.dp, color = appTheme.topBarBorder)
+    }
     }
 }
 

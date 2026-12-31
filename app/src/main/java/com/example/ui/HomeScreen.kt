@@ -121,6 +121,7 @@ import com.example.ui.components.rememberBouncyClickAnimation
 import com.example.ui.components.rememberHomeGridDragState
 import com.example.ui.components.toTileVisual
 import com.example.ui.theme.LocalAppTheme
+import com.example.ui.theme.frostedSurface
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.runtime.DisposableEffect
@@ -1287,6 +1288,8 @@ private fun RecentWebsiteIconItem(
                     DropdownMenu(
                         expanded = showContextMenu,
                         onDismissRequest = { showContextMenu = false },
+                        containerColor = appTheme.surface.frostedSurface(appTheme.allowBlur, 0.86f),
+                        border = if (appTheme.allowBlur) BorderStroke(1.dp, appTheme.cardBorder) else null,
                         modifier = HomeContextMenuModifier.testTag("recent_context_menu")
                     ) {
                         if (onAddToSpeedDial != null) {

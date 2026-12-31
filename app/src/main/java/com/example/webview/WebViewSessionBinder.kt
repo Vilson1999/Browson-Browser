@@ -2534,8 +2534,6 @@ object WebViewSessionBinder {
                     if (YouTubeAdBlocker.isYouTubePage(startedTargetUrl)) {
                         SystemWebViewEngine.warmUpYouTubeHosts()
                         val ytBgAllowed = liveCfgAtStart?.youtubeBackgroundPlayAllowed ?: true
-                        val ytFullPosters = liveCfgAtStart?.youtubeFullWidthSearchPosters ?: true
-                        val ytAutoNext = liveCfgAtStart?.youtubeAutoplayNextEnabled ?: true
                         val ytStartJs = buildString {
                             append(flagsJs).append('\n')
                             if (!hasDocStartScript) {
@@ -2544,12 +2542,6 @@ object WebViewSessionBinder {
                             }
                             append(SystemWebViewEngine.buildYouTubeBackgroundPlayHookJs()).append('\n')
                             append(SystemWebViewEngine.buildYouTubeBackgroundPlaySyncJs(ytBgAllowed)).append('\n')
-                            append(
-                                SystemWebViewEngine.buildYouTubePreferencesSyncJs(
-                                    fullWidthSearchPosters = ytFullPosters,
-                                    autoplayNextEnabled = ytAutoNext
-                                )
-                            ).append('\n')
                             YouTubeAdBlocker.buildYouTubeAdBlockJs(startedTargetUrl)?.let { append(it).append('\n') }
                             SystemWebViewEngine.buildYouTubeLayoutFixJs(startedTargetUrl)?.let { append(it).append('\n') }
                             YouTubeAudioModeScript.buildAudioModeJs(startedTargetUrl)?.let { append(it).append('\n') }

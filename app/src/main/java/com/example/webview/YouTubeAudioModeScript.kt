@@ -494,11 +494,9 @@ object YouTubeAudioModeScript {
                             syncAudioMode();
                         });
                         audioEl.addEventListener('ended', function() {
-                            if (window.__browsonYtAutoplayNext === false) return;
                             if (isManualAudioMode() && audioEl.dataset.activeStream === '1') {
                                 var endedVidId = extractVideoId();
                                 setTimeout(function() {
-                                    if (window.__browsonYtAutoplayNext === false) return;
                                     if (isManualAudioMode() && audioEl.ended && extractVideoId() === endedVidId) {
                                         triggerNextTrack();
                                     }

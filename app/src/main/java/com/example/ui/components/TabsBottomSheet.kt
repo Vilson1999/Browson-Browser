@@ -8,6 +8,8 @@ import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import com.example.ui.theme.browsonBackdropBlur
+import com.example.ui.theme.frostedSurface
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -537,13 +539,22 @@ fun TabsBottomSheet(
                     detectVerticalDragGestures { _, dragAmount -> if (dragAmount > 20) onDismiss() }
                 }
                 .testTag("tabs_menu_panel"),
-            color = panelBgColor,
+            color = if (appTheme.allowBlur) Color.Transparent else panelBgColor,
             shape = panelShape,
             border = BorderStroke(1.dp, panelBorderColor),
             tonalElevation = 0.dp,
             shadowElevation = 0.dp
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
+                if (appTheme.allowBlur) {
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .clip(panelShape)
+                            .browsonBackdropBlur(enabled = true, radius = 18.dp)
+                            .background(panelBgColor.frostedSurface(enabled = true, alphaFactor = 0.84f))
+                    )
+                }
                 if (isIncognitoMode) {
                     IncognitoLogoWatermark(
                         color = incognitoSheetWatermarkColor(isDark = appTheme.isDark),
@@ -1061,7 +1072,9 @@ fun TabsBottomSheet(
                             }
                             DropdownMenu(
                                 expanded = showTabMenu,
-                                onDismissRequest = { showTabMenu = false }
+                                onDismissRequest = { showTabMenu = false },
+                                containerColor = appTheme.surface.frostedSurface(appTheme.allowBlur, 0.86f),
+                                border = if (appTheme.allowBlur) BorderStroke(1.dp, appTheme.cardBorder) else null
                             ) {
                                 BouncyDropdownMenuItem(
                                     text = { Text(stringResource(R.string.tabs_new_normal)) },
@@ -1490,7 +1503,9 @@ private fun TabGroupFolderCard(
 
                                 DropdownMenu(
                                     expanded = showFolderMenu,
-                                    onDismissRequest = { showFolderMenu = false }
+                                    onDismissRequest = { showFolderMenu = false },
+                                    containerColor = appTheme.surface.frostedSurface(appTheme.allowBlur, 0.86f),
+                                    border = if (appTheme.allowBlur) BorderStroke(1.dp, appTheme.cardBorder) else null
                                 ) {
                                     BouncyDropdownMenuItem(
                                         text = { Text(stringResource(R.string.tab_group_open_folder)) },
@@ -2136,7 +2151,9 @@ private fun TabPosterView(
 
                                 DropdownMenu(
                                     expanded = showPosterMenu,
-                                    onDismissRequest = { showPosterMenu = false }
+                                    onDismissRequest = { showPosterMenu = false },
+                                    containerColor = appTheme.surface.frostedSurface(appTheme.allowBlur, 0.86f),
+                                    border = if (appTheme.allowBlur) BorderStroke(1.dp, appTheme.cardBorder) else null
                                 ) {
                                     BouncyDropdownMenuItem(
                                         text = {

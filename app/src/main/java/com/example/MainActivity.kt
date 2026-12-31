@@ -711,8 +711,17 @@ class MainActivity : FragmentActivity() {
                 }
             }
             val statusBarSiteColor = if (uiState.isViewingWeb && !isSecondaryScreenOpen && !activeVideoFullscreen) {
-                if (uiState.floatingAddressBarEnabled) {
-                    null
+                if (uiState.floatingAddressBarEnabled || uiState.pillAddressBarEnabled) {
+                    val pageBgArgb = if (uiState.siteThemeColorBarEnabled) activePageBgColorArgb else null
+                    if (pageBgArgb != null || isDarkTheme) {
+                        resolvePillAddressBarBackdropColor(
+                            pageBgColorArgb = pageBgArgb,
+                            isDark = isDarkTheme,
+                            fallback = Color.Black
+                        )
+                    } else {
+                        null
+                    }
                 } else if (uiState.siteThemeColorBarEnabled) {
                     activeSiteThemeColorArgb?.let { Color(it) }
                 } else {
@@ -808,13 +817,14 @@ class MainActivity : FragmentActivity() {
             }
             val effectiveHomeWallpaperBitmap = if (isIncognito) null else homeWallpaperBitmap
             val showIncognitoHomeWallpaper = isIncognito && !isSecondaryScreenOpen && !uiState.isViewingWeb && !activeVideoFullscreen
+            val showHomeWallpaperBackdrop = !isSecondaryScreenOpen && !uiState.isViewingWeb && !activeVideoFullscreen && effectiveHomeWallpaperBitmap != null
             val activeHomeWallpaperColorArgb = if (isIncognito) {
                 com.example.ui.components.incognitoHomeDominantColorArgb(isDark = resolvedIsDarkForWallpaper)
             } else {
                 homeWallpaperColorArgb
             }
-            val hasActiveHomeWallpaper = showIncognitoHomeWallpaper || effectiveHomeWallpaperBitmap != null
-            val isHomeWallpaperBarSurface = !isSecondaryScreenOpen && !uiState.isViewingWeb && !activeVideoFullscreen && hasActiveHomeWallpaper
+            val hasActiveHomeWallpaper = showIncognitoHomeWallpaper || showHomeWallpaperBackdrop
+            val isHomeWallpaperBarSurface = hasActiveHomeWallpaper
             val homeWallpaperBarColorArgb = if (isHomeWallpaperBarSurface) activeHomeWallpaperColorArgb else null
 
             BrowsonTheme(
@@ -822,7 +832,9 @@ class MainActivity : FragmentActivity() {
                 amoledMode = uiState.amoledMode,
                 materialDesignUi = uiState.materialDesignUi,
                 uiDesignTier = uiState.uiDesignTier,
+                blurUiEnabled = uiState.blurUiEnabled,
                 floatingToolbarEnabled = uiState.floatingToolbarEnabled,
+                pillAddressBarEnabled = uiState.pillAddressBarEnabled,
                 floatingAddressBarEnabled = uiState.floatingAddressBarEnabled,
                 narrowBarsEnabled = uiState.narrowBarsEnabled,
                 reduceAnimations = uiState.reduceAnimations,
@@ -1020,7 +1032,7 @@ class MainActivity : FragmentActivity() {
                             isDark = appTheme.isDark || appTheme.isAmoled,
                             modifier = Modifier.fillMaxSize()
                         )
-                    } else {
+                    } else if (showHomeWallpaperBackdrop) {
                         effectiveHomeWallpaperBitmap?.let { wpBitmap ->
                             Image(
                                 bitmap = wpBitmap.asImageBitmap(),
@@ -1223,8 +1235,6 @@ class MainActivity : FragmentActivity() {
                                         pageMediaSniffingEnabled = uiState.pageMediaSniffingEnabled,
                                         detectHlsStreamsEnabled = uiState.detectHlsStreamsEnabled,
                                         detectAudioMediaEnabled = uiState.detectAudioMediaEnabled,
-                                        youtubeFullWidthSearchPosters = uiState.youtubeFullWidthSearchPosters,
-                                        youtubeAutoplayNextEnabled = uiState.youtubeAutoplayNextEnabled,
                                         mediaGrabberWishlist = uiState.mediaGrabberWishlist,
                                         mediaGrabberBlacklist = uiState.mediaGrabberBlacklist,
                                         onAddMediaGrabberWishlistSite = { site ->

@@ -173,7 +173,13 @@ fun SettingsOptionCard(
     Card(
         modifier = modifier.fillMaxWidth(),
         shape = cardShape,
-        colors = CardDefaults.cardColors(containerColor = appTheme.cardBg),
+        colors = CardDefaults.cardColors(
+            containerColor = if (appTheme.allowBlur) {
+                appTheme.cardBg.copy(alpha = 0.88f)
+            } else {
+                appTheme.cardBg
+            }
+        ),
         border = BorderStroke(appTheme.cardBorderWidthDp, appTheme.cardBorder),
         elevation = CardDefaults.cardElevation(defaultElevation = cardElevation)
     ) {

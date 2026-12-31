@@ -14,7 +14,9 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.BrowserPreferencesStore
@@ -72,6 +74,7 @@ class FloatingBarsSettingsTest {
     @Test
     fun appearanceSettingsShowsSeparateFloatingToolbarAndAddressBarToggles() {
         var floatingToolbarState by mutableStateOf(false)
+        var pillAddressBarState by mutableStateOf(false)
         var floatingAddressBarState by mutableStateOf(false)
 
         composeRule.setContent {
@@ -79,6 +82,7 @@ class FloatingBarsSettingsTest {
                 SettingsScreen(
                     uiState = BrowserUiState(
                         floatingToolbarEnabled = floatingToolbarState,
+                        pillAddressBarEnabled = pillAddressBarState,
                         floatingAddressBarEnabled = floatingAddressBarState
                     ),
                     initialSubPage = SettingsMenuPage.APPEARANCE,
@@ -86,6 +90,7 @@ class FloatingBarsSettingsTest {
                     onThemeModeChange = {},
                     onToggleMaterialDesignUi = {},
                     onToggleFloatingToolbar = { floatingToolbarState = it },
+                    onTogglePillAddressBar = { pillAddressBarState = it },
                     onToggleFloatingAddressBar = { floatingAddressBarState = it },
                     onAnimationScaleChange = {},
                     onDefaultSearchEngineChange = {},
@@ -127,25 +132,28 @@ class FloatingBarsSettingsTest {
 
         composeRule.onNodeWithTag("settings_subpage_list")
             .performScrollToNode(hasTestTag("toggle_floating_toolbar"))
-        composeRule.onNodeWithTag("toggle_floating_toolbar").assertIsDisplayed()
+        composeRule.onNodeWithTag("toggle_floating_toolbar").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Pill Toolbar / Address Bar").assertIsDisplayed()
         composeRule.onNode(toolbarSwitch).assertIsOff()
 
-        composeRule.onNodeWithTag("settings_subpage_list")
-            .performScrollToNode(hasTestTag("toggle_floating_address_bar"))
-        composeRule.onNodeWithTag("toggle_floating_address_bar").assertIsDisplayed()
+        composeRule.onNodeWithTag("toggle_floating_address_bar").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Floating Address Bar").assertIsDisplayed()
         composeRule.onNode(addressBarSwitch).assertIsOff()
 
-        composeRule.onNodeWithTag("toggle_floating_toolbar").performClick()
+        composeRule.onNodeWithTag("toggle_floating_toolbar").performScrollTo().performClick()
         assertTrue(floatingToolbarState)
+        assertTrue(pillAddressBarState)
         assertFalse(floatingAddressBarState)
         composeRule.onNode(toolbarSwitch).assertIsOn()
         composeRule.onNode(addressBarSwitch).assertIsOff()
 
-        composeRule.onNodeWithTag("toggle_floating_address_bar").performClick()
+        composeRule.onNodeWithTag("toggle_floating_address_bar").performScrollTo().performClick()
         assertTrue(floatingToolbarState)
+        assertTrue(pillAddressBarState)
         assertTrue(floatingAddressBarState)
         composeRule.onNode(toolbarSwitch).assertIsOn()
         composeRule.onNode(addressBarSwitch).assertIsOn()
+        composeRule.onNodeWithText("Pill bottom bar • Address bar switched to Floating").assertIsDisplayed()
     }
 
     @Test
@@ -198,7 +206,7 @@ class FloatingBarsSettingsTest {
         val narrowSwitch = hasAnyAncestor(hasTestTag("toggle_narrow_bars")) and isToggleable()
         composeRule.onNodeWithTag("settings_subpage_list")
             .performScrollToNode(hasTestTag("toggle_narrow_bars"))
-        composeRule.onNodeWithTag("toggle_narrow_bars").assertIsDisplayed()
+        composeRule.onNodeWithTag("toggle_narrow_bars").performScrollTo().assertIsDisplayed()
         composeRule.onNode(narrowSwitch).assertIsOff()
 
         composeRule.onNodeWithTag("toggle_narrow_bars").performClick()
@@ -318,12 +326,15 @@ class FloatingBarsSettingsTest {
         Shadows.shadowOf(Looper.getMainLooper()).idle()
 
         assertFalse("Expected floatingToolbarEnabled default false", vm1.uiState.value.floatingToolbarEnabled)
+        assertFalse("Expected pillAddressBarEnabled default false", vm1.uiState.value.pillAddressBarEnabled)
         assertFalse("Expected floatingAddressBarEnabled default false", vm1.uiState.value.floatingAddressBarEnabled)
 
         vm1.setFloatingToolbarEnabled(true)
+        vm1.setPillAddressBarEnabled(true)
         BrowserPreferencesStore.flushPendingWrites()
         BrowserUiCacheManager.flushPendingWrites()
         assertTrue("Expected floatingToolbarEnabled true after set", vm1.uiState.value.floatingToolbarEnabled)
+        assertTrue("Expected pillAddressBarEnabled true after set", vm1.uiState.value.pillAddressBarEnabled)
         assertFalse("Expected floatingAddressBarEnabled still false", vm1.uiState.value.floatingAddressBarEnabled)
 
         val vm2 = BrowserViewModel()
@@ -332,9 +343,11 @@ class FloatingBarsSettingsTest {
         BrowserUiCacheManager.flushPendingWrites()
         Shadows.shadowOf(Looper.getMainLooper()).idle()
         assertTrue("Expected floatingToolbarEnabled to persist as true", vm2.uiState.value.floatingToolbarEnabled)
+        assertTrue("Expected pillAddressBarEnabled to persist as true", vm2.uiState.value.pillAddressBarEnabled)
         assertFalse("Expected floatingAddressBarEnabled to persist as false", vm2.uiState.value.floatingAddressBarEnabled)
 
         vm2.setFloatingToolbarEnabled(false)
+        vm2.setPillAddressBarEnabled(false)
         vm2.setFloatingAddressBarEnabled(true)
         BrowserPreferencesStore.flushPendingWrites()
         BrowserUiCacheManager.flushPendingWrites()
@@ -345,12 +358,14 @@ class FloatingBarsSettingsTest {
         BrowserUiCacheManager.flushPendingWrites()
         Shadows.shadowOf(Looper.getMainLooper()).idle()
         assertFalse("Expected floatingToolbarEnabled to persist as false", vm3.uiState.value.floatingToolbarEnabled)
+        assertFalse("Expected pillAddressBarEnabled to persist as false", vm3.uiState.value.pillAddressBarEnabled)
         assertTrue("Expected floatingAddressBarEnabled to persist as true", vm3.uiState.value.floatingAddressBarEnabled)
 
         vm3.resetAllSettings()
         BrowserPreferencesStore.flushPendingWrites()
         BrowserUiCacheManager.flushPendingWrites()
         assertFalse("Expected floatingToolbarEnabled reset to false", vm3.uiState.value.floatingToolbarEnabled)
+        assertFalse("Expected pillAddressBarEnabled reset to false", vm3.uiState.value.pillAddressBarEnabled)
         assertFalse("Expected floatingAddressBarEnabled reset to false", vm3.uiState.value.floatingAddressBarEnabled)
     }
 
@@ -623,4 +638,92 @@ class FloatingBarsSettingsTest {
         assertTrue(com.example.ui.shouldShowFloatingAddressBarOnScroll(-1))
         assertTrue(com.example.ui.shouldShowFloatingAddressBarOnScroll(-24))
     }
+
+    @Test
+    fun blurUiTogglePersistsAndDrivesThemeAllowBlur() {
+        var blurState by mutableStateOf(false)
+        var capturedAllowBlur = false
+        composeRule.setContent {
+            BrowsonTheme(blurUiEnabled = blurState) {
+                capturedAllowBlur = com.example.ui.theme.LocalAppTheme.current.allowBlur
+                SettingsScreen(
+                    uiState = BrowserUiState(blurUiEnabled = blurState),
+                    initialSubPage = SettingsMenuPage.UI_AND_DESIGN,
+                    onBack = {},
+                    onThemeModeChange = {},
+                    onToggleMaterialDesignUi = {},
+                    onToggleBlurUi = { blurState = it },
+                    onAnimationScaleChange = {},
+                    onDefaultSearchEngineChange = {},
+                    onToggleSpeedDialsOnHome = {},
+                    onToggleBookmarksOnHome = {},
+                    onToggleRecentOnHome = {},
+                    onRemoveTool = {},
+                    onAddTool = {},
+                    onMoveTool = { _, _ -> },
+                    onResetTools = {},
+                    onRemoveToolbarTool = { true },
+                    onAddToolbarTool = { true },
+                    onMoveToolbarTool = { _, _ -> },
+                    onResetToolbar = {},
+                    onOpenBookmarks = {},
+                    onOpenDownloads = {},
+                    onClearCompletedDownloads = {},
+                    onClearAllDownloads = {},
+                    onSelectNormalColor = {},
+                    onResetColor = {},
+                    onToggleDesktopMode = {},
+                    onToggleJavaScript = {},
+                    onToggleBlockThirdPartyCookies = {},
+                    onToggleAdBlock = {},
+                    onDnsProviderChange = {},
+                    onToggleSafeBrowsing = {},
+                    onToggleHttpsOnly = {},
+                    onToggleForceDarkWeb = {},
+                    onTextZoomChange = {},
+                    onToggleFullscreen = {},
+                    onClearBrowsingData = {},
+                    onResetAllSettings = {}
+                )
+            }
+        }
+
+        val blurSwitch = hasAnyAncestor(hasTestTag("toggle_blur_ui")) and isToggleable()
+        composeRule.onNodeWithTag("settings_subpage_list")
+            .performScrollToNode(hasTestTag("toggle_blur_ui"))
+        composeRule.onNodeWithTag("toggle_blur_ui").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Blur UI").assertIsDisplayed()
+        composeRule.onNode(blurSwitch).assertIsOff()
+        assertFalse(capturedAllowBlur)
+
+        composeRule.onNodeWithTag("toggle_blur_ui").performClick()
+        composeRule.waitForIdle()
+        assertTrue(blurState)
+        assertTrue(capturedAllowBlur)
+        composeRule.onNode(blurSwitch).assertIsOn()
+
+        val vm1 = BrowserViewModel()
+        vm1.attachPersistence(context)
+        BrowserPreferencesStore.flushPendingWrites()
+        BrowserUiCacheManager.flushPendingWrites()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertFalse("Expected blurUiEnabled default false", vm1.uiState.value.blurUiEnabled)
+
+        vm1.setBlurUiEnabled(true)
+        BrowserPreferencesStore.flushPendingWrites()
+        BrowserUiCacheManager.flushPendingWrites()
+
+        val vm2 = BrowserViewModel()
+        vm2.attachPersistence(context)
+        BrowserPreferencesStore.flushPendingWrites()
+        BrowserUiCacheManager.flushPendingWrites()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertTrue("Expected blurUiEnabled to persist as true", vm2.uiState.value.blurUiEnabled)
+
+        vm2.resetAllSettings()
+        BrowserPreferencesStore.flushPendingWrites()
+        BrowserUiCacheManager.flushPendingWrites()
+        assertFalse("Expected blurUiEnabled reset to false", vm2.uiState.value.blurUiEnabled)
+    }
 }
+

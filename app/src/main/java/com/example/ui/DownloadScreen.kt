@@ -134,6 +134,7 @@ import com.example.ui.components.adaptiveMaxContentWidth
 import com.example.ui.components.bouncyClickable
 import com.example.ui.components.computeWindowWidthClass
 import com.example.ui.theme.LocalAppTheme
+import com.example.ui.theme.frostedSurface
 
 @Composable
 fun DownloadScreen(
@@ -401,7 +402,12 @@ fun DownloadScreen(
                                     modifier = Modifier.size(22.dp)
                                 )
                             }
-                            DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
+                            DropdownMenu(
+                                expanded = showSortMenu,
+                                onDismissRequest = { showSortMenu = false },
+                                containerColor = appTheme.surface.frostedSurface(appTheme.allowBlur, 0.86f),
+                                border = if (appTheme.allowBlur) BorderStroke(1.dp, appTheme.cardBorder) else null
+                            ) {
                                 DownloadSortOrder.values().forEach { order ->
                                     BouncyDropdownMenuItem(
                                         text = {
@@ -446,7 +452,12 @@ fun DownloadScreen(
                         BouncyIconButton(onClick = { showOverflowMenu = true }, modifier = Modifier.size(48.dp).testTag("download_overflow_menu_btn")) {
                             Icon(Icons.Filled.MoreVert, contentDescription = "More download options", tint = appTheme.onSurface, modifier = Modifier.size(22.dp))
                         }
-                        DropdownMenu(expanded = showOverflowMenu, onDismissRequest = { showOverflowMenu = false }) {
+                        DropdownMenu(
+                            expanded = showOverflowMenu,
+                            onDismissRequest = { showOverflowMenu = false },
+                            containerColor = appTheme.surface.frostedSurface(appTheme.allowBlur, 0.86f),
+                            border = if (appTheme.allowBlur) BorderStroke(1.dp, appTheme.cardBorder) else null
+                        ) {
                             BouncyDropdownMenuItem(
                                 text = { Text("Pause all") },
                                 leadingIcon = { Icon(Icons.Filled.Pause, contentDescription = null, modifier = Modifier.size(18.dp)) },
@@ -1392,7 +1403,12 @@ private fun DownloadItemCard(
                         ) {
                             Icon(Icons.Filled.MoreVert, contentDescription = "Download options", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
                         }
-                        DropdownMenu(expanded = showItemMenu, onDismissRequest = { showItemMenu = false }) {
+                        DropdownMenu(
+                            expanded = showItemMenu,
+                            onDismissRequest = { showItemMenu = false },
+                            containerColor = appTheme.surface.frostedSurface(appTheme.allowBlur, 0.86f),
+                            border = if (appTheme.allowBlur) BorderStroke(1.dp, appTheme.cardBorder) else null
+                        ) {
                             if (isComplete) {
                                 BouncyDropdownMenuItem(
                                     text = { Text(stringResource(R.string.download_open_file)) },

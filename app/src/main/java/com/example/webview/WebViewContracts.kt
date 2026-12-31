@@ -63,8 +63,6 @@ data class TabWebViewHostConfig(
     val hasBlockedSecurityTarget: Boolean = false,
     val activeBlockedPopupNoticeId: Long? = null,
     val youtubeBackgroundPlayAllowed: Boolean = true,
-    val youtubeFullWidthSearchPosters: Boolean = true,
-    val youtubeAutoplayNextEnabled: Boolean = true,
     val antiTrackingStrictEnabled: Boolean = false,
     val dataSavingEnabled: Boolean = false
 )

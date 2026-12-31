@@ -2,6 +2,8 @@ package com.example.ui.components
 
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
+import com.example.ui.theme.browsonBackdropBlur
+import com.example.ui.theme.frostedSurface
 import com.example.ui.theme.rememberThemeAwareColor
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -298,7 +300,7 @@ fun MenuBottomSheet(
         val sheetShape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
         Surface(
             shape = sheetShape,
-            color = containerColor,
+            color = if (appTheme.allowBlur) Color.Transparent else containerColor,
             tonalElevation = 0.dp,
             shadowElevation = 4.dp,
             modifier = Modifier
@@ -310,6 +312,15 @@ fun MenuBottomSheet(
                 .testTag("tool_menu_bottom_sheet")
         ) {
             Box(modifier = Modifier.fillMaxWidth()) {
+                if (appTheme.allowBlur) {
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .clip(sheetShape)
+                            .browsonBackdropBlur(enabled = true, radius = 18.dp)
+                            .background(containerColor.frostedSurface(enabled = true, alphaFactor = 0.84f))
+                    )
+                }
                 if (isIncognito || appTheme.isIncognito) {
                     IncognitoLogoWatermark(
                         color = incognitoSheetWatermarkColor(isDark = appTheme.isDark),

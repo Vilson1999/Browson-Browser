@@ -2792,16 +2792,6 @@ class BrowserViewModel(
         persistSettings()
     }
 
-    fun setYoutubeFullWidthSearchPosters(enabled: Boolean) {
-        _uiState.update { it.copy(youtubeFullWidthSearchPosters = enabled) }
-        persistSettings()
-    }
-
-    fun setYoutubeAutoplayNextEnabled(enabled: Boolean) {
-        _uiState.update { it.copy(youtubeAutoplayNextEnabled = enabled) }
-        persistSettings()
-    }
-
     fun setBackgroundMediaPlaybackEnabled(enabled: Boolean) {
         val pausedBgIds = mutableListOf<String>()
         _uiState.update { state ->
@@ -4571,6 +4561,7 @@ class BrowserViewModel(
                 customPrimaryHex = if (preset.resetToDefaultThemeAndColor) null else state.customPrimaryHex,
                 uiGradientId = if (preset.resetToDefaultThemeAndColor) null else state.uiGradientId,
                 floatingToolbarEnabled = if (preset.disableFloatingBars) false else state.floatingToolbarEnabled,
+                pillAddressBarEnabled = if (preset.disableFloatingBars) false else state.pillAddressBarEnabled,
                 floatingAddressBarEnabled = if (preset.disableFloatingBars) false else state.floatingAddressBarEnabled
             )
             recomputeTabPolicy(updated)
@@ -4578,8 +4569,18 @@ class BrowserViewModel(
         persistSettings()
     }
 
+    fun setBlurUiEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(blurUiEnabled = enabled) }
+        persistSettings()
+    }
+
     fun setFloatingToolbarEnabled(enabled: Boolean) {
         _uiState.update { it.copy(floatingToolbarEnabled = enabled) }
+        persistSettings()
+    }
+
+    fun setPillAddressBarEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(pillAddressBarEnabled = enabled) }
         persistSettings()
     }
 
@@ -6097,7 +6098,9 @@ class BrowserViewModel(
                 amoledMode = false,
                 materialDesignUi = false,
                 uiDesignTier = UiDesignTier.NORMAL,
+                blurUiEnabled = false,
                 floatingToolbarEnabled = false,
+                pillAddressBarEnabled = false,
                 floatingAddressBarEnabled = false,
                 addressBarPosition = com.example.model.AddressBarPosition.TOP,
                 narrowBarsEnabled = false,

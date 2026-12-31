@@ -51,6 +51,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
@@ -59,6 +60,8 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.platform.testTag
+import com.example.ui.theme.browsonBackdropBlur
+import com.example.ui.theme.frostedSurface
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
@@ -148,19 +151,20 @@ internal fun BrowserHeaderBar(
     val appTheme = LocalAppTheme.current
     val effectiveIsIncognito = isIncognito || appTheme.isIncognito
     val isFloating = appTheme.usesFloatingAddressBar
+    val isPill = appTheme.usesPillAddressBar
     val isNarrow = appTheme.usesNarrowBars
     val morph = chromeMorphProgress.coerceIn(0f, 1f)
-    val settledCornerRadius = if (isFloating) (if (isNarrow) 20.dp else 25.dp) else 0.dp
+    val settledCornerRadius = if (isPill) (if (isNarrow) 20.dp else 25.dp) else 0.dp
     val barCornerRadius = lerpDp(25.dp, settledCornerRadius, morph)
     val barShape = RoundedCornerShape(barCornerRadius)
     val settledHeight = if (isNarrow) 40.dp else 50.dp
     val barHeight = lerpDp(50.dp, settledHeight, morph)
-    val barHorizontalPadding = lerpDp(14.dp, if (isFloating) 16.dp else 0.dp, morph)
-    val barTopPadding = lerpDp(12.dp, if (isFloating) (if (isNarrow) 3.dp else 6.dp) else 0.dp, morph)
-    val barBottomPadding = lerpDp(0.dp, if (isFloating) (if (isNarrow) 2.dp else 4.dp) else 0.dp, morph)
+    val barHorizontalPadding = lerpDp(14.dp, if (isPill) 16.dp else 0.dp, morph)
+    val barTopPadding = lerpDp(12.dp, if (isPill) (if (isNarrow) 3.dp else 4.dp) else 0.dp, morph)
+    val barBottomPadding = lerpDp(0.dp, if (isPill) (if (isNarrow) 2.dp else 4.dp) else 0.dp, morph)
     val targetSurfaceColor = when {
         floatingOverWeb -> barBg.copy(alpha = if (appTheme.allowTransparency) 0.94f else 1f)
-        isFloating && appTheme.allowTransparency -> barBg.copy(alpha = 0.90f)
+        isPill && appTheme.allowTransparency -> barBg.copy(alpha = 0.90f)
         else -> barBg
     }
     val morphedSurfaceColor = if (morph >= 0.999f) {
@@ -169,9 +173,9 @@ internal fun BrowserHeaderBar(
         lerpColor(appTheme.searchBarBg, targetSurfaceColor, morph)
     }
     val morphedBorder = when {
-        isFloating -> {
+        isPill -> {
             val settledBorderColor = if (appTheme.allowTransparency) {
-                barBorder.copy(alpha = if (hasSiteBarColor) 0.55f else 0.85f)
+                barBorder.copy(alpha = if (hasSiteBarColor) 0.55f else 0.80f)
             } else {
                 barBorder
             }
@@ -191,32 +195,56 @@ internal fun BrowserHeaderBar(
         )
         else -> null
     }
-    val floatingTonalElevation = if (isFloating && !hasSiteBarColor && !appTheme.isAmoled && appTheme.allowTransparency) 2.dp * morph else 0.dp
-    val floatingShadowElevation = if (floatingOverWeb) 6.dp else if (isFloating) appTheme.floatingBarShadowElevation * morph else 0.dp
+    val floatingTonalElevation = if (isPill && !hasSiteBarColor && !appTheme.isAmoled && appTheme.allowTransparency) 2.dp * morph else 0.dp
+    val floatingShadowElevation = if (floatingOverWeb) 6.dp else if (isPill) appTheme.floatingBarShadowElevation * morph else 0.dp
     val innerContentAlpha = if (morph >= 0.999f) 1f else (0.35f + morph * 0.65f).coerceIn(0f, 1f)
-    Box(modifier = modifier.fillMaxWidth()) {
-        if (isFloating && !floatingOverWeb && morph > 0.01f && appTheme.allowTransparency) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .then(
+                if (isPill && !floatingOverWeb && !appTheme.allowBlur) {
+                    Modifier.background(outerPillBg)
+                } else {
+                    Modifier
+                }
+            )
+    ) {
+        if (isPill && !floatingOverWeb && appTheme.allowBlur && !isFloating) {
             Box(
                 modifier = Modifier
                     .matchParentSize()
+                    .clipToBounds()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .browsonBackdropBlur(enabled = true, radius = 14.dp)
+                        .background(outerPillBg.frostedSurface(enabled = true, alphaFactor = 0.80f))
+                )
+            }
+        }
+        if (isFloating && !floatingOverWeb && morph > 0.01f && (appTheme.allowTransparency || appTheme.allowBlur)) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .clipToBounds()
                     .graphicsLayer { alpha = morph }
-                    .then(
-                        if (appTheme.allowBlur && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                            Modifier.blur(radius = 8.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
-                        } else {
-                            Modifier
-                        }
-                    )
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                outerPillBg.copy(alpha = 0.90f),
-                                outerPillBg.copy(alpha = 0.55f),
-                                outerPillBg.copy(alpha = 0.20f)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .browsonBackdropBlur(enabled = appTheme.allowBlur, radius = 12.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    outerPillBg.copy(alpha = if (appTheme.allowBlur) 0.84f else 0.90f),
+                                    outerPillBg.copy(alpha = if (appTheme.allowBlur) 0.50f else 0.55f),
+                                    outerPillBg.copy(alpha = if (appTheme.allowBlur) 0.16f else 0.20f)
+                                )
                             )
                         )
-                    )
-            )
+                )
+            }
         }
         Column(
             modifier = Modifier
@@ -228,18 +256,28 @@ internal fun BrowserHeaderBar(
                     bottom = barBottomPadding
                 )
         ) {
+            val useDockedBlur = !isPill && !floatingOverWeb && appTheme.allowBlur
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(barHeight)
                     .testTag("classic_top_address_bar"),
                 shape = barShape,
-                color = morphedSurfaceColor,
+                color = if (useDockedBlur) Color.Transparent else morphedSurfaceColor,
                 border = morphedBorder,
                 tonalElevation = floatingTonalElevation,
                 shadowElevation = floatingShadowElevation
             ) {
             Box(modifier = Modifier.fillMaxSize()) {
+            if (useDockedBlur) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .clip(barShape)
+                        .browsonBackdropBlur(enabled = true, radius = 14.dp)
+                        .background(morphedSurfaceColor.frostedSurface(enabled = true, alphaFactor = 0.80f))
+                )
+            }
             Row(
                 modifier = Modifier
                     .fillMaxSize()
@@ -404,6 +442,8 @@ internal fun BrowserHeaderBar(
                     DropdownMenu(
                         expanded = showMenu,
                         onDismissRequest = { onMenuExpandedChange(false) },
+                        containerColor = appTheme.surface.frostedSurface(appTheme.allowBlur, 0.86f),
+                        border = if (appTheme.allowBlur) BorderStroke(1.dp, appTheme.cardBorder) else null,
                         modifier = Modifier.testTag("browser_options_dropdown")
                     ) {
                         BouncyDropdownMenuItem(

@@ -40,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -52,6 +53,8 @@ import com.example.downloads.BrowserDownloadManager
 import com.example.model.DownloadItem
 import com.example.model.DownloadStatus
 import com.example.ui.theme.LocalAppTheme
+import com.example.ui.theme.browsonBackdropBlur
+import com.example.ui.theme.frostedSurface
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -157,11 +160,13 @@ fun FloatingDownloadProgressPill(
                 }
             }
 
+            val pillShape = RoundedCornerShape(20.dp)
+            val pillBaseColor = appTheme.surfaceVariant.copy(alpha = 0.97f)
             Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = appTheme.surfaceVariant.copy(alpha = 0.97f),
+                shape = pillShape,
+                color = if (appTheme.allowBlur) Color.Transparent else pillBaseColor,
                 border = BorderStroke(1.dp, appTheme.cardBorder),
-                tonalElevation = 3.dp,
+                tonalElevation = if (appTheme.allowBlur) 0.dp else 3.dp,
                 shadowElevation = 6.dp,
                 modifier = Modifier
                     .widthIn(max = 420.dp)
@@ -187,7 +192,7 @@ fun FloatingDownloadProgressPill(
                             }
                         )
                     }
-                    .clip(RoundedCornerShape(20.dp))
+                    .clip(pillShape)
                     .clickable {
                         if (!autoHideStartedForSession) {
                             autoHideStartedForSession = true
@@ -196,6 +201,16 @@ fun FloatingDownloadProgressPill(
                     }
                     .testTag("inline_download_progress_pill")
             ) {
+                Box(modifier = Modifier.fillMaxWidth()) {
+                if (appTheme.allowBlur) {
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .clip(pillShape)
+                            .browsonBackdropBlur(enabled = true, radius = 14.dp)
+                            .background(pillBaseColor.frostedSurface(enabled = true, alphaFactor = 0.82f))
+                    )
+                }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -328,6 +343,7 @@ fun FloatingDownloadProgressPill(
                             modifier = Modifier.size(18.dp)
                         )
                     }
+                }
                 }
             }
         }

@@ -33,6 +33,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -65,7 +68,9 @@ data class AppThemeColors(
     val isIncognito: Boolean = false,
     val isMaterialDesignUi: Boolean = false,
     val uiDesignTier: UiDesignTier = UiDesignTier.NORMAL,
+    val blurUiEnabled: Boolean = false,
     val floatingToolbarEnabled: Boolean = false,
+    val pillAddressBarEnabled: Boolean = false,
     val floatingAddressBarEnabled: Boolean = false,
     val narrowBarsEnabled: Boolean = false,
     val background: Color,
@@ -100,6 +105,9 @@ data class AppThemeColors(
     val usesFloatingToolbar: Boolean
         get() = floatingToolbarEnabled
 
+    val usesPillAddressBar: Boolean
+        get() = pillAddressBarEnabled || floatingAddressBarEnabled
+
     val usesFloatingAddressBar: Boolean
         get() = floatingAddressBarEnabled
 
@@ -107,7 +115,7 @@ data class AppThemeColors(
         get() = narrowBarsEnabled
 
     val allowBlur: Boolean
-        get() = presetForUiDesignTier(uiDesignTier).allowBlur
+        get() = blurUiEnabled
 
     val allowTransparency: Boolean
         get() = presetForUiDesignTier(uiDesignTier).allowTransparency
@@ -411,7 +419,9 @@ fun BrowsonTheme(
     amoledMode: Boolean = false,
     materialDesignUi: Boolean = false,
     uiDesignTier: UiDesignTier = UiDesignTier.NORMAL,
+    blurUiEnabled: Boolean = false,
     floatingToolbarEnabled: Boolean = false,
+    pillAddressBarEnabled: Boolean = false,
     floatingAddressBarEnabled: Boolean = false,
     narrowBarsEnabled: Boolean = false,
     reduceAnimations: Boolean = false,
@@ -522,7 +532,9 @@ fun BrowsonTheme(
             isIncognito = isIncognito,
             isMaterialDesignUi = true,
             uiDesignTier = uiDesignTier,
+            blurUiEnabled = blurUiEnabled,
             floatingToolbarEnabled = floatingToolbarEnabled,
+            pillAddressBarEnabled = pillAddressBarEnabled,
             floatingAddressBarEnabled = floatingAddressBarEnabled,
             narrowBarsEnabled = narrowBarsEnabled,
             background = explicitGradient?.first() ?: expressiveScheme.background,
@@ -583,7 +595,9 @@ fun BrowsonTheme(
             isIncognito = isIncognito,
             isMaterialDesignUi = false,
             uiDesignTier = uiDesignTier,
+            blurUiEnabled = blurUiEnabled,
             floatingToolbarEnabled = floatingToolbarEnabled,
+            pillAddressBarEnabled = pillAddressBarEnabled,
             floatingAddressBarEnabled = floatingAddressBarEnabled,
             narrowBarsEnabled = narrowBarsEnabled,
             background = explicitGradient?.first() ?: baseBg,
@@ -830,3 +844,27 @@ private fun materialExpressiveFallbackScheme(isDark: Boolean): ColorScheme = if 
         outlineVariant = Color(0xFFC6C5D0)
     )
 }
+
+/**
+ * Applies a backdrop-only blur when the user's Blur UI setting is enabled on Android 12+ (API 31+).
+ * Always attach this to a sibling background layer behind content — never to a container holding
+ * foreground text, icons, or pill capsules.
+ */
+fun Modifier.browsonBackdropBlur(
+    enabled: Boolean,
+    radius: Dp = 14.dp
+): Modifier = if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+    this.blur(radius = radius, edgeTreatment = BlurredEdgeTreatment.Unbounded)
+} else {
+    this
+}
+
+/**
+ * Returns a frosted translucent tint when Blur UI is enabled so layers softly blend on all API
+ * levels, while staying solid/crisp when Blur UI is disabled.
+ */
+fun Color.frostedSurface(
+    enabled: Boolean,
+    alphaFactor: Float = 0.80f
+): Color = if (enabled) this.copy(alpha = (this.alpha * alphaFactor).coerceIn(0f, 1f)) else this
+

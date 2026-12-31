@@ -47,6 +47,7 @@ import com.example.model.HomeIconFolder
 import com.example.model.applyCustomItemOrder
 import com.example.model.buildHomeGridEntries
 import com.example.ui.theme.LocalAppTheme
+import com.example.ui.theme.frostedSurface
 
 @Composable
 fun BookmarkSection(
@@ -231,6 +232,8 @@ internal fun BookmarkIconItem(
                 DropdownMenu(
                     expanded = showContextMenu,
                     onDismissRequest = { showContextMenu = false },
+                    containerColor = appTheme.surface.frostedSurface(appTheme.allowBlur, 0.86f),
+                    border = if (appTheme.allowBlur) androidx.compose.foundation.BorderStroke(1.dp, appTheme.cardBorder) else null,
                     modifier = HomeContextMenuModifier.testTag("bookmark_context_menu")
                 ) {
                     if (onAddToSpeedDial != null) {

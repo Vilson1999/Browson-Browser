@@ -2,7 +2,9 @@ package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.height
@@ -17,12 +19,16 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.LocalAppTheme
+import com.example.ui.theme.browsonBackdropBlur
+import com.example.ui.theme.frostedSurface
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -87,21 +93,33 @@ fun GlobalStatusNotificationPill(
     ) {
         pill?.let { data ->
             val scale = data.sizeScale.coerceIn(1f, 1.5f)
+            val pillShape = RoundedCornerShape(999.dp)
+            val pillBaseColor = appTheme.surfaceVariant.copy(alpha = 0.96f)
             Surface(
-                color = appTheme.surfaceVariant.copy(alpha = 0.96f),
-                shape = RoundedCornerShape(999.dp),
+                color = if (appTheme.allowBlur) Color.Transparent else pillBaseColor,
+                shape = pillShape,
                 border = BorderStroke(
                     1.dp,
                     if (data.isError) MaterialTheme.colorScheme.error.copy(alpha = 0.5f)
                     else appTheme.cardBorder
                 ),
-                tonalElevation = 2.dp,
+                tonalElevation = if (appTheme.allowBlur) 0.dp else 2.dp,
                 shadowElevation = 4.dp,
                 modifier = Modifier
                     .wrapContentWidth()
                     .heightIn(min = (30f * scale).dp)
                     .testTag("app_notification_pill")
             ) {
+                Box {
+                if (appTheme.allowBlur) {
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .clip(pillShape)
+                            .browsonBackdropBlur(enabled = true, radius = 14.dp)
+                            .background(pillBaseColor.frostedSurface(enabled = true, alphaFactor = 0.82f))
+                    )
+                }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy((4f * scale).dp),
@@ -140,6 +158,7 @@ fun GlobalStatusNotificationPill(
                             )
                         }
                     }
+                }
                 }
             }
         }

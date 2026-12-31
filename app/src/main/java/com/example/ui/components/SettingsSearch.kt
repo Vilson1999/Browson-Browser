@@ -56,6 +56,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -72,6 +73,8 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.ui.SettingsMenuPage
 import com.example.ui.theme.LocalAppTheme
+import com.example.ui.theme.browsonBackdropBlur
+import com.example.ui.theme.frostedSurface
 
 internal enum class SettingsSearchTargetType {
     SUB_PAGE,
@@ -126,12 +129,12 @@ private val SETTINGS_SEARCH_INDEX: List<SettingsSearchEntry> = listOf(
     SettingsSearchEntry(
         id = "ui_and_design",
         title = "UI and Design",
-        subtitle = "Material Design UI, design tier & animations",
+        subtitle = "Material Design UI, design tier, blur & animations",
         categoryLabel = "Design",
         icon = Icons.Filled.Style,
         iconTint = Color(0xFF8B5CF6),
         targetPage = SettingsMenuPage.UI_AND_DESIGN,
-        keywords = "material design ui expressive tier smooth lite normal balance high animation scale tab switching animation type speed"
+        keywords = "material design ui expressive tier smooth lite normal balance high blur ui frosted glass backdrop transparency animation scale tab switching animation type speed"
     ),
     SettingsSearchEntry(
         id = "appearance",
@@ -141,7 +144,7 @@ private val SETTINGS_SEARCH_INDEX: List<SettingsSearchEntry> = listOf(
         icon = Icons.Filled.Palette,
         iconTint = Color(0xFF7C3AED),
         targetPage = SettingsMenuPage.APPEARANCE,
-        keywords = "light dark auto system theme amoled pure black pure color solid colors pill toolbar pill address bar floating color topbar bottombar force dark web pages show tab preview logo"
+        keywords = "light dark auto system theme amoled pure black pure color solid colors pill toolbar/address bar pill toolbar pill address bar floating address bar floating color topbar bottombar force dark web pages show tab preview logo"
     ),
     SettingsSearchEntry(
         id = "show_tab_preview",
@@ -417,10 +420,23 @@ internal fun SettingsSearchTopBar(
         runCatching { focusRequester.requestFocus() }
     }
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .background(appTheme.topBarBg)
+            .clipToBounds()
+            .then(if (!appTheme.allowBlur) Modifier.background(appTheme.topBarBg) else Modifier)
+    ) {
+    if (appTheme.allowBlur) {
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .browsonBackdropBlur(enabled = true, radius = 16.dp)
+                .background(appTheme.topBarBg.frostedSurface(enabled = true, alphaFactor = 0.80f))
+        )
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
             .statusBarsPadding()
     ) {
         Row(
@@ -504,6 +520,7 @@ internal fun SettingsSearchTopBar(
             }
         }
         HorizontalDivider(thickness = 1.dp, color = appTheme.topBarBorder)
+    }
     }
 }
 

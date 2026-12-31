@@ -4,6 +4,8 @@ import android.graphics.Bitmap
 import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
+import com.example.ui.theme.browsonBackdropBlur
+import com.example.ui.theme.frostedSurface
 import com.example.ui.theme.rememberThemeAwareColor
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -51,6 +53,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -250,7 +253,7 @@ fun BottomToolbar(
             .then(
                 when {
                     hasWallpaperTint && isFloating -> Modifier.background(Color.Transparent)
-                    isFloating && floatingBackdropColor != null -> Modifier.background(animatedFloatingBackdrop)
+                    isFloating && floatingBackdropColor != null && !appTheme.allowBlur -> Modifier.background(animatedFloatingBackdrop)
                     else -> Modifier
                 }
             ),
@@ -277,11 +280,17 @@ fun BottomToolbar(
             snapImmediately = forceSolidJustToggled
         )
         Box(modifier = Modifier.fillMaxWidth()) {
-            if (!isFloating || includeNavigationBarsPadding || forceSolidThemeBar) {
+            val renderFullBackdrop = !isFloating || forceSolidThemeBar || (appTheme.allowBlur && floatingBackdropColor != null)
+            if (renderFullBackdrop || includeNavigationBarsPadding) {
+                val backdropColor = if (isFloating && !forceSolidThemeBar && floatingBackdropColor != null) {
+                    animatedFloatingBackdrop
+                } else {
+                    solidBarBg
+                }
                 Box(
                     modifier = Modifier
                         .then(
-                            if (!isFloating || forceSolidThemeBar) {
+                            if (renderFullBackdrop) {
                                 Modifier.matchParentSize()
                             } else {
                                 Modifier
@@ -290,14 +299,15 @@ fun BottomToolbar(
                                     .windowInsetsBottomHeight(WindowInsets.navigationBars)
                             }
                         )
-                        .background(
-                            if (isFloating && !forceSolidThemeBar && floatingBackdropColor != null) {
-                                animatedFloatingBackdrop
-                            } else {
-                                solidBarBg
-                            }
-                        )
-                )
+                        .clipToBounds()
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .browsonBackdropBlur(enabled = appTheme.allowBlur, radius = 14.dp)
+                            .background(backdropColor.frostedSurface(enabled = appTheme.allowBlur, alphaFactor = 0.80f))
+                    )
+                }
             }
             Surface(
                 shape = toolbarShape,

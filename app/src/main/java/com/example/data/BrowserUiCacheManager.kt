@@ -91,7 +91,9 @@ object BrowserUiCacheManager {
         h = 31 * h + state.amoledMode.hashCode()
         h = 31 * h + state.materialDesignUi.hashCode()
         h = 31 * h + state.uiDesignTier.hashCode()
+        h = 31 * h + state.blurUiEnabled.hashCode()
         h = 31 * h + state.floatingToolbarEnabled.hashCode()
+        h = 31 * h + state.pillAddressBarEnabled.hashCode()
         h = 31 * h + state.floatingAddressBarEnabled.hashCode()
         h = 31 * h + state.addressBarPosition.hashCode()
         h = 31 * h + state.narrowBarsEnabled.hashCode()
@@ -198,7 +200,9 @@ object BrowserUiCacheManager {
                 amoledMode = obj.optBoolean("amoledMode", base.amoledMode),
                 materialDesignUi = obj.optBoolean("materialDesignUi", base.materialDesignUi),
                 uiDesignTier = uiDesignTier,
+                blurUiEnabled = obj.optBoolean("blurUiEnabled", base.blurUiEnabled),
                 floatingToolbarEnabled = obj.optBoolean("floatingToolbarEnabled", base.floatingToolbarEnabled),
+                pillAddressBarEnabled = obj.optBoolean("pillAddressBarEnabled", base.pillAddressBarEnabled),
                 floatingAddressBarEnabled = obj.optBoolean("floatingAddressBarEnabled", base.floatingAddressBarEnabled),
                 addressBarPosition = com.example.model.AddressBarPosition.fromStorageName(
                     obj.optString("addressBarPosition", base.addressBarPosition.name)
@@ -549,7 +553,9 @@ object BrowserUiCacheManager {
             .put("amoledMode", state.amoledMode)
             .put("materialDesignUi", state.materialDesignUi)
             .put("uiDesignTier", state.uiDesignTier.name)
+            .put("blurUiEnabled", state.blurUiEnabled)
             .put("floatingToolbarEnabled", state.floatingToolbarEnabled)
+            .put("pillAddressBarEnabled", state.pillAddressBarEnabled)
             .put("floatingAddressBarEnabled", state.floatingAddressBarEnabled)
             .put("addressBarPosition", state.addressBarPosition.name)
             .put("narrowBarsEnabled", state.narrowBarsEnabled)

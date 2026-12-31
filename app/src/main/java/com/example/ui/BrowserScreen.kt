@@ -26,6 +26,8 @@ import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import com.example.ui.theme.browsonBackdropBlur
+import com.example.ui.theme.frostedSurface
 import com.example.ui.theme.rememberThemeAwareColor
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -299,8 +301,6 @@ fun BrowserScreen(
     onEnqueueMediaDownload: ((url: String, userAgent: String, contentDisposition: String?, mimeType: String?, contentLength: Long, refererUrl: String?, thumbnailUrl: String?, streamHint: DownloadStreamHint) -> Unit)? = null,
     backgroundMediaPlaybackEnabled: Boolean = true,
     youtubeBackgroundPlayEnabled: Boolean = true,
-    youtubeFullWidthSearchPosters: Boolean = true,
-    youtubeAutoplayNextEnabled: Boolean = true,
     onTabMediaPlaybackChanged: (
         tabId: String,
         playing: Boolean,
@@ -1052,9 +1052,7 @@ fun BrowserScreen(
         hasBlockedSecurityTarget = blockedSecurityTarget != null,
         activeBlockedPopupNoticeId = blockedPopupNotice?.id,
         youtubeBackgroundPlayAllowed = backgroundMediaPlaybackEnabled &&
-            (!SystemWebViewEngine.isYouTubeUrl(currentDisplayUrl) || youtubeBackgroundPlayEnabled),
-        youtubeFullWidthSearchPosters = youtubeFullWidthSearchPosters,
-        youtubeAutoplayNextEnabled = youtubeAutoplayNextEnabled
+            (!SystemWebViewEngine.isYouTubeUrl(currentDisplayUrl) || youtubeBackgroundPlayEnabled)
     )
 
     val density = LocalDensity.current
@@ -1787,25 +1785,6 @@ fun BrowserScreen(
         runCatching {
             wv.evaluateJavascript(
                 SystemWebViewEngine.buildYouTubeBackgroundPlaySyncJs(hostConfig.youtubeBackgroundPlayAllowed),
-                null
-            )
-        }
-    }
-
-    LaunchedEffect(
-        hostConfig.youtubeFullWidthSearchPosters,
-        hostConfig.youtubeAutoplayNextEnabled,
-        webViewInstance,
-        currentDisplayUrl
-    ) {
-        if (!SystemWebViewEngine.isYouTubeUrl(currentDisplayUrl)) return@LaunchedEffect
-        val wv = webViewInstance ?: return@LaunchedEffect
-        runCatching {
-            wv.evaluateJavascript(
-                SystemWebViewEngine.buildYouTubePreferencesSyncJs(
-                    fullWidthSearchPosters = hostConfig.youtubeFullWidthSearchPosters,
-                    autoplayNextEnabled = hostConfig.youtubeAutoplayNextEnabled
-                ),
                 null
             )
         }
@@ -2718,12 +2697,11 @@ fun BrowserScreen(
     ) {
         if (!isVideoFullscreenActive && showStatusBarSpacer) {
             val targetStatusBarBg = when {
-                isFloatingPillOverWeb -> Color.Transparent
-                appTheme.usesFloatingAddressBar -> pillBackdropBg
+                appTheme.usesPillAddressBar -> pillBackdropBg
                 else -> barBg
             }
             val morphStatus = chromeMorphProgress.coerceIn(0f, 1f)
-            val statusBarSpacerBg = if (morphStatus >= 0.999f || isFloatingPillOverWeb) {
+            val statusBarSpacerBg = if (morphStatus >= 0.999f) {
                 targetStatusBarBg
             } else {
                 androidx.compose.ui.graphics.lerp(appTheme.background, targetStatusBarBg, morphStatus)
@@ -2732,9 +2710,21 @@ fun BrowserScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .windowInsetsTopHeight(WindowInsets.statusBars)
-                    .background(statusBarSpacerBg)
+                    .clipToBounds()
+                    .then(
+                        if (!appTheme.allowBlur) Modifier.background(statusBarSpacerBg) else Modifier
+                    )
                     .testTag("browser_status_bar_spacer")
-            )
+            ) {
+                if (appTheme.allowBlur) {
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .browsonBackdropBlur(enabled = true, radius = 14.dp)
+                            .background(statusBarSpacerBg.frostedSurface(enabled = true, alphaFactor = 0.80f))
+                    )
+                }
+            }
         }
 
         val currentBottomOverlayDpForPill = if (isVideoFullscreenActive) {
