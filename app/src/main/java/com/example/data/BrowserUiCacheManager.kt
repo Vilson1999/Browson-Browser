@@ -99,7 +99,6 @@ object BrowserUiCacheManager {
         h = 31 * h + state.narrowBarsEnabled.hashCode()
         h = 31 * h + (state.customPrimaryHex?.hashCode() ?: 0)
         h = 31 * h + state.uiGradientEnabled.hashCode()
-        h = 31 * h + state.uiGradientEnabled.hashCode()
         h = 31 * h + (state.uiGradientId?.hashCode() ?: 0)
         h = 31 * h + state.homeWallpaperEnabled.hashCode()
         h = 31 * h + (state.selectedHomeWallpaperId?.hashCode() ?: 0)
@@ -211,7 +210,6 @@ object BrowserUiCacheManager {
                 ),
                 narrowBarsEnabled = obj.optBoolean("narrowBarsEnabled", base.narrowBarsEnabled),
                 customPrimaryHex = customPrimaryHex,
-                uiGradientEnabled = obj.optBoolean("uiGradientEnabled", base.uiGradientEnabled),
                 uiGradientEnabled = obj.optBoolean("uiGradientEnabled", base.uiGradientEnabled),
                 uiGradientId = uiGradientId,
                 homeWallpaperEnabled = obj.optBoolean("homeWallpaperEnabled", base.homeWallpaperEnabled),
@@ -563,7 +561,6 @@ object BrowserUiCacheManager {
             .put("floatingAddressBarEnabled", state.floatingAddressBarEnabled)
             .put("addressBarPosition", state.addressBarPosition.name)
             .put("narrowBarsEnabled", state.narrowBarsEnabled)
-            .put("uiGradientEnabled", state.uiGradientEnabled)
             .put("uiGradientEnabled", state.uiGradientEnabled)
             .apply {
                 if (state.customPrimaryHex != null) put("customPrimaryHex", state.customPrimaryHex)

@@ -42,7 +42,12 @@ data class SniffedMediaItem(
     val availableQualities: List<String> = emptyList(),
     val detectedAtMs: Long = 0L,
     val isPlaying: Boolean = false,
-    val hasManifestMetadata: Boolean = false
+    val hasManifestMetadata: Boolean = false,
+    val codecHint: String? = null,
+    val bitrateBps: Long? = null,
+    val audioDetails: String? = null,
+    val frameRate: Double = 0.0,
+    val formatLabel: String? = null
 )
 
 data class ParsedStreamManifestMetadata(
@@ -53,7 +58,15 @@ data class ParsedStreamManifestMetadata(
     val isLive: Boolean = false,
     val durationSeconds: Double = 0.0,
     val availableQualities: List<String> = emptyList(),
-    val isMediaPlaylistOnly: Boolean = false
+    val isMediaPlaylistOnly: Boolean = false,
+    val bestBandwidthBps: Long = 0L,
+    val audioBandwidthBps: Long = 0L,
+    val codecHint: String? = null,
+    val audioDetails: String? = null,
+    val frameRate: Double = 0.0,
+    val formatLabel: String? = null,
+    val audioTrackCount: Int = 0,
+    val firstVariantUrl: String? = null
 )
 
 object PageMediaSniffer {
@@ -214,6 +227,85 @@ object PageMediaSniffer {
         "zho" to "Chinese",
         "chi" to "Chinese",
         "chinese" to "Chinese",
+        "zh-hans" to "Chinese (Simplified)",
+        "zh-cn" to "Chinese (Simplified)",
+        "zh-sg" to "Chinese (Simplified)",
+        "zh-hant" to "Chinese (Traditional)",
+        "zh-tw" to "Chinese (Traditional)",
+        "zh-hk" to "Chinese (Traditional)",
+        "pt-br" to "Portuguese (BR)",
+        "pt-pt" to "Portuguese (PT)",
+        "es-419" to "Spanish (Latin America)",
+        "es-mx" to "Spanish (MX)",
+        "es-es" to "Spanish (ES)",
+        "fr-ca" to "French (CA)",
+        "en-gb" to "English (UK)",
+        "en-us" to "English (US)",
+        "en-in" to "English (IN)",
+        "fa" to "Persian",
+        "fas" to "Persian",
+        "per" to "Persian",
+        "persian" to "Persian",
+        "farsi" to "Persian",
+        "uk" to "Ukrainian",
+        "ukr" to "Ukrainian",
+        "ukrainian" to "Ukrainian",
+        "he" to "Hebrew",
+        "heb" to "Hebrew",
+        "iw" to "Hebrew",
+        "hebrew" to "Hebrew",
+        "el" to "Greek",
+        "ell" to "Greek",
+        "gre" to "Greek",
+        "greek" to "Greek",
+        "ro" to "Romanian",
+        "ron" to "Romanian",
+        "rum" to "Romanian",
+        "romanian" to "Romanian",
+        "hu" to "Hungarian",
+        "hun" to "Hungarian",
+        "hungarian" to "Hungarian",
+        "cs" to "Czech",
+        "ces" to "Czech",
+        "cze" to "Czech",
+        "czech" to "Czech",
+        "da" to "Danish",
+        "dan" to "Danish",
+        "danish" to "Danish",
+        "fi" to "Finnish",
+        "fin" to "Finnish",
+        "finnish" to "Finnish",
+        "no" to "Norwegian",
+        "nb" to "Norwegian",
+        "nn" to "Norwegian",
+        "nor" to "Norwegian",
+        "norwegian" to "Norwegian",
+        "ms" to "Malay",
+        "msa" to "Malay",
+        "may" to "Malay",
+        "malay" to "Malay",
+        "tl" to "Tagalog",
+        "fil" to "Filipino",
+        "filipino" to "Filipino",
+        "tagalog" to "Tagalog",
+        "sw" to "Swahili",
+        "swa" to "Swahili",
+        "swahili" to "Swahili",
+        "ne" to "Nepali",
+        "nep" to "Nepali",
+        "nepali" to "Nepali",
+        "si" to "Sinhala",
+        "sin" to "Sinhala",
+        "sinhala" to "Sinhala",
+        "my" to "Burmese",
+        "mya" to "Burmese",
+        "bur" to "Burmese",
+        "burmese" to "Burmese",
+        "km" to "Khmer",
+        "khm" to "Khmer",
+        "khmer" to "Khmer",
+        "lo" to "Lao",
+        "lao" to "Lao",
         "mandarin" to "Mandarin",
         "cantonese" to "Cantonese",
         "dual" to "Dual Audio",
@@ -231,7 +323,10 @@ object PageMediaSniffer {
         "bangla", "punjabi", "marathi", "gujarati", "urdu", "bhojpuri",
         "odia", "oriya", "assamese", "arabic", "russian", "portuguese",
         "italian", "turkish", "indonesian", "thai", "vietnamese", "polish",
-        "dutch", "swedish", "chinese", "mandarin", "cantonese"
+        "dutch", "swedish", "chinese", "mandarin", "cantonese", "persian",
+        "farsi", "ukrainian", "hebrew", "greek", "romanian", "hungarian",
+        "czech", "danish", "finnish", "norwegian", "malay", "filipino",
+        "tagalog", "swahili", "nepali", "sinhala", "burmese", "khmer"
     )
 
     private val LANGUAGE_WORD_REGEXES = LONG_LANGUAGE_WORDS.map { word ->
@@ -549,6 +644,169 @@ object PageMediaSniffer {
         } else {
             "${(bandwidthBps / 1000L).coerceAtLeast(1L)} kbps"
         }
+    }
+
+    fun formatBitrateDisplay(bandwidthBps: Long?): String? = formatBitrateLabel(bandwidthBps)
+
+    fun formatStreamDurationDisplay(totalSeconds: Double): String? = formatDurationLabel(totalSeconds)
+
+    fun formatCodecDisplay(rawCodecs: String?): String? {
+        val raw = rawCodecs?.trim().orEmpty()
+        if (raw.isEmpty()) return null
+        val labels = linkedSetOf<String>()
+        raw.split(',', ';', ' ').forEach { part ->
+            val token = part.trim().lowercase(Locale.ROOT)
+            if (token.isEmpty()) return@forEach
+            val label = when {
+                token.startsWith("avc1") || token.startsWith("avc3") || token == "h264" || token == "h.264" -> "H.264"
+                token.startsWith("hvc1") || token.startsWith("hev1") || token == "hevc" || token == "h265" || token == "h.265" -> "HEVC"
+                token.startsWith("av01") || token == "av1" -> "AV1"
+                token.startsWith("vp09") || token.startsWith("vp9") -> "VP9"
+                token.startsWith("vp08") || token.startsWith("vp8") -> "VP8"
+                token.startsWith("dvh1") || token.startsWith("dvhe") -> "Dolby Vision"
+                token.startsWith("mp4a.40.5") || token.startsWith("mp4a.40.29") -> "HE-AAC"
+                token.startsWith("mp4a.40.2") || token.startsWith("mp4a") || token == "aac" -> "AAC"
+                token.startsWith("ec-3") || token == "eac3" || token == "ec3" -> "E-AC-3"
+                token.startsWith("ac-3") || token == "ac3" -> "AC-3"
+                token.startsWith("ac-4") -> "AC-4"
+                token.startsWith("opus") -> "Opus"
+                token.startsWith("vorbis") -> "Vorbis"
+                token.startsWith("flac") -> "FLAC"
+                token.startsWith("mp3") || token.startsWith("mp4a.40.34") -> "MP3"
+                else -> null
+            }
+            if (label != null) labels.add(label)
+        }
+        return labels.takeIf { it.isNotEmpty() }?.joinToString(" + ")
+    }
+
+    fun formatPrimaryVideoCodecDisplay(rawCodecs: String?): String? {
+        val raw = rawCodecs?.trim().orEmpty()
+        if (raw.isEmpty()) return null
+        return raw.split(',', ';', ' ').firstNotNullOfOrNull { part ->
+            val token = part.trim().lowercase(Locale.ROOT)
+            when {
+                token.startsWith("avc1") || token.startsWith("avc3") || token == "h264" || token == "h.264" -> "H.264"
+                token.startsWith("hvc1") || token.startsWith("hev1") || token == "hevc" || token == "h265" || token == "h.265" -> "HEVC"
+                token.startsWith("av01") || token == "av1" -> "AV1"
+                token.startsWith("vp09") || token.startsWith("vp9") -> "VP9"
+                token.startsWith("vp08") || token.startsWith("vp8") -> "VP8"
+                token.startsWith("dvh1") || token.startsWith("dvhe") -> "Dolby Vision"
+                else -> null
+            }
+        }
+    }
+
+    fun formatPrimaryAudioCodecDisplay(rawCodecs: String?): String? {
+        val raw = rawCodecs?.trim().orEmpty()
+        if (raw.isEmpty()) return null
+        return raw.split(',', ';', ' ').firstNotNullOfOrNull { part ->
+            val token = part.trim().lowercase(Locale.ROOT)
+            when {
+                token.startsWith("mp4a.40.5") || token.startsWith("mp4a.40.29") -> "HE-AAC"
+                token.startsWith("mp4a.40.2") || token.startsWith("mp4a") || token == "aac" -> "AAC"
+                token.startsWith("ec-3") || token == "eac3" || token == "ec3" -> "E-AC-3"
+                token.startsWith("ac-3") || token == "ac3" -> "AC-3"
+                token.startsWith("ac-4") -> "AC-4"
+                token.startsWith("opus") -> "Opus"
+                token.startsWith("vorbis") -> "Vorbis"
+                token.startsWith("flac") -> "FLAC"
+                token.startsWith("mp3") || token.startsWith("mp4a.40.34") -> "MP3"
+                else -> null
+            }
+        }
+    }
+
+    fun formatAudioChannels(rawChannels: String?): String? {
+        val raw = rawChannels?.trim().orEmpty()
+        if (raw.isEmpty()) return null
+        val upper = raw.uppercase(Locale.ROOT)
+        if (upper.contains("JOC") || upper.contains("ATMOS")) return "Atmos"
+        val leading = raw.substringBefore('/').trim()
+        return when (leading) {
+            "1" -> "Mono"
+            "2" -> "Stereo"
+            "6", "5.1" -> "5.1"
+            "8", "7.1" -> "7.1"
+            "4" -> "Quad"
+            "3" -> "2.1"
+            else -> leading.toIntOrNull()?.takeIf { it in 1..16 }?.let { "${it}ch" }
+        }
+    }
+
+    fun estimateAudioBitrateFromHints(codecs: String?, channels: String?): Long {
+        val c = codecs.orEmpty().lowercase(Locale.ROOT)
+        val ch = formatAudioChannels(channels)
+        return when {
+            ch == "Atmos" -> 448_000L
+            ch == "7.1" -> 512_000L
+            ch == "5.1" -> if (c.contains("ec-3") || c.contains("ac-3")) 384_000L else 256_000L
+            c.contains("mp4a.40.5") || c.contains("mp4a.40.29") -> 64_000L
+            c.contains("opus") -> 96_000L
+            c.contains("ec-3") || c.contains("ac-3") -> 192_000L
+            c.contains("flac") -> 768_000L
+            ch == "Mono" -> 64_000L
+            else -> 128_000L
+        }
+    }
+
+    fun parseFrameRate(raw: String?): Double {
+        val clean = raw?.trim().orEmpty()
+        if (clean.isEmpty()) return 0.0
+        val value = if (clean.contains('/')) {
+            val num = clean.substringBefore('/').trim().toDoubleOrNull() ?: return 0.0
+            val den = clean.substringAfter('/').trim().toDoubleOrNull() ?: return 0.0
+            if (den <= 0.0) return 0.0
+            num / den
+        } else {
+            clean.toDoubleOrNull() ?: return 0.0
+        }
+        return if (value.isFinite() && value in 1.0..240.0) value else 0.0
+    }
+
+    fun formatFrameRateLabel(fps: Double): String? {
+        if (!fps.isFinite() || fps <= 0.0) return null
+        val rounded = kotlin.math.round(fps)
+        return if (kotlin.math.abs(fps - rounded) < 0.05) {
+            "${rounded.toInt()}fps"
+        } else {
+            String.format(Locale.US, "%.1ffps", fps)
+        }
+    }
+
+    fun formatQualityBucketLabel(width: Int, height: Int): String? {
+        val eff = when {
+            width > 0 && height > 0 -> if (widthIsPortrait(width, height)) minOf(width, height) else height
+            height > 0 -> height
+            width >= 7680 -> 4320
+            width >= 3840 -> 2160
+            width >= 2560 -> 1440
+            width >= 1920 -> 1080
+            width >= 1280 -> 720
+            width >= 854 -> 480
+            width >= 640 -> 360
+            else -> 0
+        }
+        return when {
+            eff >= 4320 -> "8K"
+            eff >= 2160 -> "4K"
+            eff >= 1440 -> "1440p"
+            eff >= 120 -> "${eff}p"
+            else -> null
+        }
+    }
+
+    fun effectiveVideoHeight(width: Int, height: Int): Int = when {
+        width > 0 && height > 0 -> if (widthIsPortrait(width, height)) minOf(width, height) else height
+        height > 0 -> height
+        width >= 7680 -> 4320
+        width >= 3840 -> 2160
+        width >= 2560 -> 1440
+        width >= 1920 -> 1080
+        width >= 1280 -> 720
+        width >= 854 -> 480
+        width >= 640 -> 360
+        else -> 0
     }
 
     fun extractQualityFromText(vararg hints: String?): String? {
@@ -924,7 +1182,14 @@ object PageMediaSniffer {
         availableQualities: List<String> = emptyList(),
         isPlaying: Boolean = false,
         hasManifestMetadata: Boolean = false,
-        durationSeconds: Double = 0.0
+        durationSeconds: Double = 0.0,
+        isDrmProtected: Boolean = false,
+        isLiveOverride: Boolean? = null,
+        codecHint: String? = null,
+        bitrateBps: Long? = null,
+        audioDetails: String? = null,
+        frameRate: Double = 0.0,
+        formatLabel: String? = null
     ): SniffedMediaItem? {
         val cleanUrl = url.trim()
         if (cleanUrl.isBlank()) return null
@@ -1067,12 +1332,23 @@ object PageMediaSniffer {
             ?: extractAudioLanguageFromHints(lastSegment, cleanUrl)
             ?: extractAudioLanguageFromHints(titleHint)
 
+        val inferredFormat = formatLabel?.takeIf { it.isNotBlank() } ?: when {
+            ext == "m3u8" || ext == "m3u" || cleanMime?.contains("mpegurl") == true ||
+                M3U8_PATH_HINT_REGEX.containsMatchIn(cleanUrl) -> "HLS"
+            ext == "mpd" || cleanMime?.contains("dash+xml") == true ||
+                MPD_PATH_HINT_REGEX.containsMatchIn(cleanUrl) -> "DASH"
+            ext.isNotEmpty() && ext in ALL_MEDIA_EXTENSIONS -> ext.uppercase(Locale.ROOT)
+            cleanMime?.startsWith("video/") == true -> cleanMime.substringAfter('/').substringBefore('+').uppercase(Locale.ROOT)
+            cleanMime?.startsWith("audio/") == true -> cleanMime.substringAfter('/').substringBefore('+').uppercase(Locale.ROOT)
+            else -> null
+        }
+
         return SniffedMediaItem(
             url = cleanUrl,
             title = derivedTitle,
             kind = kind,
             mimeHint = cleanMime,
-            isLiveStream = kind == SniffedMediaKind.STREAM,
+            isLiveStream = isLiveOverride ?: (kind == SniffedMediaKind.STREAM),
             sizeBytes = resolvedSize,
             qualityLabel = resolvedQuality,
             audioLanguage = resolvedLanguage,
@@ -1080,11 +1356,17 @@ object PageMediaSniffer {
             isMseBlob = isMseBlob,
             isVariantPlaylist = isVariantPlaylist,
             thumbnailUrl = resolvedThumbnail,
+            isDrmProtected = isDrmProtected,
             availableQualities = resolvedAvailableQualities,
             durationSeconds = durationSeconds.coerceAtLeast(0.0),
             detectedAtMs = System.currentTimeMillis(),
             isPlaying = isPlaying,
-            hasManifestMetadata = hasManifestMetadata
+            hasManifestMetadata = hasManifestMetadata,
+            codecHint = codecHint?.takeIf { it.isNotBlank() },
+            bitrateBps = bitrateBps?.takeIf { it > 0L },
+            audioDetails = audioDetails?.takeIf { it.isNotBlank() },
+            frameRate = if (frameRate.isFinite() && frameRate > 0.0) frameRate else 0.0,
+            formatLabel = inferredFormat
         )
     }
 
@@ -1194,7 +1476,11 @@ object PageMediaSniffer {
                 } else {
                     prev.kind
                 },
-                isLiveStream = prev.isLiveStream || item.isLiveStream,
+                isLiveStream = when {
+                    item.hasManifestMetadata && !prev.hasManifestMetadata -> item.isLiveStream
+                    prev.hasManifestMetadata && !item.hasManifestMetadata -> prev.isLiveStream
+                    else -> prev.isLiveStream || item.isLiveStream
+                },
                 mimeHint = item.mimeHint ?: prev.mimeHint,
                 sizeBytes = mergedSize,
                 qualityLabel = mergedQuality,
@@ -1212,7 +1498,28 @@ object PageMediaSniffer {
                         (item.kind == SniffedMediaKind.STREAM && !mergedHasManifest)),
                 detectedAtMs = maxOf(prev.detectedAtMs, item.detectedAtMs),
                 isPlaying = prev.isPlaying || item.isPlaying,
-                hasManifestMetadata = mergedHasManifest
+                hasManifestMetadata = mergedHasManifest,
+                codecHint = when {
+                    item.hasManifestMetadata && !item.codecHint.isNullOrBlank() -> item.codecHint
+                    else -> item.codecHint ?: prev.codecHint
+                },
+                bitrateBps = when {
+                    item.hasManifestMetadata && (item.bitrateBps ?: 0L) > 0L -> item.bitrateBps
+                    else -> maxOf(prev.bitrateBps ?: 0L, item.bitrateBps ?: 0L).takeIf { it > 0L }
+                },
+                audioDetails = when {
+                    item.hasManifestMetadata && !item.audioDetails.isNullOrBlank() -> item.audioDetails
+                    else -> item.audioDetails ?: prev.audioDetails
+                },
+                frameRate = when {
+                    item.hasManifestMetadata && item.frameRate > 0.0 -> item.frameRate
+                    item.frameRate > 0.0 -> item.frameRate
+                    else -> prev.frameRate
+                },
+                formatLabel = when {
+                    item.hasManifestMetadata && !item.formatLabel.isNullOrBlank() -> item.formatLabel
+                    else -> item.formatLabel ?: prev.formatLabel
+                }
             )
         }
 
@@ -1398,23 +1705,47 @@ object PageMediaSniffer {
                 if (lower.indexOf('http://') !== 0 && lower.indexOf('https://') !== 0) return false;
                 if (/\.(?:ts|m4s|vtt|srt|ass|ttml|key|js|css|png|jpg|jpeg|webp|gif|svg|woff2?)(?:$|[?#])/i.test(lower)) return false;
                 if (/(?:doubleclick|googlesyndication|pagead|popads|exoclick|acscdn|cloudflareinsights)/i.test(lower)) return false;
-                if (/\.(?:m3u8?|mpd|mp4|webm|m4v|mov|mkv|mp3|m4a|aac|opus|flac)(?:$|[?#])/i.test(lower)) return true;
+                if (/\.(?:m3u8?|mpd|mp4|webm|m4v|mov|mkv|avi|flv|3gp|mp3|m4a|aac|opus|flac|ogg|wav|weba)(?:$|[?#])/i.test(lower)) return true;
                 if (lower.indexOf('.m3u8') !== -1 || lower.indexOf('.mpd') !== -1) return true;
-                if (/\/(?:master|playlist|index|chunklist)\.(?:txt|m3u8?|mpd)(?:$|[?#])/i.test(lower)) return true;
+                if (/\/(?:master|playlist|manifest|index|chunklist)\.(?:txt|m3u8?|mpd)(?:$|[?#])/i.test(lower)) return true;
                 if (/[?&](?:mime=(?:video|audio|application(?:%2f|\/)(?:vnd\.apple\.mpegurl|dash(?:\+|%2b)xml))|type=(?:m3u8|mpd|hls|dash)|format=(?:hls|dash|m3u8|mpd))/i.test(lower)) return true;
                 return false;
             }
 
-            function reportItem(url, kind, mime, quality, sizeBytes, audioLang, isMseBlob, isVariantPlaylist, isPlaying, availableQualities, hasManifestMetadata, durationSec) {
+            function parseContentRangeTotal(headerVal) {
+                if (!headerVal) return 0;
+                var m = String(headerVal).match(/bytes\s+\d+-\d+\/(\d+)/i);
+                return m ? (parseInt(m[1], 10) || 0) : 0;
+            }
+
+            function parseIsoDurationInJs(raw) {
+                if (!raw) return 0;
+                var m = String(raw).trim().match(/P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?/i);
+                if (!m) return 0;
+                return (parseFloat(m[1]) || 0) * 86400 + (parseFloat(m[2]) || 0) * 3600 + (parseFloat(m[3]) || 0) * 60 + (parseFloat(m[4]) || 0);
+            }
+
+            function normalizeBucketHeight(w, h) {
+                var eff = (w > 0 && h > 0 && w < h) ? Math.min(w, h) : h;
+                if (eff >= 4320) return '8K';
+                if (eff >= 2160) return '4K';
+                if (eff >= 1440) return '1440p';
+                if (eff >= 120) return eff + 'p';
+                return '';
+            }
+
+            function reportItem(url, kind, mime, quality, sizeBytes, audioLang, isMseBlob, isVariantPlaylist, isPlaying, availableQualities, hasManifestMetadata, durationSec, extra) {
                 var u = (url || '').trim();
                 if (!u || u.indexOf('data:') === 0) return;
                 if (u.indexOf('blob:') === 0 && mseBlobMap[u]) {
                     isMseBlob = true;
                 }
+                var ex = extra || {};
                 var playingFlag = !!isPlaying;
                 var quals = Array.isArray(availableQualities) ? availableQualities.filter(Boolean) : [];
                 var manifestFlag = !!hasManifestMetadata;
-                var key = u + '|' + (mime || '') + '|' + (quality || '') + '|' + (audioLang || '') + '|' + quals.join(',') + '|' + (playingFlag ? '1' : '0') + '|' + (manifestFlag ? '1' : '0') + '|' + (isVariantPlaylist ? 'v' : 'm');
+                var drmFlag = !!ex.isDrmProtected;
+                var key = u + '|' + (mime || '') + '|' + (quality || '') + '|' + (audioLang || '') + '|' + quals.join(',') + '|' + (playingFlag ? '1' : '0') + '|' + (manifestFlag ? '1' : '0') + '|' + (isVariantPlaylist ? 'v' : 'm') + '|' + (drmFlag ? 'd' : 'c');
                 if (reportedUrls[key]) return;
                 if (reportedCount >= 500) {
                     reportedUrls = Object.create(null);
@@ -1440,7 +1771,14 @@ object PageMediaSniffer {
                     isPlaying: playingFlag,
                     availableQualities: quals,
                     hasManifestMetadata: manifestFlag,
-                    durationSeconds: durationSec > 0 ? durationSec : 0
+                    durationSeconds: durationSec > 0 ? durationSec : 0,
+                    isDrmProtected: drmFlag,
+                    isLive: (typeof ex.isLive === 'boolean') ? ex.isLive : null,
+                    codecHint: (ex.codecHint || '').trim(),
+                    bitrateBps: ex.bitrateBps > 0 ? ex.bitrateBps : 0,
+                    audioDetails: (ex.audioDetails || '').trim(),
+                    frameRate: ex.frameRate > 0 ? ex.frameRate : 0,
+                    formatLabel: (ex.formatLabel || '').trim()
                 }]);
             }
 
@@ -1448,35 +1786,83 @@ object PageMediaSniffer {
                 var lines = String(bodyText || '').split(/\r?\n/);
                 var heights = [];
                 var seenH = {};
+                var bestH = 0;
                 var bestBw = 0;
+                var bestAvgBw = 0;
+                var bestCodecs = '';
+                var bestFps = 0;
                 var langs = [];
                 var seenL = {};
+                var channels = [];
+                var seenCh = {};
                 var hasStreamInf = false;
                 var hasMedia = false;
                 var hasExtInf = false;
+                var hasEndList = false;
+                var isVod = false;
+                var isDrm = false;
                 var dur = 0;
+                var pendingInf = false;
                 for (var i = 0; i < lines.length; i++) {
                     var ln = lines[i].trim();
                     if (!ln) continue;
-                    if (/^#EXT-X-STREAM-INF:/i.test(ln)) {
+                    if (pendingInf && ln.charAt(0) !== '#') {
+                        var hm = ln.match(/(?:^|[/_-])(4320|2160|1440|1080|720|540|480|360|240|144)p(?:[^a-z0-9]|$)/i);
+                        if (hm) {
+                            var ih = parseInt(hm[1], 10) || 0;
+                            if (ih >= 120 && !seenH[ih]) { seenH[ih] = true; heights.push(ih); }
+                            if (ih > bestH) bestH = ih;
+                        }
+                        pendingInf = false;
+                        continue;
+                    }
+                    if (/^#EXT-X-ENDLIST/i.test(ln)) {
+                        hasEndList = true;
+                    } else if (/^#EXT-X-PLAYLIST-TYPE:\s*VOD/i.test(ln)) {
+                        isVod = true;
+                    } else if (/^#EXT-X-(?:SESSION-)?KEY:/i.test(ln)) {
+                        var mm = ln.match(/METHOD=([^,\s]+)/i);
+                        var meth = mm ? mm[1].toUpperCase() : '';
+                        if (meth && meth !== 'NONE' && meth !== 'AES-128') isDrm = true;
+                        if (/(?:widevine|playready|fairplay|edef8ba9|9a04f079|skd:\/\/)/i.test(ln)) isDrm = true;
+                    } else if (/^#EXT-X-STREAM-INF:/i.test(ln)) {
                         hasStreamInf = true;
+                        var h = 0;
                         var mr = ln.match(/RESOLUTION=(\d+)x(\d+)/i);
                         if (mr) {
-                            var h = parseInt(mr[2], 10) || 0;
+                            var rw = parseInt(mr[1], 10) || 0;
+                            var rh = parseInt(mr[2], 10) || 0;
+                            h = (rw > 0 && rh > 0 && rw < rh) ? Math.min(rw, rh) : rh;
                             if (h >= 120 && !seenH[h]) { seenH[h] = true; heights.push(h); }
+                        } else {
+                            pendingInf = true;
                         }
-                        var mb = ln.match(/(?:AVERAGE-)?BANDWIDTH=(\d+)/i);
-                        if (mb) {
-                            var bw = parseInt(mb[1], 10) || 0;
-                            if (bw > bestBw) bestBw = bw;
+                        var mPeak = ln.match(/(?:^|,)\s*BANDWIDTH=(\d+)/i);
+                        var mAvg = ln.match(/AVERAGE-BANDWIDTH=(\d+)/i);
+                        var peak = mPeak ? (parseInt(mPeak[1], 10) || 0) : 0;
+                        var avg = mAvg ? (parseInt(mAvg[1], 10) || 0) : 0;
+                        var bw = peak > 0 ? peak : avg;
+                        var mCod = ln.match(/CODECS="([^"]+)"/i);
+                        var mFps = ln.match(/FRAME-RATE=([0-9]+(?:\.[0-9]+)?)/i);
+                        if (h > bestH || (h === bestH && bw > bestBw)) {
+                            bestH = h;
+                            bestBw = bw;
+                            bestAvgBw = avg > 0 ? avg : bw;
+                            if (mCod && mCod[1]) bestCodecs = mCod[1];
+                            if (mFps && mFps[1]) bestFps = parseFloat(mFps[1]) || 0;
                         }
                     } else if (/^#EXT-X-MEDIA:/i.test(ln) && /TYPE=AUDIO/i.test(ln)) {
                         hasMedia = true;
-                        var ml = ln.match(/LANGUAGE="([^"]+)"/i) || ln.match(/NAME="([^"]+)"/i);
+                        var ml = ln.match(/LANGUAGE="([^"]+)"/i) || ln.match(/ASSOC-LANGUAGE="([^"]+)"/i) || ln.match(/NAME="([^"]+)"/i);
                         if (ml && ml[1]) {
                             var lv = ml[1].trim();
                             var lk = lv.toLowerCase();
                             if (lv && !seenL[lk]) { seenL[lk] = true; langs.push(lv); }
+                        }
+                        var mCh = ln.match(/CHANNELS="([^"]+)"/i);
+                        if (mCh && mCh[1]) {
+                            var chv = mCh[1].trim();
+                            if (!seenCh[chv]) { seenCh[chv] = true; channels.push(chv); }
                         }
                     } else if (/^#EXTINF:/i.test(ln)) {
                         hasExtInf = true;
@@ -1485,11 +1871,7 @@ object PageMediaSniffer {
                     }
                 }
                 heights.sort(function(a, b) { return b - a; });
-                var quals = heights.map(function(hv) {
-                    if (hv >= 2160) return '4K';
-                    if (hv >= 1440) return '1440p';
-                    return hv + 'p';
-                });
+                var quals = heights.map(function(hv) { return normalizeBucketHeight(0, hv); }).filter(Boolean);
                 var qLabel = '';
                 if (quals.length > 1) {
                     qLabel = quals.slice(0, 6).join(' / ');
@@ -1502,6 +1884,7 @@ object PageMediaSniffer {
                 }
                 var isMaster = hasStreamInf || hasMedia;
                 var isVariantOnly = hasExtInf && !isMaster;
+                var isLive = hasExtInf && !hasEndList && !isVod;
                 return {
                     isMaster: isMaster,
                     isVariantOnly: isVariantOnly,
@@ -1509,29 +1892,168 @@ object PageMediaSniffer {
                     quals: quals,
                     audioLang: langs.join(', '),
                     durationSec: dur,
-                    hasMetadata: isMaster || hasExtInf
+                    hasMetadata: isMaster || hasExtInf,
+                    isDrmProtected: isDrm,
+                    isLive: isLive,
+                    codecHint: bestCodecs,
+                    bitrateBps: bestAvgBw > 0 ? bestAvgBw : bestBw,
+                    audioDetails: channels.join(', '),
+                    frameRate: bestFps,
+                    formatLabel: 'HLS'
+                };
+            }
+
+            function parseDashManifestInJs(bodyText) {
+                var txt = String(bodyText || '');
+                var isLive = /\btype\s*=\s*"dynamic"/i.test(txt);
+                var isDrm = /(?:edef8ba9|9a04f079|e2719d58|94ce86fb|mp4protection|cenc|cbcs)/i.test(txt) && /<ContentProtection\b/i.test(txt);
+                var dur = 0;
+                var mDur = txt.match(/mediaPresentationDuration\s*=\s*"([^"]+)"/i);
+                if (mDur && mDur[1]) dur = parseIsoDurationInJs(mDur[1]);
+                if (dur <= 0) {
+                    var pRe = /<Period\b[^>]*\bduration\s*=\s*"([^"]+)"/gi;
+                    var pm;
+                    while ((pm = pRe.exec(txt)) !== null) dur += parseIsoDurationInJs(pm[1]);
+                }
+                var heights = [];
+                var seenH = {};
+                var bestH = 0;
+                var bestVideoBw = 0;
+                var bestAudioBw = 0;
+                var bestCodecs = '';
+                var bestFps = 0;
+                var langs = [];
+                var seenL = {};
+                var channels = [];
+                var seenCh = {};
+                var adaptRe = /<AdaptationSet\b([^>]*)(?:>([\s\S]*?)<\/AdaptationSet>|\/>)/gi;
+                var am;
+                while ((am = adaptRe.exec(txt)) !== null) {
+                    var aAttrs = am[1] || '';
+                    var aBody = am[2] || '';
+                    var isAudio = /contentType\s*=\s*"audio"/i.test(aAttrs) || /mimeType\s*=\s*"audio\//i.test(aAttrs) || /mimeType\s*=\s*"audio\//i.test(aBody);
+                    var aLangM = aAttrs.match(/\blang\s*=\s*"([^"]+)"/i);
+                    var aLabelM = aBody.match(/<Label[^>]*>([^<]+)<\/Label>/i);
+                    if (isAudio) {
+                        var lv = (aLangM && aLangM[1]) || (aLabelM && aLabelM[1]) || '';
+                        lv = lv.trim();
+                        if (lv && lv.toLowerCase() !== 'und' && !seenL[lv.toLowerCase()]) { seenL[lv.toLowerCase()] = true; langs.push(lv); }
+                        var chRe = /<AudioChannelConfiguration\b[^>]*\bvalue\s*=\s*"([^"]+)"/gi;
+                        var chm;
+                        while ((chm = chRe.exec(aBody)) !== null) {
+                            var cv = chm[1].trim();
+                            if (cv && !seenCh[cv]) { seenCh[cv] = true; channels.push(cv); }
+                        }
+                    }
+                    if (dur <= 0) {
+                        var stM = aBody.match(/<SegmentTemplate\b[^>]*\btimescale\s*=\s*"(\d+)"/i);
+                        var ts = stM ? (parseInt(stM[1], 10) || 1) : 1;
+                        var sRe = /<S\b([^>]*)\/?>/gi;
+                        var sm;
+                        var totalTicks = 0;
+                        while ((sm = sRe.exec(aBody)) !== null) {
+                            var dm = sm[1].match(/\bd\s*=\s*"(\d+)"/i);
+                            var rm = sm[1].match(/\br\s*=\s*"(\d+)"/i);
+                            if (dm) totalTicks += (parseInt(dm[1], 10) || 0) * ((rm ? parseInt(rm[1], 10) : 0) + 1);
+                        }
+                        if (totalTicks > 0 && ts > 0) dur = totalTicks / ts;
+                    }
+                    var repRe = /<Representation\b([^>]+)>/gi;
+                    var rm2;
+                    while ((rm2 = repRe.exec(aBody)) !== null) {
+                        var ra = rm2[1] || '';
+                        var bwM = ra.match(/\bbandwidth\s*=\s*"(\d+)"/i);
+                        var bw = bwM ? (parseInt(bwM[1], 10) || 0) : 0;
+                        if (isAudio) {
+                            if (bw > bestAudioBw) bestAudioBw = bw;
+                            var rlM = ra.match(/\blang\s*=\s*"([^"]+)"/i);
+                            if (rlM && rlM[1]) {
+                                var rlv = rlM[1].trim();
+                                if (rlv && rlv.toLowerCase() !== 'und' && !seenL[rlv.toLowerCase()]) { seenL[rlv.toLowerCase()] = true; langs.push(rlv); }
+                            }
+                        } else {
+                            var wM = ra.match(/\bwidth\s*=\s*"(\d+)"/i);
+                            var hM = ra.match(/\bheight\s*=\s*"(\d+)"/i);
+                            var rw = wM ? (parseInt(wM[1], 10) || 0) : 0;
+                            var rh = hM ? (parseInt(hM[1], 10) || 0) : 0;
+                            var h = (rw > 0 && rh > 0 && rw < rh) ? Math.min(rw, rh) : rh;
+                            if (h >= 120 && !seenH[h]) { seenH[h] = true; heights.push(h); }
+                            if (h > bestH || (h === bestH && bw > bestVideoBw)) {
+                                bestH = h;
+                                bestVideoBw = bw;
+                                var cM = ra.match(/\bcodecs\s*=\s*"([^"]+)"/i) || aAttrs.match(/\bcodecs\s*=\s*"([^"]+)"/i);
+                                if (cM && cM[1]) bestCodecs = cM[1];
+                                var fM = ra.match(/\bframeRate\s*=\s*"([^"]+)"/i) || aAttrs.match(/\bframeRate\s*=\s*"([^"]+)"/i);
+                                if (fM && fM[1]) {
+                                    var fv = fM[1].indexOf('/') !== -1
+                                        ? ((parseFloat(fM[1].split('/')[0]) || 0) / (parseFloat(fM[1].split('/')[1]) || 1))
+                                        : (parseFloat(fM[1]) || 0);
+                                    if (fv > 0 && fv <= 240) bestFps = fv;
+                                }
+                            }
+                        }
+                    }
+                }
+                heights.sort(function(a, b) { return b - a; });
+                var quals = heights.map(function(hv) { return normalizeBucketHeight(0, hv); }).filter(Boolean);
+                var totalBw = bestVideoBw + bestAudioBw;
+                var qLabel = '';
+                if (quals.length > 1) {
+                    qLabel = quals.slice(0, 6).join(' / ');
+                    if (bestVideoBw >= 1000000) qLabel += ' (' + (bestVideoBw / 1000000).toFixed(1) + ' Mbps)';
+                    else if (bestVideoBw > 0) qLabel += ' (' + Math.max(1, Math.round(bestVideoBw / 1000)) + ' kbps)';
+                } else if (quals.length === 1) {
+                    qLabel = quals[0];
+                    if (bestVideoBw >= 1000000) qLabel += ' • ' + (bestVideoBw / 1000000).toFixed(1) + ' Mbps';
+                    else if (bestVideoBw > 0) qLabel += ' • ' + Math.max(1, Math.round(bestVideoBw / 1000)) + ' kbps';
+                }
+                return {
+                    quality: qLabel,
+                    quals: quals,
+                    audioLang: langs.join(', '),
+                    durationSec: dur,
+                    hasMetadata: quals.length > 0 || langs.length > 0 || dur > 0 || bestVideoBw > 0,
+                    isDrmProtected: isDrm,
+                    isLive: isLive,
+                    codecHint: bestCodecs,
+                    bitrateBps: totalBw > 0 ? totalBw : bestVideoBw,
+                    audioDetails: channels.join(', '),
+                    frameRate: bestFps,
+                    formatLabel: 'DASH'
                 };
             }
 
             function extractNearbyObjectHints(text, startIdx, endIdx) {
                 var q = '';
                 var lang = '';
+                var size = 0;
+                var dur = 0;
+                var bw = 0;
+                var codecs = '';
                 try {
-                    var lo = Math.max(0, startIdx - 120);
-                    var hi = Math.min(text.length, endIdx + 180);
+                    var lo = Math.max(0, startIdx - 140);
+                    var hi = Math.min(text.length, endIdx + 220);
                     var ctx = text.slice(lo, hi);
                     var mq = ctx.match(/(?:"|'|)(?:label|quality|res|resolution|height)(?:"|'|)\s*[:=]\s*(?:"([^"]{1,24})"|'([^']{1,24})'|(\d{3,4}))/i);
                     if (mq) q = (mq[1] || mq[2] || mq[3] || '').trim();
-                    var ml = ctx.match(/(?:"|'|)(?:lang|language|audio|audiolang|alang|srclang)(?:"|'|)\s*[:=]\s*(?:"([^"]{2,32})"|'([^']{2,32})')/i);
+                    var ml = ctx.match(/(?:"|'|)(?:lang|language|audio|audiolang|audio_lang|language_code|alang|srclang|dub)(?:"|'|)\s*[:=]\s*(?:"([^"]{2,32})"|'([^']{2,32})')/i);
                     if (ml) lang = (ml[1] || ml[2] || '').trim();
+                    var ms = ctx.match(/(?:"|'|)(?:filesize|file_size|size|bytes|contentLength)(?:"|'|)\s*[:=]\s*(?:"(\d{5,12})"|(\d{5,12}))/i);
+                    if (ms) size = parseInt(ms[1] || ms[2] || '0', 10) || 0;
+                    var md = ctx.match(/(?:"|'|)(?:duration|lengthSeconds|dur)(?:"|'|)\s*[:=]\s*(?:"(\d+(?:\.\d+)?)"|(\d+(?:\.\d+)?))/i);
+                    if (md) dur = parseFloat(md[1] || md[2] || '0') || 0;
+                    var mb = ctx.match(/(?:"|'|)(?:bitrate|bandwidth|bps)(?:"|'|)\s*[:=]\s*(?:"(\d{4,10})"|(\d{4,10}))/i);
+                    if (mb) bw = parseInt(mb[1] || mb[2] || '0', 10) || 0;
+                    var mc = ctx.match(/(?:"|'|)(?:codecs|codec)(?:"|'|)\s*[:=]\s*(?:"([^"]{2,40})"|'([^']{2,40})')/i);
+                    if (mc) codecs = (mc[1] || mc[2] || '').trim();
                 } catch (_) {}
-                return { quality: q, audioLang: lang };
+                return { quality: q, audioLang: lang, sizeBytes: size, durationSec: dur, bitrateBps: bw, codecHint: codecs };
             }
 
             function scanTextForMediaUrls(text) {
                 if (!text || typeof text !== 'string') return;
                 var slice = text.length > 350000 ? text.slice(0, 350000) : text;
-                var re = /https?:(?:\\\/|\\u002f|\/){2}(?:\\\/|\\u002f|[^\s"'<>\\`\)\]])+?(?:\.m3u8?|\.mpd|\.mp4|\.webm|\.mkv|\.m4v|\.mp3|\.m4a)(?:(?:\\\/|\\u002f|\\u0026|\\u003f|\\u003d|[^\s"'<>\\`\)\]])*)?/gi;
+                var re = /https?:(?:\\\/|\\u002f|\/){2}(?:\\\/|\\u002f|[^\s"'<>\\`\)\]])+?(?:\.m3u8?|\.mpd|\.mp4|\.webm|\.mkv|\.m4v|\.avi|\.flv|\.3gp|\.mp3|\.m4a|\.ogg|\.wav|\.weba)(?:(?:\\\/|\\u002f|\\u0026|\\u003f|\\u003d|[^\s"'<>\\`\)\]])*)?/gi;
                 var m;
                 var count = 0;
                 while ((m = re.exec(slice)) !== null && count < 30) {
@@ -1540,7 +2062,21 @@ object PageMediaSniffer {
                         count++;
                         var isStream = /\.m3u8?|\.mpd/i.test(candidate);
                         var hints = extractNearbyObjectHints(slice, m.index, m.index + m[0].length);
-                        reportItem(candidate, isStream ? 'stream' : '', '', hints.quality, 0, hints.audioLang, false, false, false);
+                        reportItem(
+                            candidate,
+                            isStream ? 'stream' : '',
+                            '',
+                            hints.quality,
+                            hints.sizeBytes,
+                            hints.audioLang,
+                            false,
+                            false,
+                            false,
+                            [],
+                            false,
+                            hints.durationSec,
+                            { codecHint: hints.codecHint, bitrateBps: hints.bitrateBps }
+                        );
                     }
                 }
             }
@@ -1562,13 +2098,45 @@ object PageMediaSniffer {
                         false,
                         hls.quals,
                         hls.hasMetadata,
-                        hls.durationSec
+                        hls.durationSec,
+                        {
+                            isDrmProtected: hls.isDrmProtected,
+                            isLive: hls.isLive,
+                            codecHint: hls.codecHint,
+                            bitrateBps: hls.bitrateBps,
+                            audioDetails: hls.audioDetails,
+                            frameRate: hls.frameRate,
+                            formatLabel: hls.formatLabel
+                        }
                     );
                     return;
                 }
                 var head = trimmed.length > 4096 ? trimmed.slice(0, 4096) : trimmed;
                 if (/<mpd(?:\s|>|\/)/i.test(head) && (head.indexOf('<') === 0)) {
-                    reportItem(reqUrl, 'stream', 'application/dash+xml', '', 0, '', false, false);
+                    var dash = parseDashManifestInJs(trimmed);
+                    reportItem(
+                        reqUrl,
+                        'stream',
+                        'application/dash+xml',
+                        dash.quality,
+                        0,
+                        dash.audioLang,
+                        false,
+                        false,
+                        false,
+                        dash.quals,
+                        dash.hasMetadata,
+                        dash.durationSec,
+                        {
+                            isDrmProtected: dash.isDrmProtected,
+                            isLive: dash.isLive,
+                            codecHint: dash.codecHint,
+                            bitrateBps: dash.bitrateBps,
+                            audioDetails: dash.audioDetails,
+                            frameRate: dash.frameRate,
+                            formatLabel: dash.formatLabel
+                        }
+                    );
                     return;
                 }
                 if (contentType && (contentType.indexOf('json') !== -1 ||
@@ -1630,18 +2198,21 @@ object PageMediaSniffer {
                             try {
                                 var finalUrl = normalizeFoundUrl((resp && resp.url) || reqUrl);
                                 var ct = (resp && resp.headers && resp.headers.get('content-type') || '').toLowerCase();
-                                var cl = parseInt((resp && resp.headers && resp.headers.get('content-length')) || '0', 10) || 0;
+                                var clRaw = parseInt((resp && resp.headers && resp.headers.get('content-length')) || '0', 10) || 0;
+                                var crTotal = parseContentRangeTotal(resp && resp.headers && resp.headers.get('content-range'));
+                                var cl = crTotal > 0 ? crTotal : clRaw;
+                                var clang = (resp && resp.headers && resp.headers.get('content-language') || '').trim();
                                 if (ct.indexOf('mpegurl') !== -1 || ct.indexOf('dash+xml') !== -1 ||
                                     ((ct.indexOf('video/') === 0 || ct.indexOf('audio/') === 0) && ct.indexOf('mp2t') === -1)) {
-                                    reportItem(finalUrl, '', ct.split(';')[0].trim(), '', cl, '', false, false);
+                                    reportItem(finalUrl, '', ct.split(';')[0].trim(), '', cl, clang, false, false);
                                 } else if (finalUrl && looksLikeMediaUrl(finalUrl)) {
-                                    reportItem(finalUrl, '', ct.split(';')[0].trim(), '', cl, '', false, false);
+                                    reportItem(finalUrl, '', ct.split(';')[0].trim(), '', cl, clang, false, false);
                                 } else if (resp && resp.clone &&
                                     !shouldSkipTextPayloadScan(finalUrl, ct) &&
                                     (ct === '' || ct.indexOf('text/') === 0 || ct.indexOf('json') !== -1 ||
                                         ct.indexOf('xml') !== -1 || ct.indexOf('octet-stream') !== -1)) {
                                     var isManifestHint = /(?:m3u|mpd|playlist|master|manifest|chunklist|dash|hls|\.txt(?:$|\?))/i.test(finalUrl);
-                                    var withinScanLimit = cl === 0 || cl <= 1048576;
+                                    var withinScanLimit = clRaw === 0 || clRaw <= 1048576;
                                     var isStructuredText = ct.indexOf('json') !== -1 ||
                                         ct.indexOf('xml') !== -1 ||
                                         ct.indexOf('text/plain') === 0;
@@ -1691,17 +2262,20 @@ object PageMediaSniffer {
                                         var finalUrl = normalizeFoundUrl(xhr.responseURL || xhr.__browsonReqUrl || '');
                                         if (!finalUrl) return;
                                         var ct = (xhr.getResponseHeader('content-type') || '').toLowerCase();
-                                        var cl = parseInt(xhr.getResponseHeader('content-length') || '0', 10) || 0;
+                                        var clRaw = parseInt(xhr.getResponseHeader('content-length') || '0', 10) || 0;
+                                        var crTotal = parseContentRangeTotal(xhr.getResponseHeader('content-range'));
+                                        var cl = crTotal > 0 ? crTotal : clRaw;
+                                        var clang = (xhr.getResponseHeader('content-language') || '').trim();
                                         if (ct.indexOf('mpegurl') !== -1 || ct.indexOf('dash+xml') !== -1 ||
                                             ((ct.indexOf('video/') === 0 || ct.indexOf('audio/') === 0) && ct.indexOf('mp2t') === -1)) {
-                                            reportItem(finalUrl, '', ct.split(';')[0].trim(), '', cl, '', false, false);
+                                            reportItem(finalUrl, '', ct.split(';')[0].trim(), '', cl, clang, false, false);
                                         } else if (looksLikeMediaUrl(finalUrl)) {
-                                            reportItem(finalUrl, '', ct.split(';')[0].trim(), '', cl, '', false, false);
+                                            reportItem(finalUrl, '', ct.split(';')[0].trim(), '', cl, clang, false, false);
                                         } else if (!shouldSkipTextPayloadScan(finalUrl, ct) &&
                                             (xhr.responseType === '' || xhr.responseType === 'text') &&
                                             typeof xhr.responseText === 'string' && xhr.responseText.length <= 1048576) {
                                             var isManifestHintXhr = /(?:m3u|mpd|playlist|master|manifest|chunklist|dash|hls|\.txt(?:$|\?))/i.test(finalUrl);
-                                            var withinScanLimitXhr = cl === 0 || cl <= 1048576;
+                                            var withinScanLimitXhr = clRaw === 0 || clRaw <= 1048576;
                                             var isStructuredTextXhr = ct.indexOf('json') !== -1 ||
                                                 ct.indexOf('xml') !== -1 ||
                                                 ct.indexOf('text/plain') === 0;
@@ -2139,7 +2713,7 @@ object PageMediaSniffer {
                     } catch (_) {}
                     return { langs: langs, quals: quals };
                 }
-                function pushItem(url, kind, title, mime, quality, sizeBytes, audioLang, referer, thumbnailUrl, isPlaying, availableQualities) {
+                function pushItem(url, kind, title, mime, quality, sizeBytes, audioLang, referer, thumbnailUrl, isPlaying, availableQualities, durationSec) {
                     if (!url || typeof url !== 'string') return;
                     var u = url.trim()
                         .replace(/\\u0026/gi, '&')
@@ -2148,9 +2722,12 @@ object PageMediaSniffer {
                     if (!u || u.indexOf('data:') === 0) return;
                     var playingFlag = !!isPlaying;
                     var quals = Array.isArray(availableQualities) ? availableQualities.filter(Boolean) : [];
+                    var durVal = (typeof durationSec === 'number' && isFinite(durationSec) && durationSec > 0) ? durationSec : 0;
                     if (seen[u]) {
                         if (playingFlag) seen[u].isPlaying = true;
                         if (quality && !seen[u].quality) seen[u].quality = String(quality).trim();
+                        if (durVal > 0 && !(seen[u].durationSeconds > 0)) seen[u].durationSeconds = durVal;
+                        if (sizeBytes > 0 && !(seen[u].sizeBytes > 0)) seen[u].sizeBytes = sizeBytes;
                         if (audioLang) {
                             var existingL = seen[u].audioLanguage ? seen[u].audioLanguage.split(',') : [];
                             var incomingL = String(audioLang).split(',');
@@ -2187,7 +2764,8 @@ object PageMediaSniffer {
                         thumbnailUrl: resolveAbsUrl(thumbnailUrl || '', referer || pageRef),
                         isMseBlob: !!(u.indexOf('blob:') === 0 && mseMap[u]),
                         isPlaying: playingFlag,
-                        availableQualities: quals
+                        availableQualities: quals,
+                        durationSeconds: durVal
                     };
                     seen[u] = itemObj;
                     results.push(itemObj);
@@ -2195,16 +2773,22 @@ object PageMediaSniffer {
                 function extractScriptNearbyHints(text, startIdx, endIdx) {
                     var q = '';
                     var lang = '';
+                    var size = 0;
+                    var dur = 0;
                     try {
-                        var lo = Math.max(0, startIdx - 120);
-                        var hi = Math.min(text.length, endIdx + 180);
+                        var lo = Math.max(0, startIdx - 140);
+                        var hi = Math.min(text.length, endIdx + 220);
                         var ctx = text.slice(lo, hi);
                         var mq = ctx.match(/(?:"|'|)(?:label|quality|res|resolution|height)(?:"|'|)\s*[:=]\s*(?:"([^"]{1,24})"|'([^']{1,24})'|(\d{3,4}))/i);
                         if (mq) q = (mq[1] || mq[2] || mq[3] || '').trim();
-                        var ml = ctx.match(/(?:"|'|)(?:lang|language|audio|audiolang|alang|srclang)(?:"|'|)\s*[:=]\s*(?:"([^"]{2,32})"|'([^']{2,32})')/i);
+                        var ml = ctx.match(/(?:"|'|)(?:lang|language|audio|audiolang|audio_lang|language_code|alang|srclang|dub)(?:"|'|)\s*[:=]\s*(?:"([^"]{2,32})"|'([^']{2,32})')/i);
                         if (ml) lang = (ml[1] || ml[2] || '').trim();
+                        var ms = ctx.match(/(?:"|'|)(?:filesize|file_size|size|bytes|contentLength)(?:"|'|)\s*[:=]\s*(?:"(\d{5,12})"|(\d{5,12}))/i);
+                        if (ms) size = parseInt(ms[1] || ms[2] || '0', 10) || 0;
+                        var md = ctx.match(/(?:"|'|)(?:duration|lengthSeconds|dur)(?:"|'|)\s*[:=]\s*(?:"(\d+(?:\.\d+)?)"|(\d+(?:\.\d+)?))/i);
+                        if (md) dur = parseFloat(md[1] || md[2] || '0') || 0;
                     } catch (_) {}
-                    return { quality: q, audioLang: lang };
+                    return { quality: q, audioLang: lang, sizeBytes: size, durationSec: dur };
                 }
                 function scanRoot(root, docRef, docTitle, fallbackPoster) {
                     if (!root) return;
@@ -2230,6 +2814,12 @@ object PageMediaSniffer {
                             : ((vw > 0 && vh > 0)
                                 ? (vw + 'x' + vh)
                                 : (el.getAttribute('data-quality') || el.getAttribute('data-res') || ''));
+                        var elDuration = 0;
+                        try {
+                            if (typeof el.duration === 'number' && isFinite(el.duration) && el.duration > 0) {
+                                elDuration = el.duration;
+                            }
+                        } catch (_) {}
                         var elLang = el.getAttribute('data-audio-lang') || el.getAttribute('data-lang') ||
                             (tagKind === 'audio' ? (el.getAttribute('lang') || '') : '');
                         var audioLang = extractAudioLangs(el, elLang);
@@ -2254,12 +2844,12 @@ object PageMediaSniffer {
                             ? menuHints.quals.join(' / ')
                             : (el.getAttribute('data-quality') || el.getAttribute('data-res') || '');
                         var attrSize = parseInt(el.getAttribute('data-size') || el.getAttribute('data-bytes') || '0', 10) || 0;
-                        if (currentSrcUrl) pushItem(currentSrcUrl, tagKind, title, '', domQuality, attrSize, audioLang, docRef, elPoster, elPlaying, menuHints.quals);
-                        if (el.src && el.src !== currentSrcUrl) pushItem(el.src, tagKind, title, '', attrQuality, attrSize, audioLang, docRef, elPoster, elPlaying, menuHints.quals);
+                        if (currentSrcUrl) pushItem(currentSrcUrl, tagKind, title, '', domQuality, attrSize, audioLang, docRef, elPoster, elPlaying, menuHints.quals, elDuration);
+                        if (el.src && el.src !== currentSrcUrl) pushItem(el.src, tagKind, title, '', attrQuality, attrSize, audioLang, docRef, elPoster, elPlaying, menuHints.quals, elDuration);
                         var attrCandidates = ['data-src', 'data-video', 'data-stream', 'data-file', 'data-hls', 'data-dash', 'data-m3u8', 'data-mpd', 'data-source', 'data-playlist', 'data-url'];
                         for (var a = 0; a < attrCandidates.length; a++) {
                             var dv = el.getAttribute(attrCandidates[a]);
-                            if (dv && dv !== currentSrcUrl) pushItem(dv, tagKind, title, '', attrQuality, 0, audioLang, docRef, elPoster, elPlaying, menuHints.quals);
+                            if (dv && dv !== currentSrcUrl) pushItem(dv, tagKind, title, '', attrQuality, 0, audioLang, docRef, elPoster, elPlaying, menuHints.quals, elDuration);
                         }
                         var sources = el.querySelectorAll('source');
                         for (var j = 0; j < sources.length; j++) {
@@ -2270,7 +2860,7 @@ object PageMediaSniffer {
                             var srcSize = parseInt(s.getAttribute('data-size') || s.getAttribute('data-bytes') || s.getAttribute('size') || '0', 10) || 0;
                             var srcLang = s.getAttribute('data-audio-lang') || s.getAttribute('data-lang') ||
                                 s.getAttribute('srclang') || s.getAttribute('lang') || audioLang;
-                            pushItem(s.src, tagKind, title, s.type || '', srcQuality, srcSize, srcLang, docRef, elPoster, elPlaying && matchesCurrent, matchesCurrent ? menuHints.quals : []);
+                            pushItem(s.src, tagKind, title, s.type || '', srcQuality, srcSize, srcLang, docRef, elPoster, elPlaying && matchesCurrent, matchesCurrent ? menuHints.quals : [], elDuration);
                         }
                     }
                     var links = root.querySelectorAll('a[href*=".mp4"], a[href*=".m3u8"], a[href*=".mpd"], a[href*=".webm"], a[href*=".mkv"], a[href*=".mp3"], a[href*=".m4a"]');
@@ -2293,18 +2883,19 @@ object PageMediaSniffer {
                                 if (/\.(?:ts|m4s|vtt|srt|ass|ttml|key|js|css|png|jpg|jpeg|webp|gif|svg|woff2?)(?:$|[?#])/i.test(rl)) continue;
                                 if (/(?:doubleclick|googlesyndication|pagead|popads|exoclick|acscdn|cloudflareinsights)/i.test(rl)) continue;
                                 var isPerfStream = /\.(?:m3u8?|mpd)(?:$|[?#])/i.test(rl) || rl.indexOf('.m3u8') !== -1 || rl.indexOf('.mpd') !== -1 ||
-                                    /\/(?:master|playlist|index|chunklist)\.(?:txt|m3u8?|mpd)(?:$|[?#])/i.test(rl) ||
+                                    /\/(?:master|playlist|manifest|index|chunklist)\.(?:txt|m3u8?|mpd)(?:$|[?#])/i.test(rl) ||
                                     /[?&](?:type=(?:m3u8|mpd|hls|dash)|format=(?:hls|dash|m3u8|mpd)|mime=application(?:%2f|\/)(?:vnd\.apple\.mpegurl|dash(?:\+|%2b)xml))/i.test(rl);
-                                var isPerfMedia = isPerfStream || /\.(?:mp4|webm|mkv|m4v|mov|mp3|m4a|aac|opus|flac)(?:$|[?#])/i.test(rl) ||
+                                var isPerfMedia = isPerfStream || /\.(?:mp4|webm|mkv|m4v|mov|avi|flv|3gp|mp3|m4a|aac|opus|flac|ogg|wav|weba)(?:$|[?#])/i.test(rl) ||
                                     /[?&]mime=(?:video|audio)/i.test(rl);
                                 if (isPerfMedia) {
+                                    var perfSize = (!isPerfStream && re.encodedBodySize >= 1048576) ? re.encodedBodySize : 0;
                                     pushItem(
                                         ru,
                                         isPerfStream ? 'stream' : '',
                                         docTitle || '',
                                         '',
                                         isPerfStream ? docQualLabel : '',
-                                        0,
+                                        perfSize,
                                         isPerfStream ? docLangLabel : '',
                                         docRef,
                                         docPoster,
@@ -2316,11 +2907,11 @@ object PageMediaSniffer {
                         }
                     } catch (_) {}
                     var scripts = root.querySelectorAll('script');
-                    var urlRegex = /https?:(?:\\\/|\\u002f|\/){2}(?:\\\/|\\u002f|[^\s"'<>\\`\)\]])+?(?:\.m3u8?|\.mpd|\.mp4|\.webm|\.mkv)(?:(?:\\\/|\\u002f|\\u0026|\\u003f|\\u003d|[^\s"'<>\\`\)\]])*)?/gi;
+                    var urlRegex = /https?:(?:\\\/|\\u002f|\/){2}(?:\\\/|\\u002f|[^\s"'<>\\`\)\]])+?(?:\.m3u8?|\.mpd|\.mp4|\.webm|\.mkv|\.m4v|\.avi|\.flv|\.mp3|\.m4a)(?:(?:\\\/|\\u002f|\\u0026|\\u003f|\\u003d|[^\s"'<>\\`\)\]])*)?/gi;
                     var scriptFound = 0;
                     for (var k = 0; k < scripts.length && scriptFound < 25; k++) {
                         var txt = scripts[k].textContent || '';
-                        if (!txt || (txt.indexOf('.m3u8') === -1 && txt.indexOf('.mp4') === -1 && txt.indexOf('.mpd') === -1 && txt.indexOf('.webm') === -1)) continue;
+                        if (!txt || (txt.indexOf('.m3u8') === -1 && txt.indexOf('.mp4') === -1 && txt.indexOf('.mpd') === -1 && txt.indexOf('.webm') === -1 && txt.indexOf('.mkv') === -1)) continue;
                         var slice = txt.length > 350000 ? txt.slice(0, 350000) : txt;
                         var match;
                         urlRegex.lastIndex = 0;
@@ -2338,7 +2929,7 @@ object PageMediaSniffer {
                                 var sHints = extractScriptNearbyHints(slice, match.index, match.index + match[0].length);
                                 var scriptQual = sHints.quality || (kindHint === 'stream' ? docQualLabel : '');
                                 var scriptLang = sHints.audioLang || (kindHint === 'stream' ? docLangLabel : '');
-                                pushItem(cand, kindHint, docTitle || '', '', scriptQual, 0, scriptLang, docRef, docPoster, false, kindHint === 'stream' ? docMenuHints.quals : []);
+                                pushItem(cand, kindHint, docTitle || '', '', scriptQual, sHints.sizeBytes, scriptLang, docRef, docPoster, false, kindHint === 'stream' ? docMenuHints.quals : [], sHints.durationSec);
                             }
                         }
                     }
@@ -2447,6 +3038,19 @@ object PageMediaSniffer {
                 val isPlaying = obj.optBoolean("isPlaying", false)
                 val hasManifestMetadata = obj.optBoolean("hasManifestMetadata", false)
                 val durationSec = obj.optDouble("durationSeconds", 0.0).takeIf { it.isFinite() && it > 0.0 } ?: 0.0
+                val isDrmProtected = obj.optBoolean("isDrmProtected", false)
+                val isLiveOverride = if (obj.has("isLive") && !obj.isNull("isLive")) obj.optBoolean("isLive") else null
+                val rawCodec = obj.optString("codecHint").trim().ifBlank { null }
+                val codecHint = formatCodecDisplay(rawCodec) ?: rawCodec
+                val bitrateBps = obj.optLong("bitrateBps", 0L).takeIf { it > 0L }
+                val rawAudioDetails = obj.optString("audioDetails").trim().ifBlank { null }
+                val audioDetails = rawAudioDetails?.split(',')
+                    ?.mapNotNull { formatAudioChannels(it) ?: it.trim().takeIf { s -> s.isNotEmpty() } }
+                    ?.distinct()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.joinToString(" • ")
+                val frameRate = obj.optDouble("frameRate", 0.0).takeIf { it.isFinite() && it > 0.0 } ?: 0.0
+                val formatLabel = obj.optString("formatLabel").trim().ifBlank { null }
                 val availQualsArr = obj.optJSONArray("availableQualities")
                 val availQuals = buildList {
                     if (availQualsArr != null) {
@@ -2459,7 +3063,7 @@ object PageMediaSniffer {
                 val thumbnailUrl = obj.optString("thumbnailUrl").trim().takeIf {
                     it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
                 }
-                classifyMediaResource(
+                val item = classifyMediaResource(
                     url = url,
                     mimeType = mime.ifBlank { null },
                     titleHint = title.ifBlank { null },
@@ -2474,8 +3078,29 @@ object PageMediaSniffer {
                     availableQualities = availQuals,
                     isPlaying = isPlaying,
                     hasManifestMetadata = hasManifestMetadata,
-                    durationSeconds = durationSec
-                )?.let { add(it) }
+                    durationSeconds = durationSec,
+                    isDrmProtected = isDrmProtected,
+                    isLiveOverride = isLiveOverride,
+                    codecHint = codecHint,
+                    bitrateBps = bitrateBps,
+                    audioDetails = audioDetails,
+                    frameRate = frameRate,
+                    formatLabel = formatLabel
+                )
+                if (item != null) {
+                    val estimated = if (item.estimatedSizeBytes == null &&
+                        item.sizeBytes == null &&
+                        item.kind == SniffedMediaKind.STREAM &&
+                        isLiveOverride != true &&
+                        bitrateBps != null && bitrateBps > 0L &&
+                        durationSec >= 1.0
+                    ) {
+                        ((bitrateBps / 8.0) * durationSec).toLong().takeIf { it > 0L }
+                    } else {
+                        item.estimatedSizeBytes
+                    }
+                    add(if (estimated != item.estimatedSizeBytes) item.copy(estimatedSizeBytes = estimated) else item)
+                }
             }
         }
     }
@@ -2486,9 +3111,17 @@ object PageMediaSniffer {
         var bestWidth = 0
         var bestBandwidth = 0L
         var bestAverageBandwidth = 0L
+        var bestCodecs: String? = null
+        var bestFrameRate = 0.0
+        var firstVariantUrl: String? = null
         val allHeights = linkedSetOf<Int>()
         val defaultAudioLanguages = linkedSetOf<String>()
         val otherAudioLanguages = linkedSetOf<String>()
+        val audioChannels = linkedSetOf<String>()
+        val audioCodecs = linkedSetOf<String>()
+        var audioTrackCount = 0
+        var hasSeparateAudioRenditions = false
+        var bestEstimatedAudioBw = 0L
         var totalDurationSec = 0.0
         var hasExtInf = false
         var hasEndList = false
@@ -2496,18 +3129,23 @@ object PageMediaSniffer {
         var isDrmProtected = false
 
         var pendingStreamInfLine: String? = null
+        var pendingStreamInfNeedsHeight = false
         val lines = manifestText.lineSequence()
         for (rawLine in lines) {
             val line = rawLine.trim()
             if (pendingStreamInfLine != null && line.isNotEmpty() && !line.startsWith("#")) {
-                val inferredH = com.example.downloads.DownloadHttpCompat.inferResolutionHeightFromUrl(line)
-                if (inferredH >= 120) {
-                    allHeights.add(inferredH)
-                    if (inferredH > bestHeight) {
-                        bestHeight = inferredH
+                if (firstVariantUrl == null) firstVariantUrl = line
+                if (pendingStreamInfNeedsHeight) {
+                    val inferredH = com.example.downloads.DownloadHttpCompat.inferResolutionHeightFromUrl(line)
+                    if (inferredH >= 120) {
+                        allHeights.add(inferredH)
+                        if (inferredH > bestHeight) {
+                            bestHeight = inferredH
+                        }
                     }
                 }
                 pendingStreamInfLine = null
+                pendingStreamInfNeedsHeight = false
                 continue
             }
             when {
@@ -2547,29 +3185,38 @@ object PageMediaSniffer {
                     val resMatch = HLS_RESOLUTION_REGEX.find(line)
                     val w = resMatch?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
                     val rawH = resMatch?.groupValues?.getOrNull(2)?.toIntOrNull() ?: 0
-                    val h = if (rawH > 0) rawH else {
+                    val h = if (rawH > 0) effectiveVideoHeight(w, rawH) else {
                         com.example.downloads.DownloadHttpCompat.inferResolutionHeightFromUrl(attrs["NAME"])
                             .takeIf { it > 0 }
                             ?: com.example.downloads.DownloadHttpCompat.inferResolutionHeightFromUrl(attrs["VIDEO"])
                     }
-                    pendingStreamInfLine = if (h <= 0) line else null
+                    pendingStreamInfLine = line
+                    pendingStreamInfNeedsHeight = h <= 0
                     if (h >= 120) {
                         allHeights.add(h)
                     }
+                    val fps = parseFrameRate(attrs["FRAME-RATE"])
+                    val codecs = attrs["CODECS"]?.takeIf { it.isNotBlank() }
                     if (h > bestHeight || (h == bestHeight && bandwidth > bestBandwidth)) {
                         bestHeight = h
                         bestWidth = w
                         bestBandwidth = bandwidth
                         bestAverageBandwidth = if (avgBw > 0L) avgBw else bandwidth
+                        if (codecs != null) bestCodecs = codecs
+                        if (fps > 0.0) bestFrameRate = fps
                     } else if (bestHeight == 0 && bandwidth > bestBandwidth) {
                         bestBandwidth = bandwidth
                         bestAverageBandwidth = if (avgBw > 0L) avgBw else bandwidth
+                        if (codecs != null) bestCodecs = codecs
+                        if (fps > 0.0) bestFrameRate = fps
                     }
                 }
                 line.startsWith("#EXT-X-MEDIA:", ignoreCase = true) && line.contains("TYPE=AUDIO", ignoreCase = true) -> {
                     val attrs = HLS_ATTR_REGEX.findAll(line).associate {
                         it.groupValues[1].uppercase(Locale.ROOT) to (it.groupValues[2].ifEmpty { it.groupValues[3] }).trim()
                     }
+                    audioTrackCount++
+                    if (!attrs["URI"].isNullOrBlank()) hasSeparateAudioRenditions = true
                     val lang = normalizeAudioLanguage(attrs["LANGUAGE"])
                         ?: normalizeAudioLanguage(attrs["ASSOC-LANGUAGE"])
                         ?: normalizeAudioLanguage(attrs["NAME"])
@@ -2578,6 +3225,12 @@ object PageMediaSniffer {
                         val isDefault = attrs["DEFAULT"].equals("YES", ignoreCase = true)
                         if (isDefault) defaultAudioLanguages.add(lang) else otherAudioLanguages.add(lang)
                     }
+                    val ch = formatAudioChannels(attrs["CHANNELS"])
+                    if (ch != null) audioChannels.add(ch)
+                    val aCodec = formatPrimaryAudioCodecDisplay(attrs["CODECS"])
+                    if (aCodec != null) audioCodecs.add(aCodec)
+                    val estAud = estimateAudioBitrateFromHints(attrs["CODECS"], attrs["CHANNELS"])
+                    if (estAud > bestEstimatedAudioBw) bestEstimatedAudioBw = estAud
                 }
                 line.startsWith("#EXTINF:", ignoreCase = true) -> {
                     hasExtInf = true
@@ -2598,14 +3251,26 @@ object PageMediaSniffer {
         val specificAudioLangs = audioLanguages.filterNot { it in GENERIC_AUDIO_LABELS }
         val finalAudioLangs = specificAudioLangs.ifEmpty { audioLanguages.toList() }
         val isLive = hasExtInf && !hasEndList && !isDeclaredVod
-        val availableQualities = allHeights.sortedDescending().map { h ->
-            when {
-                h >= 2160 -> "4K"
-                h >= 1440 -> "1440p"
-                else -> "${h}p"
-            }
+        val availableQualities = allHeights.sortedDescending().mapNotNull { h ->
+            formatQualityBucketLabel(0, h)
         }.distinct()
-        val bitrateForEstimate = bestAverageBandwidth.takeIf { it > 0L } ?: bestBandwidth
+
+        val videoCodecDisplay = formatPrimaryVideoCodecDisplay(bestCodecs)
+        val audioCodecDisplay = audioCodecs.firstOrNull() ?: formatPrimaryAudioCodecDisplay(bestCodecs)
+        val codecHint = listOfNotNull(videoCodecDisplay, audioCodecDisplay).distinct().takeIf { it.isNotEmpty() }?.joinToString(" + ")
+            ?: formatCodecDisplay(bestCodecs)
+        val audioDetailsParts = buildList {
+            if (audioCodecDisplay != null) add(audioCodecDisplay)
+            audioChannels.take(2).forEach { add(it) }
+        }
+        val audioDetails = audioDetailsParts.takeIf { it.isNotEmpty() }?.joinToString(" • ")
+
+        val separateAudioBwForEstimate = if (hasSeparateAudioRenditions && videoCodecDisplay != null && formatPrimaryAudioCodecDisplay(bestCodecs) == null) {
+            bestEstimatedAudioBw
+        } else {
+            0L
+        }
+        val bitrateForEstimate = (bestAverageBandwidth.takeIf { it > 0L } ?: bestBandwidth) + separateAudioBwForEstimate
         val estimatedSize = if (!isLive && bitrateForEstimate > 0L && totalDurationSec >= 1.0) {
             ((bitrateForEstimate / 8.0) * totalDurationSec).toLong().takeIf { it > 0L }
         } else {
@@ -2627,7 +3292,7 @@ object PageMediaSniffer {
             else -> null
         }
 
-        val isMediaPlaylistOnly = hasExtInf && allHeights.isEmpty() && audioLanguages.isEmpty()
+        val isMediaPlaylistOnly = hasExtInf && allHeights.isEmpty() && audioLanguages.isEmpty() && firstVariantUrl == null
         return ParsedStreamManifestMetadata(
             qualityLabel = qualityLabel,
             audioLanguage = finalAudioLangs.takeIf { it.isNotEmpty() }?.joinToString(", "),
@@ -2636,7 +3301,15 @@ object PageMediaSniffer {
             isLive = isLive,
             durationSeconds = totalDurationSec,
             availableQualities = availableQualities,
-            isMediaPlaylistOnly = isMediaPlaylistOnly
+            isMediaPlaylistOnly = isMediaPlaylistOnly,
+            bestBandwidthBps = bitrateForEstimate,
+            audioBandwidthBps = bestEstimatedAudioBw,
+            codecHint = codecHint,
+            audioDetails = audioDetails,
+            frameRate = bestFrameRate,
+            formatLabel = "HLS",
+            audioTrackCount = audioTrackCount,
+            firstVariantUrl = firstVariantUrl
         )
     }
 
@@ -2664,13 +3337,46 @@ object PageMediaSniffer {
         return false
     }
 
+    private fun estimateDashSegmentTimelineDuration(body: String): Double {
+        val stBlockRegex = Regex(
+            """<SegmentTemplate\b([^>]*)>(.*?)</SegmentTemplate>""",
+            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+        )
+        val sRegex = Regex("""<S\b([^>]*)/?>""", RegexOption.IGNORE_CASE)
+        var maxSec = 0.0
+        for (stMatch in stBlockRegex.findAll(body)) {
+            val timescale = MPD_ATTR_REGEX.findAll(stMatch.groupValues[1])
+                .firstOrNull { it.groupValues[1].equals("timescale", ignoreCase = true) }
+                ?.groupValues?.getOrNull(2)?.toLongOrNull()?.coerceAtLeast(1L) ?: 1L
+            var totalTicks = 0.0
+            for (sMatch in sRegex.findAll(stMatch.groupValues[2])) {
+                val attrs = MPD_ATTR_REGEX.findAll(sMatch.groupValues[1])
+                    .associate { it.groupValues[1].lowercase(Locale.ROOT) to it.groupValues[2] }
+                val d = attrs["d"]?.toDoubleOrNull() ?: continue
+                if (d <= 0.0) continue
+                val r = attrs["r"]?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+                totalTicks += d * (r + 1L)
+            }
+            val sec = if (totalTicks > 0.0) totalTicks / timescale.toDouble() else 0.0
+            if (sec > maxSec) maxSec = sec
+        }
+        return maxSec
+    }
+
     fun parseDashManifest(mpdText: String): ParsedStreamManifestMetadata {
         if (mpdText.isBlank()) return ParsedStreamManifestMetadata()
         var bestHeight = 0
         var bestWidth = 0
-        var bestBandwidth = 0L
+        var bestVideoBandwidth = 0L
+        var bestAudioBandwidth = 0L
+        var bestVideoCodecs: String? = null
+        var bestAudioCodecs: String? = null
+        var bestFrameRate = 0.0
         val allHeights = linkedSetOf<Int>()
         val audioLanguages = linkedSetOf<String>()
+        val audioChannels = linkedSetOf<String>()
+        val audioRoles = linkedSetOf<String>()
+        var audioTrackCount = 0
         val isDrmProtected = hasActualDashDrm(mpdText)
         val isLive = MPD_TYPE_DYNAMIC_REGEX.containsMatchIn(mpdText)
         var durationSeconds = MPD_DURATION_ATTR_REGEX.find(mpdText)
@@ -2684,58 +3390,154 @@ object PageMediaSniffer {
                 .sum()
         }
 
-        val repRegex = Regex("""<Representation\b([^>]+)>""", RegexOption.IGNORE_CASE)
-        for (match in repRegex.findAll(mpdText)) {
-            val attrs = MPD_ATTR_REGEX.findAll(match.groupValues[1])
-                .associate { it.groupValues[1].lowercase(Locale.ROOT) to it.groupValues[2] }
-            val w = attrs["width"]?.toIntOrNull() ?: 0
-            val h = attrs["height"]?.toIntOrNull() ?: 0
-            val bw = attrs["bandwidth"]?.toLongOrNull() ?: 0L
-            if (h >= 120) {
-                allHeights.add(h)
-                if (h > bestHeight || (h == bestHeight && bw > bestBandwidth)) {
-                    bestHeight = h
-                    bestWidth = w
-                    bestBandwidth = bw
-                }
-            } else if (bestHeight == 0 && bw > bestBandwidth) {
-                bestBandwidth = bw
-            }
-        }
-
-        val adaptationBlockRegex = Regex("""<AdaptationSet\b([^>]*)(?:>(.*?)</AdaptationSet>|/>)""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+        val adaptationBlockRegex = Regex(
+            """<AdaptationSet\b([^>]*)(?:>(.*?)</AdaptationSet>|/>)""",
+            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+        )
+        val repRegex = Regex("""<Representation\b([^>]+)(?:>|/>)""", RegexOption.IGNORE_CASE)
         val childLabelRegex = Regex("""<Label[^>]*>([^<]+)</Label>""", RegexOption.IGNORE_CASE)
+        val childRoleRegex = Regex("""<Role\b[^>]*\bvalue\s*=\s*"([^"]+)"""", RegexOption.IGNORE_CASE)
+        val childChannelRegex = Regex("""<AudioChannelConfiguration\b[^>]*\bvalue\s*=\s*"([^"]+)"""", RegexOption.IGNORE_CASE)
         val childAudioMimeRegex = Regex("""mimeType\s*=\s*"audio/""", RegexOption.IGNORE_CASE)
-        for (match in adaptationBlockRegex.findAll(mpdText)) {
-            val attrs = MPD_ATTR_REGEX.findAll(match.groupValues[1])
-                .associate { it.groupValues[1].lowercase(Locale.ROOT) to it.groupValues[2] }
-            val body = match.groupValues.getOrNull(2).orEmpty()
-            val contentType = attrs["contenttype"]?.lowercase(Locale.ROOT).orEmpty()
-            val mimeType = attrs["mimetype"]?.lowercase(Locale.ROOT).orEmpty()
-            val isAudioSet = contentType == "audio" ||
-                mimeType.startsWith("audio/") ||
-                (contentType.isEmpty() && mimeType.isEmpty() && childAudioMimeRegex.containsMatchIn(body))
-            if (isAudioSet) {
-                val childLabel = childLabelRegex.find(body)?.groupValues?.getOrNull(1)?.trim()
-                val lang = normalizeAudioLanguage(attrs["lang"])
-                    ?: normalizeAudioLanguage(attrs["label"])
-                    ?: normalizeAudioLanguage(childLabel)
-                    ?: childLabel?.takeIf { it.isNotBlank() }
-                if (!lang.isNullOrBlank()) {
-                    audioLanguages.add(lang)
+        val childVideoMimeRegex = Regex("""mimeType\s*=\s*"video/""", RegexOption.IGNORE_CASE)
+        var timelineFallbackDuration = 0.0
+
+        val adaptMatches = adaptationBlockRegex.findAll(mpdText).toList()
+        if (adaptMatches.isNotEmpty()) {
+            for (match in adaptMatches) {
+                val attrs = MPD_ATTR_REGEX.findAll(match.groupValues[1])
+                    .associate { it.groupValues[1].lowercase(Locale.ROOT) to it.groupValues[2] }
+                val body = match.groupValues.getOrNull(2).orEmpty()
+                val contentType = attrs["contenttype"]?.lowercase(Locale.ROOT).orEmpty()
+                val mimeType = attrs["mimetype"]?.lowercase(Locale.ROOT).orEmpty()
+                val isAudioSet = contentType == "audio" ||
+                    mimeType.startsWith("audio/") ||
+                    (contentType.isEmpty() && mimeType.isEmpty() && childAudioMimeRegex.containsMatchIn(body) && !childVideoMimeRegex.containsMatchIn(body))
+                val isVideoSet = contentType == "video" ||
+                    mimeType.startsWith("video/") ||
+                    (contentType.isEmpty() && mimeType.isEmpty() && childVideoMimeRegex.containsMatchIn(body))
+
+                if (durationSeconds <= 0.0 && timelineFallbackDuration <= 0.0) {
+                    val est = estimateDashSegmentTimelineDuration(body)
+                    if (est > 0.0) timelineFallbackDuration = est
+                }
+
+                if (isAudioSet) {
+                    val childLabel = childLabelRegex.find(body)?.groupValues?.getOrNull(1)?.trim()
+                    val roleVal = childRoleRegex.find(body)?.groupValues?.getOrNull(1)?.trim()
+                    if (!roleVal.isNullOrBlank() && !roleVal.equals("main", ignoreCase = true)) {
+                        audioRoles.add(roleVal.replaceFirstChar { it.titlecase(Locale.ENGLISH) })
+                    }
+                    childChannelRegex.findAll(body).forEach { cm ->
+                        formatAudioChannels(cm.groupValues[1])?.let { audioChannels.add(it) }
+                    }
+                    val adaptLang = normalizeAudioLanguage(attrs["lang"])
+                        ?: normalizeAudioLanguage(attrs["label"])
+                        ?: normalizeAudioLanguage(childLabel)
+                        ?: childLabel?.takeIf { it.isNotBlank() }
+                    if (!adaptLang.isNullOrBlank()) {
+                        audioLanguages.add(adaptLang)
+                    }
+                    var repsInAudioSet = 0
+                    for (repMatch in repRegex.findAll(body)) {
+                        repsInAudioSet++
+                        val rAttrs = MPD_ATTR_REGEX.findAll(repMatch.groupValues[1])
+                            .associate { it.groupValues[1].lowercase(Locale.ROOT) to it.groupValues[2] }
+                        val bw = rAttrs["bandwidth"]?.toLongOrNull() ?: 0L
+                        val codecs = rAttrs["codecs"] ?: attrs["codecs"]
+                        if (bw > bestAudioBandwidth) {
+                            bestAudioBandwidth = bw
+                            if (!codecs.isNullOrBlank()) bestAudioCodecs = codecs
+                        } else if (bestAudioCodecs == null && !codecs.isNullOrBlank()) {
+                            bestAudioCodecs = codecs
+                        }
+                        normalizeAudioLanguage(rAttrs["lang"])?.let { audioLanguages.add(it) }
+                    }
+                    audioTrackCount += repsInAudioSet.coerceAtLeast(1)
+                } else {
+                    for (repMatch in repRegex.findAll(body)) {
+                        val rAttrs = MPD_ATTR_REGEX.findAll(repMatch.groupValues[1])
+                            .associate { it.groupValues[1].lowercase(Locale.ROOT) to it.groupValues[2] }
+                        val rMime = rAttrs["mimetype"]?.lowercase(Locale.ROOT) ?: mimeType
+                        if (rMime.startsWith("audio/")) {
+                            val bw = rAttrs["bandwidth"]?.toLongOrNull() ?: 0L
+                            if (bw > bestAudioBandwidth) {
+                                bestAudioBandwidth = bw
+                                bestAudioCodecs = rAttrs["codecs"] ?: attrs["codecs"]
+                            }
+                            normalizeAudioLanguage(rAttrs["lang"])?.let { audioLanguages.add(it) }
+                            audioTrackCount++
+                            continue
+                        }
+                        if (!isVideoSet && !rMime.startsWith("video/") && rAttrs["height"] == null && rAttrs["width"] == null) {
+                            continue
+                        }
+                        val w = rAttrs["width"]?.toIntOrNull() ?: 0
+                        val rawH = rAttrs["height"]?.toIntOrNull() ?: 0
+                        val h = effectiveVideoHeight(w, rawH)
+                        val bw = rAttrs["bandwidth"]?.toLongOrNull() ?: 0L
+                        val codecs = rAttrs["codecs"] ?: attrs["codecs"]
+                        val fps = parseFrameRate(rAttrs["framerate"] ?: attrs["framerate"])
+                        if (h >= 120) {
+                            allHeights.add(h)
+                            if (h > bestHeight || (h == bestHeight && bw > bestVideoBandwidth)) {
+                                bestHeight = h
+                                bestWidth = w
+                                bestVideoBandwidth = bw
+                                if (!codecs.isNullOrBlank()) bestVideoCodecs = codecs
+                                if (fps > 0.0) bestFrameRate = fps
+                            }
+                        } else if (bestHeight == 0 && bw > bestVideoBandwidth) {
+                            bestVideoBandwidth = bw
+                            if (!codecs.isNullOrBlank()) bestVideoCodecs = codecs
+                            if (fps > 0.0) bestFrameRate = fps
+                        }
+                    }
+                }
+            }
+        } else {
+            for (match in repRegex.findAll(mpdText)) {
+                val attrs = MPD_ATTR_REGEX.findAll(match.groupValues[1])
+                    .associate { it.groupValues[1].lowercase(Locale.ROOT) to it.groupValues[2] }
+                val rMime = attrs["mimetype"]?.lowercase(Locale.ROOT).orEmpty()
+                val bw = attrs["bandwidth"]?.toLongOrNull() ?: 0L
+                if (rMime.startsWith("audio/")) {
+                    if (bw > bestAudioBandwidth) {
+                        bestAudioBandwidth = bw
+                        bestAudioCodecs = attrs["codecs"]
+                    }
+                    normalizeAudioLanguage(attrs["lang"])?.let { audioLanguages.add(it) }
+                    audioTrackCount++
+                    continue
+                }
+                val w = attrs["width"]?.toIntOrNull() ?: 0
+                val rawH = attrs["height"]?.toIntOrNull() ?: 0
+                val h = effectiveVideoHeight(w, rawH)
+                if (h >= 120) {
+                    allHeights.add(h)
+                    if (h > bestHeight || (h == bestHeight && bw > bestVideoBandwidth)) {
+                        bestHeight = h
+                        bestWidth = w
+                        bestVideoBandwidth = bw
+                        bestVideoCodecs = attrs["codecs"]
+                        val fps = parseFrameRate(attrs["framerate"])
+                        if (fps > 0.0) bestFrameRate = fps
+                    }
+                } else if (bestHeight == 0 && bw > bestVideoBandwidth) {
+                    bestVideoBandwidth = bw
                 }
             }
         }
+        if (durationSeconds <= 0.0 && timelineFallbackDuration > 0.0) {
+            durationSeconds = timelineFallbackDuration
+        }
 
-        val availableQualities = allHeights.sortedDescending().map { h ->
-            when {
-                h >= 2160 -> "4K"
-                h >= 1440 -> "1440p"
-                else -> "${h}p"
-            }
+        val availableQualities = allHeights.sortedDescending().mapNotNull { h ->
+            formatQualityBucketLabel(0, h)
         }.distinct()
-        val estimatedSize = if (!isLive && bestBandwidth > 0L && durationSeconds > 0.0) {
-            ((bestBandwidth / 8.0) * durationSeconds).toLong().takeIf { it > 0L }
+        val combinedBandwidth = bestVideoBandwidth + bestAudioBandwidth
+        val estimatedSize = if (!isLive && combinedBandwidth > 0L && durationSeconds > 0.0) {
+            ((combinedBandwidth / 8.0) * durationSeconds).toLong().takeIf { it > 0L }
         } else {
             null
         }
@@ -2750,16 +3552,26 @@ object PageMediaSniffer {
         val specificDashLangs = dedupedDashLangs.filterNot { it in GENERIC_AUDIO_LABELS }
         val finalDashLangs = specificDashLangs.ifEmpty { dedupedDashLangs.toList() }
 
+        val videoCodecDisplay = formatPrimaryVideoCodecDisplay(bestVideoCodecs)
+        val audioCodecDisplay = formatPrimaryAudioCodecDisplay(bestAudioCodecs)
+        val codecHint = listOfNotNull(videoCodecDisplay, audioCodecDisplay).distinct().takeIf { it.isNotEmpty() }?.joinToString(" + ")
+        val audioDetailsParts = buildList {
+            if (audioCodecDisplay != null) add(audioCodecDisplay)
+            audioChannels.take(2).forEach { add(it) }
+            audioRoles.take(1).forEach { add(it) }
+        }
+        val audioDetails = audioDetailsParts.takeIf { it.isNotEmpty() }?.joinToString(" • ")
+
         val qualityLabel = when {
             availableQualities.size > 1 -> {
                 val sorted = availableQualities.take(6).joinToString(" / ")
-                val bitrate = formatBitrateLabel(bestBandwidth.takeIf { it > 0L })
+                val bitrate = formatBitrateLabel(bestVideoBandwidth.takeIf { it > 0L })
                 if (bitrate != null) "$sorted ($bitrate)" else sorted
             }
-            bestHeight > 0 || bestBandwidth > 0L -> formatQualityFromDimensions(
+            bestHeight > 0 || bestVideoBandwidth > 0L -> formatQualityFromDimensions(
                 width = bestWidth,
                 height = bestHeight,
-                bandwidthBps = bestBandwidth.takeIf { it > 0L }
+                bandwidthBps = bestVideoBandwidth.takeIf { it > 0L }
             )
             else -> null
         }
@@ -2771,7 +3583,14 @@ object PageMediaSniffer {
             isDrmProtected = isDrmProtected,
             isLive = isLive,
             durationSeconds = durationSeconds,
-            availableQualities = availableQualities
+            availableQualities = availableQualities,
+            bestBandwidthBps = combinedBandwidth,
+            audioBandwidthBps = bestAudioBandwidth,
+            codecHint = codecHint,
+            audioDetails = audioDetails,
+            frameRate = bestFrameRate,
+            formatLabel = "DASH",
+            audioTrackCount = audioTrackCount
         )
     }
 
@@ -2816,7 +3635,12 @@ object PageMediaSniffer {
                 mimeHint = item.mimeHint ?: cached.mimeHint,
                 refererUrl = item.refererUrl ?: cached.refererUrl,
                 isMetadataLoading = false,
-                hasManifestMetadata = item.hasManifestMetadata || cached.hasManifestMetadata
+                hasManifestMetadata = item.hasManifestMetadata || cached.hasManifestMetadata,
+                codecHint = item.codecHint ?: cached.codecHint,
+                bitrateBps = item.bitrateBps ?: cached.bitrateBps,
+                audioDetails = item.audioDetails ?: cached.audioDetails,
+                frameRate = if (item.frameRate > 0.0) item.frameRate else cached.frameRate,
+                formatLabel = item.formatLabel ?: cached.formatLabel
             )
             if (cleanUrl in completedProbeUrls || mergedCached.sizeBytes != null || mergedCached.hasManifestMetadata) {
                 return mergedCached
@@ -2854,6 +3678,11 @@ object PageMediaSniffer {
         var foundMime = item.mimeHint
         var foundHasManifest = item.hasManifestMetadata
         var foundIsVariant = item.isVariantPlaylist
+        var foundCodecHint = item.codecHint
+        var foundBitrateBps = item.bitrateBps
+        var foundAudioDetails = item.audioDetails
+        var foundFrameRate = item.frameRate
+        var foundFormatLabel = item.formatLabel
         var probeSucceeded = false
 
         fun executeManifestGetWithFallback(targetUrl: String): Pair<String?, String>? {
@@ -2928,6 +3757,79 @@ object PageMediaSniffer {
             return null
         }
 
+        fun applyParsedManifest(parsed: ParsedStreamManifestMetadata, sourceManifestUrl: String) {
+            if (!parsed.qualityLabel.isNullOrBlank()) foundQuality = parsed.qualityLabel
+            if (!parsed.audioLanguage.isNullOrBlank()) foundLanguage = parsed.audioLanguage
+            if (parsed.sizeBytes != null) foundEstimatedSize = parsed.sizeBytes
+            if (parsed.durationSeconds > 0.0) foundDurationSec = parsed.durationSeconds
+            if (parsed.availableQualities.isNotEmpty()) {
+                foundAvailableQualities = parsed.availableQualities
+            }
+            if (parsed.isDrmProtected) foundIsDrm = true
+            if (!parsed.codecHint.isNullOrBlank()) foundCodecHint = parsed.codecHint
+            if (parsed.bestBandwidthBps > 0L) foundBitrateBps = parsed.bestBandwidthBps
+            if (!parsed.audioDetails.isNullOrBlank()) foundAudioDetails = parsed.audioDetails
+            if (parsed.frameRate > 0.0) foundFrameRate = parsed.frameRate
+            if (!parsed.formatLabel.isNullOrBlank()) foundFormatLabel = parsed.formatLabel
+            foundIsLive = parsed.isLive
+            foundIsVariant = parsed.isMediaPlaylistOnly
+            foundHasManifest = true
+
+            // If HLS master playlist has no duration, probe one child variant playlist to compute real duration and estimated size
+            if (parsed.formatLabel == "HLS" &&
+                !parsed.isMediaPlaylistOnly &&
+                parsed.durationSeconds <= 0.0 &&
+                !parsed.firstVariantUrl.isNullOrBlank() &&
+                parsed.bestBandwidthBps > 0L
+            ) {
+                val childUrl = com.example.downloads.HlsToMp4Downloader.resolveHlsUrl(sourceManifestUrl, parsed.firstVariantUrl)
+                runCatching {
+                    executeManifestGetWithFallback(childUrl)?.let { (_, childBody) ->
+                        if (childBody.trimStart('\uFEFF').startsWith("#EXTM3U", ignoreCase = true)) {
+                            val childParsed = parseHlsMasterManifest(childBody)
+                            if (childParsed.durationSeconds >= 1.0) {
+                                foundDurationSec = childParsed.durationSeconds
+                                foundIsLive = childParsed.isLive
+                                if (!childParsed.isLive) {
+                                    foundEstimatedSize = ((parsed.bestBandwidthBps / 8.0) * childParsed.durationSeconds)
+                                        .toLong().takeIf { it > 0L }
+                                }
+                            } else if (childParsed.isLive) {
+                                foundIsLive = true
+                            }
+                        }
+                    }
+                }
+            }
+
+            // If a single media-only HLS playlist was sniffed, check sibling master playlists for full quality/audio info
+            if (parsed.formatLabel == "HLS" && parsed.isMediaPlaylistOnly) {
+                val measuredDur = parsed.durationSeconds
+                val siblings = com.example.downloads.HlsToMp4Downloader.buildSiblingMasterCandidates(sourceManifestUrl)
+                for (sibUrl in siblings) {
+                    val sibBody = runCatching { executeManifestGetWithFallback(sibUrl)?.second }.getOrNull() ?: continue
+                    if (!sibBody.trimStart('\uFEFF').startsWith("#EXTM3U", ignoreCase = true)) continue
+                    val sibParsed = parseHlsMasterManifest(sibBody)
+                    if (sibParsed.availableQualities.size >= 2 || !sibParsed.audioLanguage.isNullOrBlank()) {
+                        if (!sibParsed.qualityLabel.isNullOrBlank()) foundQuality = sibParsed.qualityLabel
+                        if (!sibParsed.audioLanguage.isNullOrBlank()) foundLanguage = sibParsed.audioLanguage
+                        if (sibParsed.availableQualities.isNotEmpty()) foundAvailableQualities = sibParsed.availableQualities
+                        if (!sibParsed.codecHint.isNullOrBlank()) foundCodecHint = sibParsed.codecHint
+                        if (sibParsed.bestBandwidthBps > 0L) foundBitrateBps = sibParsed.bestBandwidthBps
+                        if (!sibParsed.audioDetails.isNullOrBlank()) foundAudioDetails = sibParsed.audioDetails
+                        if (sibParsed.frameRate > 0.0) foundFrameRate = sibParsed.frameRate
+                        if (sibParsed.isDrmProtected) foundIsDrm = true
+                        if (measuredDur >= 1.0 && !parsed.isLive && sibParsed.bestBandwidthBps > 0L) {
+                            foundDurationSec = measuredDur
+                            foundEstimatedSize = ((sibParsed.bestBandwidthBps / 8.0) * measuredDur).toLong().takeIf { it > 0L }
+                        }
+                        foundIsVariant = true
+                        break
+                    }
+                }
+            }
+        }
+
         if (item.kind == SniffedMediaKind.STREAM) {
             runCatching {
                 executeManifestGetWithFallback(cleanUrl)?.let { (respMime, bodyText) ->
@@ -2943,18 +3845,7 @@ object PageMediaSniffer {
                     } else {
                         parseHlsMasterManifest(bodyText)
                     }
-                    // Manifest metadata is ground truth — overwrite weak title/URL guesses.
-                    if (!parsed.qualityLabel.isNullOrBlank()) foundQuality = parsed.qualityLabel
-                    if (!parsed.audioLanguage.isNullOrBlank()) foundLanguage = parsed.audioLanguage
-                    if (parsed.sizeBytes != null) foundEstimatedSize = parsed.sizeBytes
-                    if (parsed.durationSeconds > 0.0) foundDurationSec = parsed.durationSeconds
-                    if (parsed.availableQualities.isNotEmpty()) {
-                        foundAvailableQualities = parsed.availableQualities
-                    }
-                    if (parsed.isDrmProtected) foundIsDrm = true
-                    foundIsLive = parsed.isLive
-                    foundIsVariant = parsed.isMediaPlaylistOnly
-                    foundHasManifest = true
+                    applyParsedManifest(parsed, cleanUrl)
                 }
             }
         } else {
@@ -3014,7 +3905,7 @@ object PageMediaSniffer {
                     }
                 }
             }
-            if (foundKind == SniffedMediaKind.STREAM && (foundQuality == null || foundLanguage == null)) {
+            if (foundKind == SniffedMediaKind.STREAM && (foundQuality == null || foundLanguage == null || !foundHasManifest)) {
                 runCatching {
                     executeManifestGetWithFallback(cleanUrl)?.let { (_, bodyText) ->
                         probeSucceeded = true
@@ -3023,17 +3914,7 @@ object PageMediaSniffer {
                         } else {
                             parseHlsMasterManifest(bodyText)
                         }
-                        if (!parsed.qualityLabel.isNullOrBlank()) foundQuality = parsed.qualityLabel
-                        if (!parsed.audioLanguage.isNullOrBlank()) foundLanguage = parsed.audioLanguage
-                        if (parsed.sizeBytes != null) foundEstimatedSize = parsed.sizeBytes
-                        if (parsed.durationSeconds > 0.0) foundDurationSec = parsed.durationSeconds
-                        if (parsed.availableQualities.isNotEmpty()) {
-                            foundAvailableQualities = parsed.availableQualities
-                        }
-                        if (parsed.isDrmProtected) foundIsDrm = true
-                        foundIsLive = parsed.isLive
-                        foundIsVariant = parsed.isMediaPlaylistOnly
-                        foundHasManifest = true
+                        applyParsedManifest(parsed, cleanUrl)
                     }
                 }
             } else if (foundSize == null) {
@@ -3088,6 +3969,13 @@ object PageMediaSniffer {
                                 if (foundMime == null && !respMime.isNullOrBlank()) {
                                     foundMime = respMime
                                 }
+                                if (respMime == "application/vnd.apple.mpegurl" ||
+                                    respMime == "application/x-mpegurl" ||
+                                    respMime == "application/dash+xml"
+                                ) {
+                                    foundKind = SniffedMediaKind.STREAM
+                                    foundFormatLabel = if (respMime == "application/dash+xml") "DASH" else "HLS"
+                                }
                                 if (foundLanguage == null) {
                                     foundLanguage = normalizeAudioLanguage(resp.header("Content-Language"))
                                 }
@@ -3113,7 +4001,12 @@ object PageMediaSniffer {
             refererUrl = effectiveReferer,
             isVariantPlaylist = foundIsVariant,
             isMetadataLoading = false,
-            hasManifestMetadata = foundHasManifest
+            hasManifestMetadata = foundHasManifest,
+            codecHint = foundCodecHint,
+            bitrateBps = foundBitrateBps,
+            audioDetails = foundAudioDetails,
+            frameRate = foundFrameRate,
+            formatLabel = foundFormatLabel
         )
         if (probeSucceeded || foundSize != null || foundEstimatedSize != null || foundQuality != null || foundLanguage != null) {
             metadataCache[cleanUrl] = updated

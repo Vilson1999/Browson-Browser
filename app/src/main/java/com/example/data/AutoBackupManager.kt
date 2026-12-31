@@ -11,6 +11,7 @@ import android.provider.MediaStore
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import androidx.annotation.RequiresApi
 import com.example.downloads.BrowserDownloadManager
 import com.example.model.SavedLoginEntry
 import com.example.ui.BrowserUiState
@@ -634,6 +635,7 @@ object AutoBackupManager {
         return File(downloadDir, AUTO_BACKUP_SUBFOLDER_NAME).apply { mkdirs() }
     }
 
+    @RequiresApi(Build.VERSION_CODES.Q)
     private fun resolveMediaStoreCollectionAndPath(directoryType: String): Pair<Uri, String> {
         return when (directoryType) {
             android.os.Environment.DIRECTORY_DOCUMENTS ->

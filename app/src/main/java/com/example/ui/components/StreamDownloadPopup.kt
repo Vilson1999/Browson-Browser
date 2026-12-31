@@ -67,11 +67,14 @@ import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import com.example.R
 import com.example.downloads.BrowserDownloadManager
+import com.example.downloads.DownloadMetadataUtils
+import com.example.model.DownloadStreamHint
 import com.example.model.PendingDownloadRequest
 import com.example.model.StreamAudioOption
 import com.example.model.StreamQualityOption
 import com.example.security.DownloadSecurityVerdict
 import com.example.ui.theme.LocalAppTheme
+import com.example.webview.PageMediaSniffer
 import java.util.Locale
 
 @Composable
@@ -249,16 +252,47 @@ internal fun StreamDownloadSheetContent(
                         )
                     }
                 }
+                val isLiveStream = activeQualityOption?.isLive == true
+                val formatPillLabel = when {
+                    isAudioOnlySelected -> "M4A AUDIO"
+                    request.streamHint == DownloadStreamHint.MEDIA_GRABBER_HLS ||
+                        DownloadMetadataUtils.isHlsMimeType(request.mimeType) ||
+                        request.url.contains(".m3u8", ignoreCase = true) -> "HLS MP4"
+                    request.streamHint == DownloadStreamHint.MEDIA_GRABBER_DASH ||
+                        DownloadMetadataUtils.isDashMimeType(request.mimeType) ||
+                        request.url.contains(".mpd", ignoreCase = true) -> "DASH MP4"
+                    else -> "MP4 STREAM"
+                }
+                val displayDurationSec = request.streamDurationSeconds.takeIf { it > 0.0 }
+                    ?: activeQualityOption?.durationSeconds?.takeIf { it > 0.0 }
+                    ?: 0.0
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    if (isLiveStream) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = Color(0xFFDC2626).copy(alpha = 0.14f)
+                        ) {
+                            Text(
+                                text = "LIVE",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.4.sp,
+                                color = Color(0xFFDC2626),
+                                modifier = Modifier
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                                    .testTag("ask_download_live_badge")
+                            )
+                        }
+                    }
                     Surface(
                         shape = RoundedCornerShape(999.dp),
                         color = appTheme.primary.copy(alpha = 0.14f)
                     ) {
                         Text(
-                            text = if (isAudioOnlySelected) "M4A AUDIO" else "MP4 STREAM",
+                            text = formatPillLabel,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 0.4.sp,
@@ -266,9 +300,9 @@ internal fun StreamDownloadSheetContent(
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                         )
                     }
-                    if (request.streamDurationSeconds > 0.0) {
+                    if (!isLiveStream && displayDurationSec > 0.0) {
                         Text(
-                            text = formatStreamDuration(request.streamDurationSeconds),
+                            text = formatStreamDuration(displayDurationSec),
                             fontSize = 11.sp,
                             color = appTheme.onSurfaceVariant,
                             style = TextStyle(fontFeatureSettings = "tnum")
@@ -354,6 +388,26 @@ internal fun StreamDownloadSheetContent(
                             .testTag("ask_download_audio_${audioOpt.id}")
                     )
                 }
+            }
+            val selectedAudioMeta = effectiveSelectedAudio?.let { aud ->
+                listOfNotNull(
+                    aud.roleLabel.takeIf { it.isNotBlank() },
+                    aud.codecLabel.takeIf { it.isNotBlank() },
+                    aud.channelsLabel.takeIf { it.isNotBlank() },
+                    if (aud.bitrateBps > 0L) PageMediaSniffer.formatBitrateDisplay(aud.bitrateBps) else null
+                ).joinToString(" • ")
+            }.orEmpty()
+            if (selectedAudioMeta.isNotBlank()) {
+                Text(
+                    text = "Track: $selectedAudioMeta",
+                    fontSize = 11.sp,
+                    color = appTheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .padding(horizontal = 2.dp)
+                        .testTag("ask_download_audio_meta")
+                )
             }
         }
     }
@@ -442,23 +496,42 @@ internal fun StreamDownloadSheetContent(
                         (selectedQualityId == null && idx == orderedOptions.indexOfLast { !it.isAudioOnly }.coerceAtLeast(0))
                     val sizeText = when {
                         option.estimatedBytes > 0L -> formatCompactSize(option.estimatedBytes)
+                        option.isLive -> "Live"
                         option.subtitle.isNotBlank() && !option.isAudioOnly -> option.subtitle
                         option.isAudioOnly -> "M4A"
                         else -> "—"
                     }
-                    val rowAudioLabel = when {
-                        effectiveSelectedAudio != null && option.audioOptions.any {
-                            it.id == effectiveSelectedAudio.id ||
-                                it.label.equals(effectiveSelectedAudio.label, ignoreCase = true)
-                        } -> effectiveSelectedAudio.label
-                        else -> option.audioLabel
-                    }
+                    val matchedAudio = effectiveSelectedAudio?.takeIf { sel ->
+                        option.audioOptions.any {
+                            it.id == sel.id || it.label.equals(sel.label, ignoreCase = true)
+                        }
+                    } ?: option.selectedAudioOption
+                    val rowAudioLabel = matchedAudio?.label ?: option.audioLabel
                     val audioText = rowAudioLabel.ifBlank { if (option.isAudioOnly) "M4A" else "Default" }
+                    val audioSubLabel = matchedAudio?.let { aud ->
+                        listOfNotNull(
+                            aud.codecLabel.takeIf { it.isNotBlank() },
+                            aud.channelsLabel.takeIf { it.isNotBlank() },
+                            if (aud.bitrateBps > 0L && option.isAudioOnly) {
+                                PageMediaSniffer.formatBitrateDisplay(aud.bitrateBps)
+                            } else null
+                        ).joinToString(" • ")
+                    }.orEmpty()
                     val qualityText = if (option.isAudioOnly) "Audio" else option.label
+                    val qualitySubLabel = if (option.isAudioOnly) {
+                        option.subtitle.takeIf { it.isNotBlank() && !it.equals(".m4a", ignoreCase = true) }.orEmpty()
+                    } else {
+                        listOfNotNull(
+                            option.codecLabel.takeIf { it.isNotBlank() },
+                            PageMediaSniffer.formatFrameRateLabel(option.frameRate)?.takeIf { it.isNotBlank() }
+                        ).joinToString(" • ")
+                    }
 
                     StreamOptionListRow(
                         qualityLabel = qualityText,
+                        qualitySubLabel = qualitySubLabel,
                         audioLabel = audioText,
+                        audioSubLabel = audioSubLabel,
                         sizeLabel = sizeText,
                         isAudioOnly = option.isAudioOnly,
                         isSelected = isSelected,
@@ -660,7 +733,9 @@ private fun StreamOptionListRow(
     isAudioOnly: Boolean,
     isSelected: Boolean,
     onClick: () -> Unit,
-    testTag: String
+    testTag: String,
+    qualitySubLabel: String = "",
+    audioSubLabel: String = ""
 ) {
     val appTheme = LocalAppTheme.current
     Row(
@@ -669,12 +744,12 @@ private fun StreamOptionListRow(
             .heightIn(min = 50.dp)
             .background(if (isSelected) appTheme.primary.copy(alpha = 0.13f) else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 11.dp)
+            .padding(horizontal = 14.dp, vertical = 10.dp)
             .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(
-            modifier = Modifier.weight(1.05f),
+            modifier = Modifier.weight(1.08f),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
@@ -695,24 +770,50 @@ private fun StreamOptionListRow(
             } else {
                 Spacer(modifier = Modifier.size(16.dp))
             }
+            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(
+                    text = qualityLabel,
+                    fontSize = 14.sp,
+                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                    color = if (isSelected) appTheme.primary else appTheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (qualitySubLabel.isNotBlank()) {
+                    Text(
+                        text = qualitySubLabel,
+                        fontSize = 10.5.sp,
+                        color = appTheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+        Column(
+            modifier = Modifier
+                .weight(1.02f)
+                .padding(horizontal = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(1.dp)
+        ) {
             Text(
-                text = qualityLabel,
-                fontSize = 14.sp,
-                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                color = if (isSelected) appTheme.primary else appTheme.onSurface,
+                text = audioLabel,
+                fontSize = 13.5.sp,
+                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (isSelected) appTheme.onSurface else appTheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            if (audioSubLabel.isNotBlank()) {
+                Text(
+                    text = audioSubLabel,
+                    fontSize = 10.5.sp,
+                    color = appTheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
-        Text(
-            text = audioLabel,
-            fontSize = 13.5.sp,
-            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-            color = if (isSelected) appTheme.onSurface else appTheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1.05f)
-        )
         Text(
             text = sizeLabel,
             fontSize = 13.5.sp,

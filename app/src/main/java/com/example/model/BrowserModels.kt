@@ -590,7 +590,11 @@ data class StreamAudioOption(
     val languageCode: String = "",
     val renditionUrl: String? = null,
     val trackId: String? = null,
-    val isDefault: Boolean = false
+    val isDefault: Boolean = false,
+    val codecLabel: String = "",
+    val channelsLabel: String = "",
+    val bitrateBps: Long = 0L,
+    val roleLabel: String = ""
 )
 
 data class StreamQualityOption(
@@ -605,7 +609,13 @@ data class StreamQualityOption(
     val audioLabel: String = "",
     val estimatedBytes: Long = -1L,
     val audioOptions: List<StreamAudioOption> = emptyList(),
-    val selectedAudioOption: StreamAudioOption? = null
+    val selectedAudioOption: StreamAudioOption? = null,
+    val codecLabel: String = "",
+    val channelsLabel: String = "",
+    val frameRate: Double = 0.0,
+    val durationSeconds: Double = 0.0,
+    val isLive: Boolean = false,
+    val isEstimatedSize: Boolean = true
 )
 
 data class ExistingDownloadMatch(

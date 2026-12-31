@@ -3977,6 +3977,29 @@ fun BrowserScreen(
                         },
                         mimeHint = item.mimeHint ?: cached.mimeHint,
                         refererUrl = item.refererUrl ?: cached.refererUrl,
+                        codecHint = if (useCachedManifest && !cached.codecHint.isNullOrBlank()) {
+                            cached.codecHint
+                        } else {
+                            item.codecHint ?: cached.codecHint
+                        },
+                        bitrateBps = if (useCachedManifest && (cached.bitrateBps ?: 0L) > 0L) {
+                            cached.bitrateBps
+                        } else {
+                            item.bitrateBps?.takeIf { it > 0L } ?: cached.bitrateBps
+                        },
+                        audioDetails = if (useCachedManifest && !cached.audioDetails.isNullOrBlank()) {
+                            cached.audioDetails
+                        } else {
+                            item.audioDetails ?: cached.audioDetails
+                        },
+                        frameRate = if (useCachedManifest && cached.frameRate > 0.0) {
+                            cached.frameRate
+                        } else if (item.frameRate > 0.0) {
+                            item.frameRate
+                        } else {
+                            cached.frameRate
+                        },
+                        formatLabel = item.formatLabel ?: cached.formatLabel,
                         hasManifestMetadata = item.hasManifestMetadata || cached.hasManifestMetadata,
                         isMetadataLoading = false
                     )
@@ -3987,7 +4010,8 @@ fun BrowserScreen(
             }
             val itemsToProbe = pageMediaSheetItems.filter { item ->
                 val cached = PageMediaSniffer.getCachedMetadata(item.url)
-                val needsStreamManifest = item.kind == SniffedMediaKind.STREAM && !item.hasManifestMetadata
+                val needsStreamManifest = item.kind == SniffedMediaKind.STREAM &&
+                    (!item.hasManifestMetadata || item.durationSeconds <= 0.0 || item.formatLabel.isNullOrBlank())
                 (item.url.startsWith("http://", ignoreCase = true) ||
                     item.url.startsWith("https://", ignoreCase = true)) &&
                     cached == null &&
@@ -4076,6 +4100,29 @@ fun BrowserScreen(
                                     } else {
                                         current.audioLanguage ?: enriched.audioLanguage
                                     },
+                                    codecHint = if (useEnrichedManifest && !enriched.codecHint.isNullOrBlank()) {
+                                        enriched.codecHint
+                                    } else {
+                                        current.codecHint ?: enriched.codecHint
+                                    },
+                                    bitrateBps = if (useEnrichedManifest && (enriched.bitrateBps ?: 0L) > 0L) {
+                                        enriched.bitrateBps
+                                    } else {
+                                        enriched.bitrateBps?.takeIf { it > 0L } ?: current.bitrateBps
+                                    },
+                                    audioDetails = if (useEnrichedManifest && !enriched.audioDetails.isNullOrBlank()) {
+                                        enriched.audioDetails
+                                    } else {
+                                        current.audioDetails ?: enriched.audioDetails
+                                    },
+                                    frameRate = if (useEnrichedManifest && enriched.frameRate > 0.0) {
+                                        enriched.frameRate
+                                    } else if (enriched.frameRate > 0.0) {
+                                        enriched.frameRate
+                                    } else {
+                                        current.frameRate
+                                    },
+                                    formatLabel = current.formatLabel ?: enriched.formatLabel,
                                     hasManifestMetadata = current.hasManifestMetadata || enriched.hasManifestMetadata,
                                     isPlaying = current.isPlaying || enriched.isPlaying,
                                     isMetadataLoading = false

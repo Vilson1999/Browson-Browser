@@ -14,6 +14,7 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import com.example.model.StreamAudioOption
 import com.example.model.StreamQualityOption
+import com.example.webview.PageMediaSniffer
 import okhttp3.Call
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
@@ -55,7 +56,11 @@ data class DashRepresentationTrack(
     val segments: List<DashSegmentRef>,
     val indexRange: Pair<Long, Long>? = null,
     val baseFileUrl: String? = null,
-    val language: String? = null
+    val language: String? = null,
+    val label: String? = null,
+    val role: String? = null,
+    val channels: String? = null,
+    val frameRate: Double = 0.0
 )
 
 data class ParsedDashMpd(
@@ -844,7 +849,12 @@ class DashToMp4Downloader(
             var hasDrm: Boolean = false,
             var segmentTemplate: MutableSegmentTemplate? = null,
             var segmentList: MutableSegmentList? = null,
-            var segmentBase: MutableSegmentBase? = null
+            var segmentBase: MutableSegmentBase? = null,
+            var lang: String? = null,
+            var label: String? = null,
+            var role: String? = null,
+            var channels: String? = null,
+            var frameRate: Double = 0.0
         )
 
         private fun mergeTemplates(
@@ -905,11 +915,16 @@ class DashToMp4Downloader(
             var adaptMimeType: String? = null
             var adaptCodecs: String? = null
             var adaptLang: String? = null
+            var adaptLabel: String? = null
+            var adaptRole: String? = null
+            var adaptChannels: String? = null
+            var adaptFrameRate = 0.0
             var adaptBaseUrl: String? = null
             var adaptHasDrm = false
             var adaptSegTemplate: MutableSegmentTemplate? = null
             var adaptSegList: MutableSegmentList? = null
             var adaptSegBase: MutableSegmentBase? = null
+            var periodMaxTimelineDurationSec = 0.0
 
             var currentRep: MutableRepBuilder? = null
             var activeTemplateTarget: MutableSegmentTemplate? = null
@@ -1018,20 +1033,28 @@ class DashToMp4Downloader(
                 }
 
                 if (segRefs.isEmpty()) return null
+                val rawH = rep.height
+                val effH = if (kind == "video" && rawH > 0) {
+                    PageMediaSniffer.effectiveVideoHeight(rep.width, rawH)
+                } else rawH
                 return DashRepresentationTrack(
                     id = rep.id.ifBlank { "rep_${rep.bandwidth}" },
                     kind = kind,
                     mimeType = effectiveMime,
                     codecs = codecs,
                     width = rep.width,
-                    height = rep.height,
+                    height = effH,
                     bandwidth = rep.bandwidth,
                     isDrmProtected = isDrm,
                     initSegment = initRef,
                     segments = segRefs,
                     indexRange = indexRange,
                     baseFileUrl = if (indexRange != null) repBase else null,
-                    language = adaptLang
+                    language = rep.lang?.takeIf { it.isNotBlank() } ?: adaptLang,
+                    label = rep.label?.takeIf { it.isNotBlank() } ?: adaptLabel,
+                    role = rep.role?.takeIf { it.isNotBlank() } ?: adaptRole,
+                    channels = rep.channels?.takeIf { it.isNotBlank() } ?: adaptChannels,
+                    frameRate = if (rep.frameRate > 0.0) rep.frameRate else adaptFrameRate
                 )
             }
 
@@ -1054,6 +1077,7 @@ class DashToMp4Downloader(
                                 periodDurationSec = parseIsoDurationSeconds(
                                     parser.getAttributeValue(null, "duration")
                                 ).takeIf { it > 0.0 } ?: durationSeconds
+                                periodMaxTimelineDurationSec = 0.0
                                 periodVideoTracks = mutableListOf()
                                 periodAudioTracks = mutableListOf()
                             }
@@ -1063,6 +1087,12 @@ class DashToMp4Downloader(
                                 adaptMimeType = parser.getAttributeValue(null, "mimeType")
                                 adaptCodecs = parser.getAttributeValue(null, "codecs")
                                 adaptLang = parser.getAttributeValue(null, "lang")
+                                adaptLabel = null
+                                adaptRole = null
+                                adaptChannels = null
+                                adaptFrameRate = PageMediaSniffer.parseFrameRate(
+                                    parser.getAttributeValue(null, "frameRate")
+                                )
                                 adaptBaseUrl = periodBaseUrl ?: mpdBaseUrl
                                 adaptHasDrm = false
                                 adaptSegTemplate = null
@@ -1077,8 +1107,42 @@ class DashToMp4Downloader(
                                     width = parser.getAttributeValue(null, "width")?.toIntOrNull() ?: 0,
                                     height = parser.getAttributeValue(null, "height")?.toIntOrNull() ?: 0,
                                     codecs = parser.getAttributeValue(null, "codecs"),
-                                    mimeType = parser.getAttributeValue(null, "mimeType")
+                                    mimeType = parser.getAttributeValue(null, "mimeType"),
+                                    lang = parser.getAttributeValue(null, "lang"),
+                                    frameRate = PageMediaSniffer.parseFrameRate(
+                                        parser.getAttributeValue(null, "frameRate")
+                                    )
                                 )
+                            }
+                            inAdaptationSet && name.equals("Label", ignoreCase = true) -> {
+                                val text = runCatching { parser.nextText() }.getOrNull()?.trim().orEmpty()
+                                if (text.isNotEmpty()) {
+                                    if (inRepresentation && currentRep != null) {
+                                        currentRep.label = text
+                                    } else {
+                                        adaptLabel = text
+                                    }
+                                }
+                            }
+                            inAdaptationSet && name.equals("Role", ignoreCase = true) -> {
+                                val roleVal = parser.getAttributeValue(null, "value")?.trim().orEmpty()
+                                if (roleVal.isNotEmpty()) {
+                                    if (inRepresentation && currentRep != null) {
+                                        currentRep.role = roleVal
+                                    } else {
+                                        adaptRole = roleVal
+                                    }
+                                }
+                            }
+                            inAdaptationSet && name.equals("AudioChannelConfiguration", ignoreCase = true) -> {
+                                val chVal = parser.getAttributeValue(null, "value")?.trim().orEmpty()
+                                if (chVal.isNotEmpty()) {
+                                    if (inRepresentation && currentRep != null) {
+                                        currentRep.channels = chVal
+                                    } else {
+                                        adaptChannels = chVal
+                                    }
+                                }
                             }
                             name.equals("ContentProtection", ignoreCase = true) -> {
                                 val scheme = parser.getAttributeValue(null, "schemeIdUri").orEmpty().lowercase(Locale.US)
@@ -1176,7 +1240,24 @@ class DashToMp4Downloader(
                     XmlPullParser.END_TAG -> {
                         val name = parser.name.substringAfter(':')
                         when {
-                            name.equals("SegmentTemplate", ignoreCase = true) -> activeTemplateTarget = null
+                            name.equals("SegmentTemplate", ignoreCase = true) -> {
+                                activeTemplateTarget?.let { tpl ->
+                                    val ts = (tpl.timescale ?: 1L).coerceAtLeast(1L).toDouble()
+                                    if (tpl.timeline.isNotEmpty() && ts > 0.0) {
+                                        var totalTicks = 0L
+                                        for ((_, d, r) in tpl.timeline) {
+                                            if (d > 0L && r >= 0L) {
+                                                totalTicks += d * (r + 1L).coerceAtMost(5001L)
+                                            }
+                                        }
+                                        val sec = totalTicks.toDouble() / ts
+                                        if (sec > periodMaxTimelineDurationSec) {
+                                            periodMaxTimelineDurationSec = sec
+                                        }
+                                    }
+                                }
+                                activeTemplateTarget = null
+                            }
                             name.equals("SegmentList", ignoreCase = true) -> activeListTarget = null
                             name.equals("SegmentBase", ignoreCase = true) -> activeBaseTarget = null
                             name.equals("Representation", ignoreCase = true) -> {
@@ -1195,6 +1276,10 @@ class DashToMp4Downloader(
                                 adaptMimeType = null
                                 adaptCodecs = null
                                 adaptLang = null
+                                adaptLabel = null
+                                adaptRole = null
+                                adaptChannels = null
+                                adaptFrameRate = 0.0
                                 adaptBaseUrl = null
                                 adaptHasDrm = false
                                 adaptSegTemplate = null
@@ -1203,8 +1288,13 @@ class DashToMp4Downloader(
                             }
                             name.equals("Period", ignoreCase = true) && inPeriod -> {
                                 if (periodVideoTracks.isNotEmpty() || periodAudioTracks.isNotEmpty()) {
+                                    val resolvedPeriodDur = when {
+                                        periodDurationSec > 0.0 -> periodDurationSec
+                                        periodMaxTimelineDurationSec > 0.0 -> periodMaxTimelineDurationSec
+                                        else -> 0.0
+                                    }
                                     periods += PeriodCandidate(
-                                        durationSeconds = periodDurationSec,
+                                        durationSeconds = resolvedPeriodDur,
                                         videoTracks = periodVideoTracks.toList(),
                                         audioTracks = periodAudioTracks.toList()
                                     )
@@ -1251,44 +1341,39 @@ class DashToMp4Downloader(
             return mp4Compatible.maxByOrNull { it.bandwidth }
         }
 
+        private fun formatDashRole(role: String?): String {
+            val lower = role.orEmpty().trim().lowercase(Locale.US)
+            return when (lower) {
+                "" -> ""
+                "main" -> "Main"
+                "alternate" -> "Alternate"
+                "dub" -> "Dub"
+                "commentary" -> "Commentary"
+                "description" -> "Description"
+                "supplementary" -> "Supplementary"
+                else -> lower.replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.US) else it.toString() }
+            }
+        }
+
+        private fun dashRolePriority(role: String?): Int {
+            return when (role.orEmpty().trim().lowercase(Locale.US)) {
+                "main" -> 3
+                "alternate", "dub" -> 2
+                "" -> 1
+                "commentary", "description", "supplementary" -> 0
+                else -> 1
+            }
+        }
+
+        private fun formatDashChannels(rawChannels: String?): String =
+            PageMediaSniffer.formatAudioChannels(rawChannels).orEmpty()
+
         fun formatStreamLanguageLabel(raw: String?): String {
             val clean = raw?.trim().orEmpty()
             if (clean.isEmpty()) return "Default"
+            PageMediaSniffer.normalizeAudioLanguage(clean)?.let { return it }
             val code = clean.substringBefore('-').substringBefore('_').lowercase(Locale.US)
             return when (code) {
-                "en", "eng" -> "English"
-                "hi", "hin" -> "Hindi"
-                "ja", "jp", "jpn" -> "Japanese"
-                "ko", "kor" -> "Korean"
-                "es", "spa" -> "Spanish"
-                "fr", "fra", "fre" -> "French"
-                "de", "deu", "ger" -> "German"
-                "it", "ita" -> "Italian"
-                "pt", "por" -> "Portuguese"
-                "ru", "rus" -> "Russian"
-                "zh", "zho", "chi" -> "Chinese"
-                "ar", "ara" -> "Arabic"
-                "ta", "tam" -> "Tamil"
-                "te", "tel" -> "Telugu"
-                "bn", "ben", "bangla" -> "Bengali"
-                "ml", "mal" -> "Malayalam"
-                "mr", "mar" -> "Marathi"
-                "gu", "guj" -> "Gujarati"
-                "pa", "pan" -> "Punjabi"
-                "kn", "kan" -> "Kannada"
-                "ur", "urd" -> "Urdu"
-                "bho" -> "Bhojpuri"
-                "or", "ori", "oriya", "odia" -> "Odia"
-                "as", "asm" -> "Assamese"
-                "th", "tha" -> "Thai"
-                "vi", "vie" -> "Vietnamese"
-                "id", "ind" -> "Indonesian"
-                "tr", "tur" -> "Turkish"
-                "pl", "pol" -> "Polish"
-                "nl", "nld", "dut" -> "Dutch"
-                "sv", "swe" -> "Swedish"
-                "fa", "fas", "per" -> "Persian"
-                "uk", "ukr" -> "Ukrainian"
                 "und", "mul" -> "Default"
                 else -> clean.replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.US) else it.toString() }
             }
@@ -1297,31 +1382,63 @@ class DashToMp4Downloader(
         fun collectAudioOptions(parsed: ParsedDashMpd): List<StreamAudioOption> {
             val unencrypted = parsed.audioTracks.filterNot { it.isDrmProtected }
             if (unencrypted.isEmpty()) return emptyList()
+            val hasExplicitMainRole = unencrypted.any { it.role.equals("main", ignoreCase = true) }
             val bestAudioId = pickBestAudioTrack(unencrypted)?.id
             val sorted = unencrypted.sortedWith(
                 compareByDescending<DashRepresentationTrack> { isMp4CompatibleAudio(it.mimeType, it.codecs) }
+                    .thenByDescending { if (hasExplicitMainRole) dashRolePriority(it.role) else 0 }
                     .thenByDescending { it.id == bestAudioId }
                     .thenByDescending { it.bandwidth }
             )
-            val bestByLabel = linkedMapOf<String, DashRepresentationTrack>()
+            val bestByKey = linkedMapOf<String, DashRepresentationTrack>()
             sorted.forEach { track ->
-                val label = formatStreamLanguageLabel(track.language)
-                val key = label.lowercase(Locale.US)
-                if (!bestByLabel.containsKey(key)) {
-                    bestByLabel[key] = track
+                val baseLabel = formatStreamLanguageLabel(
+                    track.label?.takeIf { it.isNotBlank() } ?: track.language
+                )
+                val chLabel = formatDashChannels(track.channels)
+                val roleLabel = formatDashRole(track.role)
+                val key = listOf(baseLabel.lowercase(Locale.US), chLabel.lowercase(Locale.US), roleLabel.lowercase(Locale.US))
+                    .joinToString("|")
+                if (!bestByKey.containsKey(key)) {
+                    bestByKey[key] = track
                 }
             }
-            val entries = bestByLabel.values.toList()
-            val defaultTrackId = entries.firstOrNull { it.id == bestAudioId }?.id ?: entries.firstOrNull()?.id
+            val entries = bestByKey.values.toList()
+            val labelCounts = entries.groupingBy {
+                formatStreamLanguageLabel(it.label?.takeIf { l -> l.isNotBlank() } ?: it.language).lowercase(Locale.US)
+            }.eachCount()
+            val defaultTrackId = if (hasExplicitMainRole) {
+                entries.firstOrNull { it.role.equals("main", ignoreCase = true) }?.id
+                    ?: entries.firstOrNull { it.id == bestAudioId }?.id
+                    ?: entries.firstOrNull()?.id
+            } else {
+                entries.firstOrNull { it.id == bestAudioId }?.id ?: entries.firstOrNull()?.id
+            }
             return entries.mapIndexed { idx, track ->
-                val label = formatStreamLanguageLabel(track.language)
-                val slug = label.lowercase(Locale.US).replace(Regex("[^a-z0-9]+"), "_").trim('_').ifBlank { "track" }
+                val baseLabel = formatStreamLanguageLabel(
+                    track.label?.takeIf { it.isNotBlank() } ?: track.language
+                )
+                val chLabel = formatDashChannels(track.channels)
+                val roleLabel = formatDashRole(track.role)
+                val needsDisambig = (labelCounts[baseLabel.lowercase(Locale.US)] ?: 0) > 1
+                val displayLabel = if (needsDisambig) {
+                    val extras = listOf(roleLabel, chLabel).filter { it.isNotBlank() && !baseLabel.contains(it, ignoreCase = true) }
+                    if (extras.isNotEmpty()) "$baseLabel (${extras.joinToString(" ")})" else baseLabel
+                } else {
+                    baseLabel
+                }
+                val codecLabel = PageMediaSniffer.formatPrimaryAudioCodecDisplay(track.codecs).orEmpty()
+                val slug = displayLabel.lowercase(Locale.US).replace(Regex("[^a-z0-9]+"), "_").trim('_').ifBlank { "track" }
                 StreamAudioOption(
                     id = "dash_aud_${slug}_${track.id.ifBlank { idx.toString() }}",
-                    label = label,
+                    label = displayLabel,
                     languageCode = track.language?.trim().orEmpty(),
                     trackId = track.id,
-                    isDefault = track.id == defaultTrackId
+                    isDefault = track.id == defaultTrackId,
+                    codecLabel = codecLabel,
+                    channelsLabel = chLabel,
+                    bitrateBps = track.bandwidth,
+                    roleLabel = roleLabel
                 )
             }
         }
@@ -1331,33 +1448,39 @@ class DashToMp4Downloader(
             val audioOptions = collectAudioOptions(parsed)
             val defaultAudioOpt = audioOptions.firstOrNull { it.isDefault } ?: audioOptions.firstOrNull()
             val bestAudio = pickBestAudioTrack(parsed.audioTracks)?.takeUnless { it.isDrmProtected }
-            val audioLabel = defaultAudioOpt?.label ?: formatStreamLanguageLabel(bestAudio?.language)
-            val audioBw = bestAudio?.bandwidth ?: 0L
+            val audioLabel = defaultAudioOpt?.label ?: formatStreamLanguageLabel(
+                bestAudio?.label?.takeIf { it.isNotBlank() } ?: bestAudio?.language
+            )
+            val audioBw = defaultAudioOpt?.bitrateBps?.takeIf { it > 0L } ?: bestAudio?.bandwidth ?: 0L
             val durSec = parsed.durationSeconds
+            val isLive = parsed.isDynamic
             val unencryptedVideos = parsed.videoTracks.filterNot { it.isDrmProtected }
                 .sortedWith(
                     compareByDescending<DashRepresentationTrack> { it.height }
                         .thenByDescending { isMp4CompatibleVideo(it.mimeType, it.codecs) }
                         .thenByDescending { it.width }
+                        .thenByDescending { it.frameRate }
                         .thenByDescending { it.bandwidth }
                 )
             val seenHeights = HashSet<String>()
             unencryptedVideos.forEachIndexed { idx, track ->
                 val label = when {
-                    track.height > 0 -> "${track.height}p"
+                    track.height > 0 || track.width > 0 ->
+                        PageMediaSniffer.formatQualityBucketLabel(track.width, track.height)?.takeIf { it.isNotBlank() }
+                            ?: if (track.height > 0) "${track.height}p" else "Video ${idx + 1}"
                     track.bandwidth > 0L -> "${(track.bandwidth / 1000L).coerceAtLeast(1L)} kbps"
                     else -> "Video ${idx + 1}"
                 }
-                val key = if (track.height > 0) "${track.height}p" else track.id.ifBlank { label }
+                val key = if (track.height > 0) label else track.id.ifBlank { label }
                 if (seenHeights.add(key)) {
                     val bwSub = if (track.bandwidth > 0L) {
-                        val mbps = track.bandwidth / 1_000_000.0
-                        if (mbps >= 1.0) String.format(Locale.US, "%.1f Mbps", mbps)
-                        else "${(track.bandwidth / 1000L).coerceAtLeast(1L)} kbps"
+                        PageMediaSniffer.formatBitrateDisplay(track.bandwidth).orEmpty()
                     } else ""
-                    val estBytes = if (durSec > 0.0 && track.bandwidth > 0L) {
+                    val estBytes = if (!isLive && durSec > 0.0 && track.bandwidth > 0L) {
                         (((track.bandwidth + audioBw).toDouble() / 8.0) * durSec).toLong().coerceAtLeast(1024L)
                     } else -1L
+                    val videoCodec = PageMediaSniffer.formatPrimaryVideoCodecDisplay(track.codecs).orEmpty()
+                        .ifBlank { PageMediaSniffer.formatCodecDisplay(track.codecs).orEmpty() }
                     options += StreamQualityOption(
                         id = "dash_${track.id}_${track.height}_$idx",
                         label = label,
@@ -1369,25 +1492,45 @@ class DashToMp4Downloader(
                         audioLabel = audioLabel,
                         estimatedBytes = estBytes,
                         audioOptions = audioOptions,
-                        selectedAudioOption = defaultAudioOpt
+                        selectedAudioOption = defaultAudioOpt,
+                        codecLabel = videoCodec,
+                        channelsLabel = defaultAudioOpt?.channelsLabel.orEmpty(),
+                        frameRate = track.frameRate,
+                        durationSeconds = if (!isLive) durSec else 0.0,
+                        isLive = isLive,
+                        isEstimatedSize = true
                     )
                 }
             }
             if (bestAudio != null) {
-                val audioEstBytes = if (durSec > 0.0 && audioBw > 0L) {
+                val audioEstBytes = if (!isLive && durSec > 0.0 && audioBw > 0L) {
                     ((audioBw.toDouble() / 8.0) * durSec).toLong().coerceAtLeast(1024L)
                 } else -1L
+                val audioCodec = defaultAudioOpt?.codecLabel?.takeIf { it.isNotBlank() }
+                    ?: PageMediaSniffer.formatPrimaryAudioCodecDisplay(bestAudio.codecs).orEmpty()
+                val audioChannels = defaultAudioOpt?.channelsLabel?.takeIf { it.isNotBlank() }
+                    ?: formatDashChannels(bestAudio.channels)
+                val audioSub = listOfNotNull(
+                    audioCodec.takeIf { it.isNotBlank() },
+                    audioChannels.takeIf { it.isNotBlank() },
+                    if (audioBw > 0L) PageMediaSniffer.formatBitrateDisplay(audioBw)?.takeIf { it.isNotBlank() } else null
+                ).joinToString(" • ").ifBlank { ".m4a" }
                 options += StreamQualityOption(
                     id = "audio_only",
                     label = "Audio Only",
-                    subtitle = ".m4a",
+                    subtitle = audioSub,
                     height = 0,
                     bandwidth = audioBw,
                     isAudioOnly = true,
                     audioLabel = audioLabel,
                     estimatedBytes = audioEstBytes,
                     audioOptions = audioOptions,
-                    selectedAudioOption = defaultAudioOpt
+                    selectedAudioOption = defaultAudioOpt,
+                    codecLabel = audioCodec,
+                    channelsLabel = audioChannels,
+                    durationSeconds = if (!isLive) durSec else 0.0,
+                    isLive = isLive,
+                    isEstimatedSize = true
                 )
             }
             return options

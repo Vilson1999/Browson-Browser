@@ -3187,10 +3187,12 @@ class BrowserViewModel(
                                     ?: opt.audioOptions.firstOrNull { it.isDefault }?.id
                                     ?: opt.audioOptions.firstOrNull()?.id
                             }
+                        val probedDuration = options.firstOrNull { it.durationSeconds > 0.0 }?.durationSeconds ?: 0.0
                         state.copy(
                             pendingDownloadRequest = current.copy(
                                 streamQualityOptions = options,
                                 selectedAudioOptionId = defaultAudioId,
+                                streamDurationSeconds = if (probedDuration > 0.0) probedDuration else current.streamDurationSeconds,
                                 isProbingStreamQualities = false
                             )
                         )
@@ -6218,7 +6220,6 @@ class BrowserViewModel(
                 searchSuggestionsEnabled = true,
                 searchSuggestions = emptyList(),
                 isLoadingSuggestions = false,
-                uiGradientEnabled = false,
                 uiGradientEnabled = false,
                 uiGradientId = null,
                 customPrimaryHex = null,

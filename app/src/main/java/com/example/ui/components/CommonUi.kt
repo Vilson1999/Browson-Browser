@@ -66,13 +66,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.material3.Surface
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.material3.Surface
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -113,64 +109,7 @@ fun normalizeUrl(raw: String): String {
             t.startsWith("file://", ignoreCase = true)
         ) {
             t
-        }
-
-@Composable
-fun BrowsonDropdownMenu(
-    expanded: Boolean,
-    onDismissRequest: () -> Unit,
-    modifier: Modifier = Modifier,
-    offset: DpOffset = DpOffset(0.dp, 0.dp),
-    containerColor: Color? = null,
-    border: BorderStroke? = null,
-    content: @Composable ColumnScope.() -> Unit
-) {
-    val appTheme = LocalAppTheme.current
-    val resolvedContainerColor = containerColor ?: appTheme.surface.frostedSurface(appTheme.allowBlur, 0.86f)
-    val resolvedBorder = border ?: if (appTheme.allowBlur || appTheme.hasExplicitUiGradient) {
-        BorderStroke(1.dp, appTheme.cardBorder)
-    } else {
-        null
-    }
-    val gradientMenuBrush = appTheme.uiGradientFrostedMenuBrush(enabled = appTheme.allowBlur, alphaFactor = 0.86f)
-    if (gradientMenuBrush != null) {
-        val menuShape = MaterialTheme.shapes.extraSmall
-        DropdownMenu(
-            expanded = expanded,
-            onDismissRequest = onDismissRequest,
-            offset = offset,
-            containerColor = Color.Transparent,
-            tonalElevation = 0.dp,
-            shadowElevation = 0.dp,
-            border = null
-        ) {
-            Surface(
-                shape = menuShape,
-                color = Color.Transparent,
-                border = resolvedBorder,
-                shadowElevation = 4.dp,
-                tonalElevation = 0.dp,
-                modifier = modifier
-                    .clip(menuShape)
-                    .background(gradientMenuBrush)
-            ) {
-                Column(modifier = Modifier.padding(vertical = 4.dp)) {
-                    content()
-                }
-            }
-        }
-    } else {
-        DropdownMenu(
-            expanded = expanded,
-            onDismissRequest = onDismissRequest,
-            modifier = modifier,
-            offset = offset,
-            containerColor = resolvedContainerColor,
-            border = resolvedBorder,
-            content = content
-        )
-    }
-} else {
+        } else {
             "https://$t"
         }
 }
@@ -903,63 +842,6 @@ fun ExtensionPreservingFileNameText(
             softWrap = true,
             overflow = TextOverflow.Ellipsis,
             modifier = textModifier
-        )
-    }
-}
-
-@Composable
-fun BrowsonDropdownMenu(
-    expanded: Boolean,
-    onDismissRequest: () -> Unit,
-    modifier: Modifier = Modifier,
-    offset: DpOffset = DpOffset(0.dp, 0.dp),
-    containerColor: Color? = null,
-    border: BorderStroke? = null,
-    content: @Composable ColumnScope.() -> Unit
-) {
-    val appTheme = LocalAppTheme.current
-    val resolvedContainerColor = containerColor ?: appTheme.surface.frostedSurface(appTheme.allowBlur, 0.86f)
-    val resolvedBorder = border ?: if (appTheme.allowBlur || appTheme.hasExplicitUiGradient) {
-        BorderStroke(1.dp, appTheme.cardBorder)
-    } else {
-        null
-    }
-    val gradientMenuBrush = appTheme.uiGradientFrostedMenuBrush(enabled = appTheme.allowBlur, alphaFactor = 0.88f)
-    if (gradientMenuBrush != null) {
-        val menuShape = MaterialTheme.shapes.extraSmall
-        DropdownMenu(
-            expanded = expanded,
-            onDismissRequest = onDismissRequest,
-            offset = offset,
-            containerColor = Color.Transparent,
-            tonalElevation = 0.dp,
-            shadowElevation = 0.dp,
-            border = null
-        ) {
-            Surface(
-                shape = menuShape,
-                color = Color.Transparent,
-                border = resolvedBorder,
-                shadowElevation = 4.dp,
-                tonalElevation = 0.dp,
-                modifier = modifier
-                    .clip(menuShape)
-                    .background(gradientMenuBrush)
-            ) {
-                Column(modifier = Modifier.padding(vertical = 4.dp)) {
-                    content()
-                }
-            }
-        }
-    } else {
-        DropdownMenu(
-            expanded = expanded,
-            onDismissRequest = onDismissRequest,
-            modifier = modifier,
-            offset = offset,
-            containerColor = resolvedContainerColor,
-            border = resolvedBorder,
-            content = content
         )
     }
 }

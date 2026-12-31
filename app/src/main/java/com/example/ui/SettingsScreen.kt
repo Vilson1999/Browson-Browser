@@ -175,7 +175,6 @@ fun SettingsScreen(
     onClearCompletedDownloads: () -> Unit,
     onClearAllDownloads: () -> Unit,
     onToggleUiGradient: (Boolean) -> Unit = {},
-    onToggleUiGradient: (Boolean) -> Unit = {},
     onSelectUiGradient: (String?) -> Unit = {},
     onToggleAmoledMode: (Boolean) -> Unit = {},
     onSelectNormalColor: (Long) -> Unit,

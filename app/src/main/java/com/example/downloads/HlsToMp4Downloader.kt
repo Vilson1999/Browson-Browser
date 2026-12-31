@@ -27,6 +27,7 @@ import com.example.grabber.hls.SubtitleTrack
 import com.example.grabber.hls.TsToMp4Muxer
 import com.example.model.StreamAudioOption
 import com.example.model.StreamQualityOption
+import com.example.webview.PageMediaSniffer
 import okhttp3.Call
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
@@ -59,7 +60,9 @@ data class HlsVariant(
     val width: Int,
     val height: Int,
     val codecs: String? = null,
-    val audioGroupId: String? = null
+    val audioGroupId: String? = null,
+    val averageBandwidth: Long = 0L,
+    val frameRate: Double = 0.0
 )
 
 data class HlsMediaRendition(
@@ -69,7 +72,11 @@ data class HlsMediaRendition(
     val language: String? = null,
     val isDefault: Boolean = false,
     val isAutoSelect: Boolean = false,
-    val uri: String? = null
+    val uri: String? = null,
+    val channels: String? = null,
+    val characteristics: String? = null,
+    val assocLanguage: String? = null,
+    val codecs: String? = null
 )
 
 data class HlsKey(
@@ -755,7 +762,7 @@ class HlsToMp4Downloader(
             when (parsed) {
                 is ParsedHlsPlaylist.Master -> {
                     val sampleVariantUrl = pickBestVariant(parsed.master.variants)?.url
-                    val durationSec = if (!sampleVariantUrl.isNullOrBlank()) {
+                    val (durationSec, isLive) = if (!sampleVariantUrl.isNullOrBlank()) {
                         runCatching {
                             val (mediaUrl, mediaBody) = fetchText(
                                 url = sampleVariantUrl,
@@ -767,13 +774,19 @@ class HlsToMp4Downloader(
                             )
                             val mediaParsed = parsePlaylist(mediaUrl, mediaBody)
                             if (mediaParsed is ParsedHlsPlaylist.Media) {
-                                mediaParsed.media.segments.sumOf { it.durationSeconds }
-                            } else 0.0
-                        }.getOrDefault(0.0)
-                    } else 0.0
-                    extractMasterQualityOptions(parsed.master, durationSeconds = durationSec)
+                                val dur = mediaParsed.media.segments.sumOf { it.durationSeconds }
+                                val live = !mediaParsed.media.isEndList &&
+                                    !mediaBody.contains("#EXT-X-PLAYLIST-TYPE:VOD", ignoreCase = true)
+                                dur to live
+                            } else 0.0 to false
+                        }.getOrDefault(0.0 to false)
+                    } else 0.0 to false
+                    extractMasterQualityOptions(parsed.master, durationSeconds = durationSec, isLive = isLive)
                 }
                 is ParsedHlsPlaylist.Media -> {
+                    val dur = parsed.media.segments.sumOf { it.durationSeconds }
+                    val isLive = !parsed.media.isEndList &&
+                        !bodyText.contains("#EXT-X-PLAYLIST-TYPE:VOD", ignoreCase = true)
                     // If a single variant playlist was sniffed (e.g. /360p/index.m3u8), check real sibling master playlists
                     val siblingCandidates = buildSiblingMasterCandidates(effectiveUrl)
                     for (candidateUrl in siblingCandidates) {
@@ -789,52 +802,48 @@ class HlsToMp4Downloader(
                             if (isManifestContent(sibBody)) parsePlaylist(sibFinalUrl, sibBody) else null
                         }.getOrNull()
                         if (siblingParsed is ParsedHlsPlaylist.Master && siblingParsed.master.variants.size >= 2) {
-                            val dur = parsed.media.segments.sumOf { it.durationSeconds }
-                            return@withContext extractMasterQualityOptions(siblingParsed.master, durationSeconds = dur)
+                            return@withContext extractMasterQualityOptions(
+                                siblingParsed.master,
+                                durationSeconds = dur,
+                                isLive = isLive
+                            )
                         }
                     }
+                    val inferredH = DownloadHttpCompat.inferResolutionHeightFromUrl(effectiveUrl)
+                    val videoLabel = if (inferredH > 0) "${inferredH}p" else "Best / Original"
+                    val estAudioBytes = if (!isLive && dur > 0.0) {
+                        ((128_000.0 / 8.0) * dur).toLong().coerceAtLeast(1024L)
+                    } else -1L
                     listOf(
+                        StreamQualityOption(
+                            id = "hls_media_best",
+                            label = videoLabel,
+                            subtitle = if (isLive) "Live" else "HLS",
+                            height = inferredH,
+                            bandwidth = 0L,
+                            isAudioOnly = false,
+                            variantUrl = effectiveUrl,
+                            audioLabel = "Default",
+                            estimatedBytes = -1L,
+                            durationSeconds = if (!isLive) dur else 0.0,
+                            isLive = isLive,
+                            isEstimatedSize = true
+                        ),
                         StreamQualityOption(
                             id = "audio_only",
                             label = "Audio Only",
                             subtitle = ".m4a",
                             isAudioOnly = true,
-                            audioLabel = "Default"
+                            audioLabel = "Default",
+                            estimatedBytes = estAudioBytes,
+                            durationSeconds = if (!isLive) dur else 0.0,
+                            isLive = isLive,
+                            isEstimatedSize = true
                         )
                     )
                 }
             }
         }.getOrDefault(emptyList())
-    }
-
-    private fun buildSiblingMasterCandidates(variantUrl: String): List<String> {
-        val parsed = variantUrl.toHttpUrlOrNull() ?: return emptyList()
-        val segments = parsed.pathSegments.filter { it.isNotBlank() }
-        if (segments.isEmpty()) return emptyList()
-        val query = parsed.encodedQuery?.takeIf { it.isNotBlank() }?.let { "?$it" }.orEmpty()
-        val baseOrigin = deriveOriginHeader(variantUrl) ?: return emptyList()
-        val sameDir = segments.dropLast(1)
-        val parentDir = if (sameDir.isNotEmpty()) sameDir.dropLast(1) else emptyList()
-        val normalizedVariant = variantUrl.substringBefore('?').substringBefore('#')
-        val samePrefix = if (sameDir.isNotEmpty()) sameDir.joinToString("/", prefix = "/", postfix = "/") else "/"
-        val parentPrefix = if (parentDir.isNotEmpty()) parentDir.joinToString("/", prefix = "/", postfix = "/") else "/"
-        return buildList {
-            if (parentDir.isNotEmpty()) {
-                add("$baseOrigin${parentPrefix}master.m3u8$query")
-            }
-            if (sameDir.isNotEmpty()) {
-                add("$baseOrigin${samePrefix}master.m3u8$query")
-            }
-            if (parentDir.isNotEmpty()) {
-                add("$baseOrigin${parentPrefix}playlist.m3u8$query")
-                add("$baseOrigin${parentPrefix}index.m3u8$query")
-            } else if (sameDir.isNotEmpty()) {
-                add("$baseOrigin/master.m3u8$query")
-            }
-            if (sameDir.isNotEmpty()) {
-                add("$baseOrigin${samePrefix}playlist.m3u8$query")
-            }
-        }.distinct().filterNot { it.substringBefore('?').equals(normalizedVariant, ignoreCase = true) }.take(5)
     }
 
     suspend fun downloadAndConvertToMp4(
@@ -1950,6 +1959,36 @@ class HlsToMp4Downloader(
         private val ATTR_REGEX = Regex("""([A-Za-z0-9_-]+)\s*=\s*(?:"([^"]*)"|([^,\r\n]*))""")
         private val ISO_BMFF_BOX_TYPES = setOf("ftyp", "styp", "moof", "sidx", "mdat", "free")
 
+        internal fun buildSiblingMasterCandidates(variantUrl: String): List<String> {
+            val parsed = variantUrl.toHttpUrlOrNull() ?: return emptyList()
+            val segments = parsed.pathSegments.filter { it.isNotBlank() }
+            if (segments.isEmpty()) return emptyList()
+            val query = parsed.encodedQuery?.takeIf { it.isNotBlank() }?.let { "?$it" }.orEmpty()
+            val baseOrigin = deriveOriginHeader(variantUrl) ?: return emptyList()
+            val sameDir = segments.dropLast(1)
+            val parentDir = if (sameDir.isNotEmpty()) sameDir.dropLast(1) else emptyList()
+            val normalizedVariant = variantUrl.substringBefore('?').substringBefore('#')
+            val samePrefix = if (sameDir.isNotEmpty()) sameDir.joinToString("/", prefix = "/", postfix = "/") else "/"
+            val parentPrefix = if (parentDir.isNotEmpty()) parentDir.joinToString("/", prefix = "/", postfix = "/") else "/"
+            return buildList {
+                if (parentDir.isNotEmpty()) {
+                    add("$baseOrigin${parentPrefix}master.m3u8$query")
+                }
+                if (sameDir.isNotEmpty()) {
+                    add("$baseOrigin${samePrefix}master.m3u8$query")
+                }
+                if (parentDir.isNotEmpty()) {
+                    add("$baseOrigin${parentPrefix}playlist.m3u8$query")
+                    add("$baseOrigin${parentPrefix}index.m3u8$query")
+                } else if (sameDir.isNotEmpty()) {
+                    add("$baseOrigin/master.m3u8$query")
+                }
+                if (sameDir.isNotEmpty()) {
+                    add("$baseOrigin${samePrefix}playlist.m3u8$query")
+                }
+            }.distinct().filterNot { it.substringBefore('?').equals(normalizedVariant, ignoreCase = true) }.take(5)
+        }
+
         fun isManifestContent(textOrPrefix: String?): Boolean {
             val cleaned = textOrPrefix?.trimStart('\uFEFF', ' ', '\t', '\r', '\n').orEmpty()
             return cleaned.startsWith("#EXTM3U", ignoreCase = true)
@@ -2008,7 +2047,11 @@ class HlsToMp4Downloader(
                                 language = attrs["LANGUAGE"],
                                 isDefault = attrs["DEFAULT"].equals("YES", ignoreCase = true),
                                 isAutoSelect = attrs["AUTOSELECT"].equals("YES", ignoreCase = true),
-                                uri = uri
+                                uri = uri,
+                                channels = attrs["CHANNELS"]?.takeIf { it.isNotBlank() },
+                                characteristics = attrs["CHARACTERISTICS"]?.takeIf { it.isNotBlank() },
+                                assocLanguage = attrs["ASSOC-LANGUAGE"]?.takeIf { it.isNotBlank() },
+                                codecs = attrs["CODECS"]?.takeIf { it.isNotBlank() }
                             )
                         }
                         line.startsWith("#EXT-X-STREAM-INF:", ignoreCase = true) -> {
@@ -2018,26 +2061,32 @@ class HlsToMp4Downloader(
                             val attrs = pendingAttrs
                             pendingAttrs = null
                             val resolvedUrl = resolveHlsUrl(baseUrl, line)
+                            val avgBandwidth = attrs["AVERAGE-BANDWIDTH"]?.toLongOrNull() ?: 0L
                             val bandwidth = attrs["BANDWIDTH"]?.toLongOrNull()
-                                ?: attrs["AVERAGE-BANDWIDTH"]?.toLongOrNull()
+                                ?: avgBandwidth.takeIf { it > 0L }
                                 ?: 0L
                             val resParts = attrs["RESOLUTION"]?.lowercase(Locale.US)?.split('x')
                             val w = resParts?.getOrNull(0)?.toIntOrNull() ?: 0
                             val rawH = resParts?.getOrNull(1)?.toIntOrNull() ?: 0
-                            val h = if (rawH > 0) rawH else {
+                            val h = if (rawH > 0) {
+                                PageMediaSniffer.effectiveVideoHeight(w, rawH)
+                            } else {
                                 DownloadHttpCompat.inferResolutionHeightFromUrl(attrs["NAME"])
                                     .takeIf { it > 0 }
                                     ?: DownloadHttpCompat.inferResolutionHeightFromUrl(attrs["VIDEO"])
                                     .takeIf { it > 0 }
                                     ?: DownloadHttpCompat.inferResolutionHeightFromUrl(resolvedUrl)
                             }
+                            val frameRate = PageMediaSniffer.parseFrameRate(attrs["FRAME-RATE"])
                             variants += HlsVariant(
                                 url = resolvedUrl,
                                 bandwidth = bandwidth,
                                 width = w,
                                 height = h,
                                 codecs = attrs["CODECS"],
-                                audioGroupId = attrs["AUDIO"]
+                                audioGroupId = attrs["AUDIO"],
+                                averageBandwidth = avgBandwidth,
+                                frameRate = frameRate
                             )
                         }
                     }
@@ -2166,10 +2215,25 @@ class HlsToMp4Downloader(
             )
         }
 
-        private fun formatRenditionLabel(rendition: HlsMediaRendition): String =
-            DashToMp4Downloader.formatStreamLanguageLabel(
-                rendition.name?.takeIf { it.isNotBlank() } ?: rendition.language
-            )
+        private fun formatRenditionRole(characteristics: String?): String {
+            val lower = characteristics.orEmpty().lowercase(Locale.US)
+            return when {
+                lower.isBlank() -> ""
+                lower.contains("accessibility") || lower.contains("describes-video") || lower.contains("description") -> "Description"
+                lower.contains("commentary") -> "Commentary"
+                lower.contains("original") -> "Original"
+                lower.contains("dub") -> "Dub"
+                else -> ""
+            }
+        }
+
+        private fun formatRenditionLabel(rendition: HlsMediaRendition): String {
+            val raw = rendition.name?.takeIf { it.isNotBlank() }
+                ?: rendition.language?.takeIf { it.isNotBlank() }
+                ?: rendition.assocLanguage
+            return PageMediaSniffer.normalizeAudioLanguage(raw)
+                ?: DashToMp4Downloader.formatStreamLanguageLabel(raw)
+        }
 
         private fun findPreferredAudioRendition(
             candidates: List<HlsMediaRendition>,
@@ -2183,7 +2247,8 @@ class HlsToMp4Downloader(
             }
             val targetLang = preferredAudioLanguage?.trim()?.takeIf { it.isNotBlank() }
             if (targetLang != null) {
-                val targetLabel = DashToMp4Downloader.formatStreamLanguageLabel(targetLang)
+                val targetLabel = PageMediaSniffer.normalizeAudioLanguage(targetLang)
+                    ?: DashToMp4Downloader.formatStreamLanguageLabel(targetLang)
                 val targetLower = targetLang.lowercase(Locale.US)
                 candidates.firstOrNull { r ->
                     val rLang = r.language?.trim()?.lowercase(Locale.US).orEmpty()
@@ -2210,75 +2275,110 @@ class HlsToMp4Downloader(
             } else {
                 allAudio
             }
-            val bestByLabel = linkedMapOf<String, HlsMediaRendition>()
+            val bestByKey = linkedMapOf<String, HlsMediaRendition>()
             scoped.forEach { rendition ->
-                val label = formatRenditionLabel(rendition)
-                val key = label.lowercase(Locale.US)
-                val existing = bestByLabel[key]
+                val baseLabel = formatRenditionLabel(rendition)
+                val chLabel = PageMediaSniffer.formatAudioChannels(rendition.channels).orEmpty()
+                val roleLabel = formatRenditionRole(rendition.characteristics)
+                val key = listOf(baseLabel.lowercase(Locale.US), chLabel.lowercase(Locale.US), roleLabel.lowercase(Locale.US))
+                    .joinToString("|")
+                val existing = bestByKey[key]
                 if (existing == null || renditionScore(rendition) > renditionScore(existing)) {
-                    bestByLabel[key] = rendition
+                    bestByKey[key] = rendition
                 }
             }
-            val ordered = bestByLabel.entries.map { (key, rendition) ->
-                val label = formatRenditionLabel(rendition)
-                val rawCode = rendition.language?.trim()?.takeIf { it.isNotBlank() } ?: label
-                key to Triple(label, rawCode, rendition)
+            val labelCounts = bestByKey.values.groupingBy { formatRenditionLabel(it).lowercase(Locale.US) }.eachCount()
+            val ordered = bestByKey.entries.map { (key, rendition) ->
+                val baseLabel = formatRenditionLabel(rendition)
+                val chLabel = PageMediaSniffer.formatAudioChannels(rendition.channels).orEmpty()
+                val roleLabel = formatRenditionRole(rendition.characteristics)
+                val needsDisambig = (labelCounts[baseLabel.lowercase(Locale.US)] ?: 0) > 1
+                val displayLabel = if (needsDisambig) {
+                    val extras = listOf(roleLabel, chLabel).filter { it.isNotBlank() && !baseLabel.contains(it, ignoreCase = true) }
+                    if (extras.isNotEmpty()) "$baseLabel (${extras.joinToString(" ")})" else baseLabel
+                } else {
+                    baseLabel
+                }
+                val rawCode = rendition.language?.trim()?.takeIf { it.isNotBlank() } ?: baseLabel
+                Triple(key, displayLabel, rawCode to rendition)
             }
-            val defaultKey = ordered.firstOrNull { it.second.third.isDefault }?.first
-                ?: ordered.firstOrNull { it.second.third.isAutoSelect }?.first
+            val defaultKey = ordered.firstOrNull { it.third.second.isDefault }?.first
+                ?: ordered.firstOrNull { it.third.second.isAutoSelect }?.first
                 ?: ordered.firstOrNull()?.first
-            return ordered.mapIndexed { idx, (key, triple) ->
-                val (label, rawCode, rendition) = triple
+            return ordered.mapIndexed { idx, (key, label, pair) ->
+                val (rawCode, rendition) = pair
+                val chLabel = PageMediaSniffer.formatAudioChannels(rendition.channels).orEmpty()
+                val roleLabel = formatRenditionRole(rendition.characteristics)
+                val codecLabel = PageMediaSniffer.formatPrimaryAudioCodecDisplay(rendition.codecs).orEmpty()
+                val estAudioBps = if (!rendition.codecs.isNullOrBlank() || !rendition.channels.isNullOrBlank()) {
+                    PageMediaSniffer.estimateAudioBitrateFromHints(rendition.codecs, rendition.channels)
+                } else 0L
                 val slug = label.lowercase(Locale.US).replace(Regex("[^a-z0-9]+"), "_").trim('_').ifBlank { "track" }
                 StreamAudioOption(
                     id = "hls_aud_${slug}_$idx",
                     label = label,
                     languageCode = rawCode,
                     renditionUrl = rendition.uri,
-                    isDefault = key == defaultKey
+                    isDefault = key == defaultKey,
+                    codecLabel = codecLabel,
+                    channelsLabel = chLabel,
+                    bitrateBps = estAudioBps,
+                    roleLabel = roleLabel
                 )
             }
         }
 
         private fun renditionScore(rendition: HlsMediaRendition): Int {
             var score = 0
-            if (rendition.isDefault) score += 4
-            if (rendition.isAutoSelect) score += 2
-            if (!rendition.uri.isNullOrBlank()) score += 1
+            if (rendition.isDefault) score += 8
+            if (rendition.isAutoSelect) score += 4
+            if (!rendition.uri.isNullOrBlank()) score += 2
+            val role = formatRenditionRole(rendition.characteristics)
+            if (role == "Original") score += 2
+            else if (role == "Commentary" || role == "Description") score -= 3
             return score
         }
 
         fun extractMasterQualityOptions(
             master: HlsMasterPlaylist,
-            durationSeconds: Double = 0.0
+            durationSeconds: Double = 0.0,
+            isLive: Boolean = false
         ): List<StreamQualityOption> {
             val options = mutableListOf<StreamQualityOption>()
             val sortedVariants = master.variants.sortedWith(
                 compareByDescending<HlsVariant> { it.height }
                     .thenByDescending { isMp4CompatibleVariant(it) }
                     .thenByDescending { it.width }
+                    .thenByDescending { it.frameRate }
                     .thenByDescending { it.bandwidth }
             )
             val seenLabels = HashSet<String>()
             sortedVariants.forEachIndexed { idx, variant ->
                 val primaryLabel = when {
-                    variant.height > 0 -> "${variant.height}p"
+                    variant.height > 0 || variant.width > 0 ->
+                        PageMediaSniffer.formatQualityBucketLabel(variant.width, variant.height)?.takeIf { it.isNotBlank() }
+                            ?: if (variant.height > 0) "${variant.height}p" else "Stream ${idx + 1}"
                     variant.bandwidth > 0L -> "${(variant.bandwidth / 1000L).coerceAtLeast(1L)} kbps"
                     else -> "Stream ${idx + 1}"
                 }
-                val dedupKey = if (variant.height > 0) "${variant.height}p" else primaryLabel
+                val dedupKey = if (variant.height > 0) primaryLabel else primaryLabel
                 if (seenLabels.add(dedupKey)) {
-                    val bwSub = if (variant.bandwidth > 0L) {
-                        val mbps = variant.bandwidth / 1_000_000.0
-                        if (mbps >= 1.0) String.format(Locale.US, "%.1f Mbps", mbps)
-                        else "${(variant.bandwidth / 1000L).coerceAtLeast(1L)} kbps"
+                    val effectiveBw = variant.averageBandwidth.takeIf { it > 0L } ?: variant.bandwidth
+                    val bwSub = if (effectiveBw > 0L) {
+                        PageMediaSniffer.formatBitrateDisplay(effectiveBw).orEmpty()
                     } else ""
                     val audioOptions = collectAudioOptions(master, variant.audioGroupId)
                     val defaultAudioOpt = audioOptions.firstOrNull { it.isDefault } ?: audioOptions.firstOrNull()
                     val audioLabel = defaultAudioOpt?.label ?: "Default"
-                    val estBytes = if (durationSeconds > 0.0 && variant.bandwidth > 0L) {
-                        ((variant.bandwidth.toDouble() / 8.0) * durationSeconds).toLong().coerceAtLeast(1024L)
+                    val videoOnlyHasSeparateAudio = !variantHasEmbeddedAudio(variant.codecs) && defaultAudioOpt != null
+                    val sepAudioBw = if (videoOnlyHasSeparateAudio) {
+                        defaultAudioOpt?.bitrateBps?.takeIf { it > 0L } ?: 128_000L
+                    } else 0L
+                    val estBytes = if (!isLive && durationSeconds > 0.0 && effectiveBw > 0L) {
+                        (((effectiveBw + sepAudioBw).toDouble() / 8.0) * durationSeconds).toLong().coerceAtLeast(1024L)
                     } else -1L
+                    val videoCodecLabel = PageMediaSniffer.formatPrimaryVideoCodecDisplay(variant.codecs).orEmpty()
+                    val resolvedCodec = videoCodecLabel.ifBlank { PageMediaSniffer.formatCodecDisplay(variant.codecs).orEmpty() }
                     options += StreamQualityOption(
                         id = "hls_${variant.height}_${variant.bandwidth}_$idx",
                         label = primaryLabel,
@@ -2290,7 +2390,13 @@ class HlsToMp4Downloader(
                         audioLabel = audioLabel,
                         estimatedBytes = estBytes,
                         audioOptions = audioOptions,
-                        selectedAudioOption = defaultAudioOpt
+                        selectedAudioOption = defaultAudioOpt,
+                        codecLabel = resolvedCodec,
+                        channelsLabel = defaultAudioOpt?.channelsLabel.orEmpty(),
+                        frameRate = variant.frameRate,
+                        durationSeconds = if (!isLive) durationSeconds else 0.0,
+                        isLive = isLive,
+                        isEstimatedSize = true
                     )
                 }
             }
@@ -2299,20 +2405,45 @@ class HlsToMp4Downloader(
             val hasAudioTrack = audioOnlyOptions.any { !it.renditionUrl.isNullOrBlank() } || master.variants.isNotEmpty()
             if (hasAudioTrack) {
                 val audioLabel = defaultAudioOpt?.label ?: "Default"
-                val estAudioBytes = if (durationSeconds > 0.0) {
-                    ((128_000.0 / 8.0) * durationSeconds).toLong().coerceAtLeast(1024L)
+                val defaultRendition = master.mediaRenditions.firstOrNull {
+                    it.type == "AUDIO" && (it.uri != null && it.uri == defaultAudioOpt?.renditionUrl)
+                } ?: master.mediaRenditions.firstOrNull { it.type == "AUDIO" && it.isDefault }
+                    ?: master.mediaRenditions.firstOrNull { it.type == "AUDIO" }
+                val audioBps = defaultAudioOpt?.bitrateBps?.takeIf { it > 0L }
+                    ?: PageMediaSniffer.estimateAudioBitrateFromHints(
+                        defaultRendition?.codecs,
+                        defaultRendition?.channels
+                    )
+                val estAudioBytes = if (!isLive && durationSeconds > 0.0) {
+                    ((audioBps.toDouble() / 8.0) * durationSeconds).toLong().coerceAtLeast(1024L)
                 } else -1L
+                val audioCodec = defaultAudioOpt?.codecLabel?.takeIf { it.isNotBlank() }
+                    ?: PageMediaSniffer.formatPrimaryAudioCodecDisplay(defaultRendition?.codecs).orEmpty()
+                val audioChannels = defaultAudioOpt?.channelsLabel?.takeIf { it.isNotBlank() }
+                    ?: PageMediaSniffer.formatAudioChannels(defaultRendition?.channels).orEmpty()
+                val audioSub = listOfNotNull(
+                    audioCodec.takeIf { it.isNotBlank() },
+                    audioChannels.takeIf { it.isNotBlank() },
+                    if (audioBps > 0L && (audioCodec.isNotBlank() || audioChannels.isNotBlank())) {
+                        PageMediaSniffer.formatBitrateDisplay(audioBps)?.takeIf { it.isNotBlank() }
+                    } else null
+                ).joinToString(" • ").ifBlank { ".m4a" }
                 options += StreamQualityOption(
                     id = "audio_only",
                     label = "Audio Only",
-                    subtitle = ".m4a",
+                    subtitle = audioSub,
                     height = 0,
-                    bandwidth = 0L,
+                    bandwidth = audioBps,
                     isAudioOnly = true,
                     audioLabel = audioLabel,
                     estimatedBytes = estAudioBytes,
                     audioOptions = audioOnlyOptions,
-                    selectedAudioOption = defaultAudioOpt
+                    selectedAudioOption = defaultAudioOpt,
+                    codecLabel = audioCodec,
+                    channelsLabel = audioChannels,
+                    durationSeconds = if (!isLive) durationSeconds else 0.0,
+                    isLive = isLive,
+                    isEstimatedSize = true
                 )
             }
             return options
