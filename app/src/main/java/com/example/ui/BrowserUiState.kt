@@ -10,10 +10,12 @@ import com.example.downloads.BrowserDownloadManager
 import com.example.media.TabMediaPlaybackState
 import com.example.data.HomeWallpaperItem
 import com.example.model.AnimationType
+import com.example.model.AddressBarPosition
 import com.example.model.BookmarkFolder
 import com.example.model.BookmarkItem
 import com.example.model.BrowserTab
 import com.example.model.BrowserToolCatalog
+import com.example.model.BrowserViewMode
 import com.example.model.ClosedTabEntry
 import com.example.model.DownloadItem
 import com.example.model.ExternalAppLinkMode
@@ -183,6 +185,7 @@ data class BrowserUiState(
     val uiDesignTier: UiDesignTier = UiDesignTier.NORMAL,
     val floatingToolbarEnabled: Boolean = false,
     val floatingAddressBarEnabled: Boolean = false,
+    val addressBarPosition: AddressBarPosition = AddressBarPosition.TOP,
     val narrowBarsEnabled: Boolean = false,
     val activeDestination: BrowserDestination = BrowserDestination.NONE,
     val showSettingsScreen: Boolean = false,
@@ -196,6 +199,8 @@ data class BrowserUiState(
     val downloadItems: List<DownloadItem> = emptyList(),
     val activeToolMenuIds: List<String> = BrowserToolCatalog.DEFAULT_ACTIVE_IDS,
     val availableToolMenuIds: List<String> = BrowserToolCatalog.DEFAULT_AVAILABLE_IDS,
+    val activeBottomToolMenuIds: List<String> = BrowserToolCatalog.DEFAULT_BOTTOM_TOOL_MENU_IDS,
+    val availableBottomToolMenuIds: List<String> = BrowserToolCatalog.DEFAULT_AVAILABLE_BOTTOM_TOOL_MENU_IDS,
     val activeToolbarToolIds: List<String> = BrowserToolCatalog.DEFAULT_ACTIVE_TOOLBAR_IDS,
     val availableToolbarToolIds: List<String> = BrowserToolCatalog.DEFAULT_AVAILABLE_TOOLBAR_IDS,
     val reduceAnimations: Boolean = false,
@@ -213,6 +218,7 @@ data class BrowserUiState(
     val showBookmarksOnHome: Boolean = true,
     val showRecentOnHome: Boolean = true,
     val desktopMode: Boolean = false,
+    val viewMode: BrowserViewMode = BrowserViewMode.MOBILE,
     val javaScriptEnabled: Boolean = true,
     val blockThirdPartyCookies: Boolean = false,
     val adBlockEnabled: Boolean = true,
@@ -249,8 +255,8 @@ data class BrowserUiState(
     val lastDnsLatencyMs: Long = 0L,
     val navigationTriggerId: Long = 0L,
     val webCommand: Pair<Long, String>? = null,
-    val hideAddressBarOnScroll: Boolean = true,
-    val hideToolbarOnScroll: Boolean = true,
+    val hideAddressBarOnScroll: Boolean = false,
+    val hideToolbarOnScroll: Boolean = false,
     val areWebBarsVisible: Boolean = true,
     val skipAddressBarTransition: Boolean = false,
     val tabPreviews: Map<String, Bitmap> = emptyMap(),

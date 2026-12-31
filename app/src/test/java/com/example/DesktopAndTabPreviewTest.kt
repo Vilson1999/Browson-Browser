@@ -20,6 +20,8 @@ import com.example.model.BrowserTab
 import com.example.model.ClosedTabEntry
 import com.example.ui.BrowserViewModel
 import com.example.ui.ThemeMode
+import com.example.ui.settingsAppearanceSubPage
+import com.example.ui.settingsBrowserControlsSubPage
 import com.example.ui.components.BottomToolbar
 import com.example.ui.components.MenuBottomSheet
 import com.example.ui.components.TabsBottomSheet
@@ -646,13 +648,13 @@ class DesktopAndTabPreviewTest {
     }
 
     @Test
-    fun `shouldCapturePreviewAtProgress triggers only at 100 percent with 1s first and 4s second snapshot rule`() {
+    fun `shouldCapturePreviewAtProgress triggers only at 100 percent with 1s static and 3s dynamic snapshot rule`() {
         assertEquals(100, SystemWebViewEngine.PREVIEW_CAPTURE_MIN_PROGRESS)
         assertEquals(1_000L, SystemWebViewEngine.PREVIEW_CAPTURE_FIRST_DELAY_MS)
-        assertEquals(4_000L, SystemWebViewEngine.PREVIEW_CAPTURE_SECOND_DELAY_MS)
+        assertEquals(3_000L, SystemWebViewEngine.PREVIEW_CAPTURE_SECOND_DELAY_MS)
         assertEquals(500L, SystemWebViewEngine.PREVIEW_CAPTURE_SCROLL_IDLE_MS)
         assertEquals(1_000L, SystemWebViewEngine.PREVIEW_CAPTURE_STATIC_DELAY_MS)
-        assertEquals(4_000L, SystemWebViewEngine.PREVIEW_CAPTURE_DELAY_MS)
+        assertEquals(3_000L, SystemWebViewEngine.PREVIEW_CAPTURE_DELAY_MS)
         assertEquals(360, SystemWebViewEngine.PREVIEW_MAX_WIDTH_PX)
         assertEquals(72, SystemWebViewEngine.PREVIEW_JPEG_QUALITY)
 
@@ -665,7 +667,7 @@ class DesktopAndTabPreviewTest {
         assertFalse(SystemWebViewEngine.shouldCapturePreviewAtProgress(100, 100))
 
         assertEquals(1_000L, SystemWebViewEngine.resolvePreviewCaptureDelayMs(isDynamicOrStillLoading = false))
-        assertEquals(4_000L, SystemWebViewEngine.resolvePreviewCaptureDelayMs(isDynamicOrStillLoading = true))
+        assertEquals(3_000L, SystemWebViewEngine.resolvePreviewCaptureDelayMs(isDynamicOrStillLoading = true))
         assertTrue(SystemWebViewEngine.buildPreviewDynamicPageProbeJs().contains("readyState"))
 
         // 1st snapshot defers only while actively scrolling
@@ -839,5 +841,171 @@ class DesktopAndTabPreviewTest {
 
         val ytAudioJs = com.example.webview.YouTubeAudioModeScript.buildAudioModeJs("https://m.youtube.com/watch?v=abc123").orEmpty()
         assertTrue(ytAudioJs.contains("window.__browsonRefreshVideoWakeLock()"))
+    }
+
+    @Test
+    fun `tablet mode configures tablet user agent metadata and keeps desktopMode false`() {
+        val sampleMobileUa =
+            "Mozilla/5.0 (Linux; Android 15; Pixel 8; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/136.0.0.0 Mobile Safari/537.36"
+        val tabletUa = SystemWebViewEngine.buildTabletUserAgent(sampleMobileUa)
+        assertTrue(tabletUa.contains("Android"))
+        assertFalse(tabletUa.contains("; wv"))
+        assertFalse(tabletUa.contains("Version/4.0"))
+        assertFalse(tabletUa.contains(" Mobile Safari/"))
+
+        val tabletMeta = SystemWebViewEngine.buildCompatibleUserAgentMetadata(
+            tabletUa,
+            com.example.model.BrowserViewMode.TABLET
+        )
+        assertEquals("Android", tabletMeta.platform)
+        assertFalse(tabletMeta.isMobile)
+
+        val mobileMeta = SystemWebViewEngine.buildCompatibleUserAgentMetadata(
+            sampleMobileUa,
+            com.example.model.BrowserViewMode.MOBILE
+        )
+        assertEquals("Android", mobileMeta.platform)
+        assertTrue(mobileMeta.isMobile)
+
+        val desktopMeta = SystemWebViewEngine.buildCompatibleUserAgentMetadata(
+            sampleMobileUa,
+            com.example.model.BrowserViewMode.DESKTOP
+        )
+        assertEquals("Linux", desktopMeta.platform)
+        assertFalse(desktopMeta.isMobile)
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val webView = WebView(context)
+        SystemWebViewEngine.applySettings(
+            webView,
+            WebViewRuntimeConfig(viewMode = com.example.model.BrowserViewMode.TABLET)
+        )
+        assertFalse(webView.settings.userAgentString.contains("X11; Linux x86_64"))
+        assertFalse(webView.settings.userAgentString.contains(" Mobile Safari/"))
+        assertTrue(webView.settings.useWideViewPort)
+        assertTrue(webView.settings.loadWithOverviewMode)
+    }
+
+    @Test
+    fun `viewmodel switches between mobile tablet desktop and persists view mode`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        com.example.data.BrowserPreferencesStore.init(context)
+        val vm = BrowserViewModel()
+
+        assertEquals(com.example.model.BrowserViewMode.MOBILE, vm.uiState.value.viewMode)
+        assertFalse(vm.uiState.value.desktopMode)
+
+        vm.setViewMode(com.example.model.BrowserViewMode.TABLET)
+        assertEquals(com.example.model.BrowserViewMode.TABLET, vm.uiState.value.viewMode)
+        assertFalse(vm.uiState.value.desktopMode)
+
+        vm.setViewMode(com.example.model.BrowserViewMode.DESKTOP)
+        assertEquals(com.example.model.BrowserViewMode.DESKTOP, vm.uiState.value.viewMode)
+        assertTrue(vm.uiState.value.desktopMode)
+
+        assertTrue(
+            com.example.ui.components.shouldShowTabletTabStrip(
+                com.example.ui.components.BrowserWindowWidthClass.COMPACT,
+                com.example.model.BrowserViewMode.TABLET
+            )
+        )
+        assertTrue(
+            com.example.ui.components.shouldShowTabletTabStrip(
+                com.example.ui.components.BrowserWindowWidthClass.COMPACT,
+                com.example.model.BrowserViewMode.DESKTOP
+            )
+        )
+        assertFalse(
+            com.example.ui.components.shouldShowTabletTabStrip(
+                com.example.ui.components.BrowserWindowWidthClass.COMPACT,
+                com.example.model.BrowserViewMode.MOBILE
+            )
+        )
+
+        assertEquals(
+            com.example.model.BrowserViewMode.DESKTOP,
+            com.example.model.BrowserViewMode.fromStorageName(null, fallbackDesktop = true)
+        )
+        assertEquals(
+            com.example.model.BrowserViewMode.TABLET,
+            com.example.model.BrowserViewMode.fromStorageName("TABLET", fallbackDesktop = true)
+        )
+        assertEquals(
+            com.example.model.BrowserViewMode.MOBILE,
+            com.example.model.BrowserViewMode.fromStorageName("UNKNOWN", fallbackDesktop = false)
+        )
+
+        com.example.data.BrowserPreferencesStore.saveSettings(
+            vm.uiState.value.copy(
+                viewMode = com.example.model.BrowserViewMode.TABLET,
+                desktopMode = false
+            ),
+            sync = true
+        )
+        val restored = com.example.data.BrowserPreferencesStore.applyToState(
+            com.example.ui.BrowserUiState()
+        )
+        assertEquals(com.example.model.BrowserViewMode.TABLET, restored.viewMode)
+        assertFalse(restored.desktopMode)
+    }
+
+    @Test
+    fun `browser controls renders one row mobile tablet desktop view mode pills`() {
+        var selectedMode = com.example.model.BrowserViewMode.MOBILE
+        composeTestRule.setContent {
+            BrowsonTheme {
+                androidx.compose.foundation.lazy.LazyColumn {
+                    settingsBrowserControlsSubPage(
+                        uiState = com.example.ui.BrowserUiState(viewMode = selectedMode),
+                        onToggleDesktopMode = {},
+                        onViewModeChange = { selectedMode = it },
+                        onToggleFullscreen = {},
+                        onTogglePullToRefresh = {},
+                        onToggleSwipeToolbarTabs = {},
+                        onExternalAppLinkModeChange = {}
+                    )
+                }
+            }
+        }
+        composeTestRule.waitForIdle()
+        val mobileBounds = composeTestRule.onNodeWithTag("view_mode_mobile").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val tabletBounds = composeTestRule.onNodeWithTag("view_mode_tablet").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val desktopBounds = composeTestRule.onNodeWithTag("view_mode_desktop").assertIsDisplayed().getUnclippedBoundsInRoot()
+
+        // All 3 pills must sit on the same horizontal row
+        assertTrue(abs(mobileBounds.top.value - tabletBounds.top.value) < 4f)
+        assertTrue(abs(tabletBounds.top.value - desktopBounds.top.value) < 4f)
+
+        composeTestRule.onNodeWithTag("view_mode_tablet").performClick()
+        assertEquals(com.example.model.BrowserViewMode.TABLET, selectedMode)
+
+        composeTestRule.onNodeWithTag("view_mode_desktop").performClick()
+        assertEquals(com.example.model.BrowserViewMode.DESKTOP, selectedMode)
+
+        composeTestRule.onNodeWithTag("view_mode_mobile").performClick()
+        assertEquals(com.example.model.BrowserViewMode.MOBILE, selectedMode)
+    }
+
+    @Test
+    fun `appearance settings subpage does not contain duplicate desktop mode menu`() {
+        composeTestRule.setContent {
+            BrowsonTheme {
+                androidx.compose.foundation.lazy.LazyColumn {
+                    settingsAppearanceSubPage(
+                        uiState = com.example.ui.BrowserUiState(),
+                        badgeBgColor = androidx.compose.ui.graphics.Color.LightGray,
+                        onThemeModeChange = {},
+                        onToggleAmoledMode = {},
+                        onSelectNormalColor = {},
+                        onResetColor = {},
+                        onToggleSiteThemeColorBar = {},
+                        onToggleForceDarkWeb = {}
+                    )
+                }
+            }
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("Desktop Site Mode").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("view_mode_pill_row").assertDoesNotExist()
     }
 }

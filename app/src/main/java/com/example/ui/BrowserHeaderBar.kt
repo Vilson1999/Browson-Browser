@@ -140,6 +140,7 @@ internal fun BrowserHeaderBar(
     onStartElementZapper: (() -> Unit)? = null,
     onOpenPageMedia: (() -> Unit)? = null,
     outerPillBg: Color = Color.Transparent,
+    floatingOverWeb: Boolean = false,
     loadingProgressProvider: () -> Float = { 0f },
     chromeMorphProgress: Float = 1f,
     isIncognito: Boolean = LocalAppTheme.current.isIncognito
@@ -157,7 +158,11 @@ internal fun BrowserHeaderBar(
     val barHorizontalPadding = lerpDp(14.dp, if (isFloating) 16.dp else 0.dp, morph)
     val barTopPadding = lerpDp(12.dp, if (isFloating) (if (isNarrow) 3.dp else 6.dp) else 0.dp, morph)
     val barBottomPadding = lerpDp(0.dp, if (isFloating) (if (isNarrow) 2.dp else 4.dp) else 0.dp, morph)
-    val targetSurfaceColor = if (isFloating && appTheme.allowTransparency) barBg.copy(alpha = 0.90f) else barBg
+    val targetSurfaceColor = when {
+        floatingOverWeb -> barBg.copy(alpha = if (appTheme.allowTransparency) 0.94f else 1f)
+        isFloating && appTheme.allowTransparency -> barBg.copy(alpha = 0.90f)
+        else -> barBg
+    }
     val morphedSurfaceColor = if (morph >= 0.999f) {
         targetSurfaceColor
     } else {
@@ -187,10 +192,10 @@ internal fun BrowserHeaderBar(
         else -> null
     }
     val floatingTonalElevation = if (isFloating && !hasSiteBarColor && !appTheme.isAmoled && appTheme.allowTransparency) 2.dp * morph else 0.dp
-    val floatingShadowElevation = if (isFloating) appTheme.floatingBarShadowElevation * morph else 0.dp
+    val floatingShadowElevation = if (floatingOverWeb) 6.dp else if (isFloating) appTheme.floatingBarShadowElevation * morph else 0.dp
     val innerContentAlpha = if (morph >= 0.999f) 1f else (0.35f + morph * 0.65f).coerceIn(0f, 1f)
     Box(modifier = modifier.fillMaxWidth()) {
-        if (isFloating && morph > 0.01f && appTheme.allowTransparency) {
+        if (isFloating && !floatingOverWeb && morph > 0.01f && appTheme.allowTransparency) {
             Box(
                 modifier = Modifier
                     .matchParentSize()

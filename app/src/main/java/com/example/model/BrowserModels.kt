@@ -240,6 +240,32 @@ enum class ExternalAppLinkMode(val label: String, val summary: String) {
     OPEN_APP("Open in app", "Allow supported links to open external apps directly")
 }
 
+enum class BrowserViewMode(val label: String) {
+    MOBILE("Mobile"),
+    TABLET("Tablet"),
+    DESKTOP("Desktop");
+
+    companion object {
+        fun fromStorageName(raw: String?, fallbackDesktop: Boolean = false): BrowserViewMode {
+            val normalized = raw?.trim()?.uppercase()
+            return entries.firstOrNull { it.name == normalized }
+                ?: if (fallbackDesktop) DESKTOP else MOBILE
+        }
+    }
+}
+
+enum class AddressBarPosition(val label: String) {
+    TOP("Top"),
+    BOTTOM("Bottom");
+
+    companion object {
+        fun fromStorageName(raw: String?): AddressBarPosition {
+            val normalized = raw?.trim()?.uppercase()
+            return entries.firstOrNull { it.name == normalized } ?: TOP
+        }
+    }
+}
+
 enum class AnimationType(val label: String, val summary: String) {
     LITE("Lite Mode", "Simple and lite animation for low-end devices"),
     NORMAL("Normal Mode", "Smooth and bouncy animation for high-end devices")

@@ -5,6 +5,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -249,6 +250,8 @@ fun TabsBottomSheet(
     var hasCenteredFolderInitially by remember(openedGroupName) { mutableStateOf(false) }
     var lastMovedMainKey by remember { mutableStateOf<String?>(null) }
     var lastMovedFolderKey by remember { mutableStateOf<String?>(null) }
+    var suppressMainAutoScroll by remember { mutableStateOf(false) }
+    var suppressFolderAutoScroll by remember { mutableStateOf(false) }
 
     BackHandler {
         when {
@@ -328,6 +331,7 @@ fun TabsBottomSheet(
             val movedIdx = lastMovedMainKey?.let { key -> mainEntryKeys.indexOf(key) } ?: -1
             if (movedIdx >= 0) {
                 lastMovedMainKey = null
+                suppressMainAutoScroll = false
                 runCatching {
                     if (appTheme.isAnimationEnabled) {
                         listState.animateScrollToItem(movedIdx, centerScrollOffsetPx)
@@ -335,6 +339,9 @@ fun TabsBottomSheet(
                         listState.scrollToItem(movedIdx, centerScrollOffsetPx)
                     }
                 }
+                return@LaunchedEffect
+            }
+            if (hasCenteredMainInitially || suppressMainAutoScroll) {
                 return@LaunchedEffect
             }
             val selectedIndex = mainEntries.indexOfFirst { entry ->
@@ -345,12 +352,8 @@ fun TabsBottomSheet(
             }
             if (selectedIndex >= 0) {
                 runCatching {
-                    if (!hasCenteredMainInitially || !appTheme.isAnimationEnabled) {
-                        listState.scrollToItem(selectedIndex, centerScrollOffsetPx)
-                        hasCenteredMainInitially = true
-                    } else {
-                        listState.animateScrollToItem(selectedIndex, centerScrollOffsetPx)
-                    }
+                    listState.scrollToItem(selectedIndex, centerScrollOffsetPx)
+                    hasCenteredMainInitially = true
                 }
             }
         }
@@ -361,6 +364,7 @@ fun TabsBottomSheet(
             val movedIdx = lastMovedFolderKey?.let { key -> folderTabIds.indexOf(key) } ?: -1
             if (movedIdx >= 0) {
                 lastMovedFolderKey = null
+                suppressFolderAutoScroll = false
                 runCatching {
                     if (appTheme.isAnimationEnabled) {
                         folderListState.animateScrollToItem(movedIdx, centerScrollOffsetPx)
@@ -370,17 +374,16 @@ fun TabsBottomSheet(
                 }
                 return@LaunchedEffect
             }
+            if (hasCenteredFolderInitially || suppressFolderAutoScroll) {
+                return@LaunchedEffect
+            }
             val selectedIdx = folder.tabs.indexOfFirst { it.id == activeTabId }
                 .takeIf { it >= 0 }
                 ?: if (folder.tabs.isNotEmpty()) 0 else -1
             if (selectedIdx >= 0) {
                 runCatching {
-                    if (!hasCenteredFolderInitially || !appTheme.isAnimationEnabled) {
-                        folderListState.scrollToItem(selectedIdx, centerScrollOffsetPx)
-                        hasCenteredFolderInitially = true
-                    } else {
-                        folderListState.animateScrollToItem(selectedIdx, centerScrollOffsetPx)
-                    }
+                    folderListState.scrollToItem(selectedIdx, centerScrollOffsetPx)
+                    hasCenteredFolderInitially = true
                 }
             }
         }
@@ -588,7 +591,7 @@ fun TabsBottomSheet(
                                 modifier = Modifier
                                     .size(width = 48.dp, height = 42.dp)
                                     .clip(CircleShape)
-                                    .bouncyClickable(pressedScale = 0.86f) {
+                                    .clickable {
                                         clearDragState()
                                         openedGroupName = null
                                     }
@@ -705,7 +708,7 @@ fun TabsBottomSheet(
                                     targetValue = targetShiftX,
                                     animationSpec = appTheme.motionSpec(
                                         baseMs = 180,
-                                        dampingRatio = 0.80f,
+                                        dampingRatio = Spring.DampingRatioNoBouncy,
                                         baseStiffness = 460f
                                     ),
                                     label = "folder_tab_shift"
@@ -732,7 +735,11 @@ fun TabsBottomSheet(
                                     dropSpaceEdge = null,
                                     showDropSpacePlaceholder = isDropSpaceSlot,
                                     onClick = { onSelectTab(tab.id) },
-                                    onClose = { onCloseTab(tab.id) },
+                                    onClose = {
+                                        suppressFolderAutoScroll = true
+                                        suppressMainAutoScroll = true
+                                        onCloseTab(tab.id)
+                                    },
                                     onTogglePin = { onTogglePinTab(tab.id) },
                                     onDuplicate = { onDuplicateTab(tab.id) },
                                     onUngroup = { onAssignTabGroup(tab.id, null, null) },
@@ -799,7 +806,7 @@ fun TabsBottomSheet(
                                     targetValue = targetShiftX,
                                     animationSpec = appTheme.motionSpec(
                                         baseMs = 180,
-                                        dampingRatio = 0.80f,
+                                        dampingRatio = Spring.DampingRatioNoBouncy,
                                         baseStiffness = 460f
                                     ),
                                     label = "main_tab_shift"
@@ -833,7 +840,10 @@ fun TabsBottomSheet(
                                             dropSpaceEdge = null,
                                             showDropSpacePlaceholder = isDropSpaceSlot,
                                             onClick = { onSelectTab(tab.id) },
-                                            onClose = { onCloseTab(tab.id) },
+                                            onClose = {
+                                                suppressMainAutoScroll = true
+                                                onCloseTab(tab.id)
+                                            },
                                             onTogglePin = { onTogglePinTab(tab.id) },
                                             onDuplicate = { onDuplicateTab(tab.id) },
                                             onUngroup = { onAssignTabGroup(tab.id, null, null) },
@@ -892,7 +902,10 @@ fun TabsBottomSheet(
                                             onOpenFolder = { openedGroupName = entry.groupName },
                                             onRenameFolder = { renamingFolder = entry },
                                             onUngroupFolder = { onUngroupTabGroup(entry.groupName) },
-                                            onCloseFolder = { onCloseTabGroup(entry.groupName) },
+                                            onCloseFolder = {
+                                                suppressMainAutoScroll = true
+                                                onCloseTabGroup(entry.groupName)
+                                            },
                                             onDragStart = {
                                                 hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
                                                 draggedKey = itemKey
@@ -948,7 +961,7 @@ fun TabsBottomSheet(
                                 .size(36.dp)
                                 .clip(CircleShape)
                                 .background(if (!isIncognitoMode) pillActiveBg else Color.Transparent)
-                                .bouncyClickable(pressedScale = 0.84f) {
+                                .clickable {
                                     openedGroupName = null
                                     onToggleIncognito(false)
                                 },
@@ -967,7 +980,7 @@ fun TabsBottomSheet(
                                 .size(36.dp)
                                 .clip(CircleShape)
                                 .background(if (isIncognitoMode) pillActiveBg else Color.Transparent)
-                                .bouncyClickable(pressedScale = 0.84f) {
+                                .clickable {
                                     openedGroupName = null
                                     onToggleIncognito(true)
                                 },
@@ -987,7 +1000,7 @@ fun TabsBottomSheet(
                             .size(46.dp)
                             .clip(CircleShape)
                             .background(appTheme.primary)
-                            .bouncyClickable(pressedScale = 0.86f) { onNewTab(isIncognitoMode) }
+                            .clickable { onNewTab(isIncognitoMode) }
                             .testTag("tab_menu_add_btn"),
                         contentAlignment = Alignment.Center
                     ) {
@@ -1013,7 +1026,7 @@ fun TabsBottomSheet(
                                 .size(36.dp)
                                 .clip(CircleShape)
                                 .background(if (showClosedTabsList) pillActiveBg else Color.Transparent)
-                                .bouncyClickable(pressedScale = 0.84f) { showClosedTabsList = !showClosedTabsList }
+                                .clickable { showClosedTabsList = !showClosedTabsList }
                                 .testTag("tab_menu_undo_btn"),
                             contentAlignment = Alignment.Center
                         ) {
@@ -1035,7 +1048,7 @@ fun TabsBottomSheet(
                                     .size(36.dp)
                                     .clip(CircleShape)
                                     .background(if (showTabMenu) pillActiveBg else Color.Transparent)
-                                    .bouncyClickable(pressedScale = 0.84f) { showTabMenu = true }
+                                    .clickable { showTabMenu = true }
                                     .testTag("tab_menu_options_btn"),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -1402,7 +1415,7 @@ private fun TabGroupFolderCard(
                     .fillMaxSize()
                     .padding(top = verticalInset, bottom = verticalInset)
                     .clip(cardShape)
-                    .bouncyClickable(enabled = !isDragging, pressedScale = 0.96f, onClick = onOpenFolder)
+                    .clickable(enabled = !isDragging, onClick = onOpenFolder)
                     .testTag("tab_folder_surface_${folder.groupName}"),
                 color = appTheme.surfaceVariant,
                 shape = cardShape,
@@ -1463,7 +1476,7 @@ private fun TabGroupFolderCard(
                                         .size(26.dp)
                                         .clip(CircleShape)
                                         .background(appTheme.surface)
-                                        .bouncyClickable(pressedScale = 0.84f) { showFolderMenu = true }
+                                        .clickable { showFolderMenu = true }
                                         .testTag("tab_folder_menu_${folder.groupName}"),
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -1736,7 +1749,7 @@ private fun ClosedTabRowItem(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .bouncyClickable(pressedScale = 0.96f, onClick = onClick)
+            .clickable(onClick = onClick)
             .testTag("closed_tab_item_${tab.id}"),
         shape = RoundedCornerShape(12.dp),
         color = appTheme.cardBg,
@@ -1932,7 +1945,7 @@ private fun TabPosterView(
                                             targetValue = 0f,
                                             animationSpec = appTheme.motionSpec(
                                                 baseMs = 150,
-                                                dampingRatio = 0.72f,
+                                                dampingRatio = Spring.DampingRatioNoBouncy,
                                                 baseStiffness = 500f
                                             )
                                         )
@@ -1953,7 +1966,7 @@ private fun TabPosterView(
                                         targetValue = 0f,
                                         animationSpec = appTheme.motionSpec(
                                             baseMs = 150,
-                                            dampingRatio = 0.72f,
+                                            dampingRatio = Spring.DampingRatioNoBouncy,
                                             baseStiffness = 500f
                                         )
                                     )
@@ -2014,7 +2027,7 @@ private fun TabPosterView(
                     .fillMaxSize()
                     .padding(top = verticalInset, bottom = verticalInset)
                     .clip(cardShape)
-                    .bouncyClickable(enabled = !isDragging, pressedScale = 0.96f, onClick = onClick)
+                    .clickable(enabled = !isDragging, onClick = onClick)
                     .testTag("tab_poster_card_${tab.id}"),
                 color = cardBackgroundColor,
                 shape = cardShape,
@@ -2109,7 +2122,7 @@ private fun TabPosterView(
                                         .size(26.dp)
                                         .clip(CircleShape)
                                         .background(headerMenuBg)
-                                        .bouncyClickable(pressedScale = 0.84f) { showPosterMenu = true }
+                                        .clickable { showPosterMenu = true }
                                         .testTag("tab_poster_menu_${tab.id}"),
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -2230,7 +2243,7 @@ private fun TabPosterView(
                                                 } else {
                                                     swipeOffsetY.animateTo(
                                                         -400f,
-                                                        appTheme.motionSpec(baseMs = 140, dampingRatio = 0.78f, baseStiffness = 520f)
+                                                        appTheme.motionSpec(baseMs = 140, dampingRatio = Spring.DampingRatioNoBouncy, baseStiffness = 520f)
                                                     )
                                                 }
                                                 isDismissed = true
@@ -2261,7 +2274,7 @@ private fun TabPosterView(
                                         .align(Alignment.Center)
                                         .size(48.dp)
                                         .clip(CircleShape)
-                                        .bouncyClickable(pressedScale = 0.86f) {
+                                        .clickable {
                                             onTogglePlayPause()
                                         }
                                         .testTag("tab_poster_center_play_pause_${tab.id}"),

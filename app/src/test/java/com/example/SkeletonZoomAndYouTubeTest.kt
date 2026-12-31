@@ -1339,6 +1339,13 @@ class SkeletonZoomAndYouTubeTest {
         assertTrue(enableJs.contains("word-break: break-word !important"))
         assertTrue(enableJs.contains("white-space: normal !important"))
         assertTrue(enableJs.contains("white-space: pre-wrap !important"))
+        assertTrue(enableJs.contains("white-space: revert !important"))
+        assertFalse(enableJs.contains("overflow-x: hidden"))
+        assertFalse(enableJs.contains("html.browson-text-wrap div"))
+        assertFalse(enableJs.contains("html.browson-text-wrap img"))
+        assertFalse(enableJs.contains("html.browson-text-wrap video"))
+        assertFalse(enableJs.contains("html.browson-text-wrap canvas"))
+        assertFalse(enableJs.contains("html.browson-text-wrap td"))
         assertFalse(enableJs.contains("innerHTML"))
 
         val disableJs = SystemWebViewEngine.buildTextWrapJs(false)

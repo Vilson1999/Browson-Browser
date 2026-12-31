@@ -93,6 +93,7 @@ object BrowserUiCacheManager {
         h = 31 * h + state.uiDesignTier.hashCode()
         h = 31 * h + state.floatingToolbarEnabled.hashCode()
         h = 31 * h + state.floatingAddressBarEnabled.hashCode()
+        h = 31 * h + state.addressBarPosition.hashCode()
         h = 31 * h + state.narrowBarsEnabled.hashCode()
         h = 31 * h + (state.customPrimaryHex?.hashCode() ?: 0)
         h = 31 * h + (state.uiGradientId?.hashCode() ?: 0)
@@ -104,6 +105,8 @@ object BrowserUiCacheManager {
         h = 31 * h + selectedHomePill
         h = 31 * h + state.activeToolMenuIds.hashCode()
         h = 31 * h + state.availableToolMenuIds.hashCode()
+        h = 31 * h + state.activeBottomToolMenuIds.hashCode()
+        h = 31 * h + state.availableBottomToolMenuIds.hashCode()
         h = 31 * h + state.activeToolbarToolIds.hashCode()
         h = 31 * h + state.availableToolbarToolIds.hashCode()
         h = 31 * h + state.speedDials.hashCode()
@@ -197,6 +200,9 @@ object BrowserUiCacheManager {
                 uiDesignTier = uiDesignTier,
                 floatingToolbarEnabled = obj.optBoolean("floatingToolbarEnabled", base.floatingToolbarEnabled),
                 floatingAddressBarEnabled = obj.optBoolean("floatingAddressBarEnabled", base.floatingAddressBarEnabled),
+                addressBarPosition = com.example.model.AddressBarPosition.fromStorageName(
+                    obj.optString("addressBarPosition", base.addressBarPosition.name)
+                ),
                 narrowBarsEnabled = obj.optBoolean("narrowBarsEnabled", base.narrowBarsEnabled),
                 customPrimaryHex = customPrimaryHex,
                 uiGradientId = uiGradientId,
@@ -207,6 +213,15 @@ object BrowserUiCacheManager {
                 showRecentOnHome = obj.optBoolean("showRecentOnHome", base.showRecentOnHome),
                 activeToolMenuIds = decodeStringList(obj.optJSONArray("activeToolMenuIds")) ?: base.activeToolMenuIds,
                 availableToolMenuIds = decodeStringList(obj.optJSONArray("availableToolMenuIds")) ?: base.availableToolMenuIds,
+                activeBottomToolMenuIds = decodeStringList(obj.optJSONArray("activeBottomToolMenuIds"))
+                    ?.filter { it in com.example.model.BrowserToolCatalog.ALLOWED_BOTTOM_TOOL_MENU_ID_SET }
+                    ?.distinct()
+                    ?.take(3)
+                    ?: base.activeBottomToolMenuIds,
+                availableBottomToolMenuIds = decodeStringList(obj.optJSONArray("availableBottomToolMenuIds"))
+                    ?.filter { it in com.example.model.BrowserToolCatalog.ALLOWED_BOTTOM_TOOL_MENU_ID_SET }
+                    ?.distinct()
+                    ?: base.availableBottomToolMenuIds,
                 activeToolbarToolIds = decodeStringList(obj.optJSONArray("activeToolbarToolIds")) ?: base.activeToolbarToolIds,
                 availableToolbarToolIds = decodeStringList(obj.optJSONArray("availableToolbarToolIds")) ?: base.availableToolbarToolIds,
                 speedDials = speedDials,
@@ -536,6 +551,7 @@ object BrowserUiCacheManager {
             .put("uiDesignTier", state.uiDesignTier.name)
             .put("floatingToolbarEnabled", state.floatingToolbarEnabled)
             .put("floatingAddressBarEnabled", state.floatingAddressBarEnabled)
+            .put("addressBarPosition", state.addressBarPosition.name)
             .put("narrowBarsEnabled", state.narrowBarsEnabled)
             .apply {
                 if (state.customPrimaryHex != null) put("customPrimaryHex", state.customPrimaryHex)
@@ -549,6 +565,8 @@ object BrowserUiCacheManager {
             .put("selectedHomePill", selectedHomePill.coerceIn(0, 2))
             .put("activeToolMenuIds", JSONArray(state.activeToolMenuIds))
             .put("availableToolMenuIds", JSONArray(state.availableToolMenuIds))
+            .put("activeBottomToolMenuIds", JSONArray(state.activeBottomToolMenuIds))
+            .put("availableBottomToolMenuIds", JSONArray(state.availableBottomToolMenuIds))
             .put("activeToolbarToolIds", JSONArray(state.activeToolbarToolIds))
             .put("availableToolbarToolIds", JSONArray(state.availableToolbarToolIds))
             .put("speedDials", encodeSpeedDials(state.speedDials))

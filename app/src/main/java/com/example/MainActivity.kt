@@ -166,6 +166,7 @@ import com.example.ui.components.SaveLoginPromptOverlay
 import com.example.ui.components.TabletTabStrip
 import com.example.ui.components.TabsBottomSheet
 import com.example.ui.components.computeWindowWidthClass
+import com.example.ui.components.shouldShowTabletTabStrip
 import com.example.ui.theme.BrowsonTheme
 import com.example.ui.theme.LocalAppTheme
 import com.example.webview.SystemWebViewEngine
@@ -382,6 +383,16 @@ class MainActivity : FragmentActivity() {
                 toolStatusPillSeq++
             }
 
+            fun requestCloseApp() {
+                val activeDownloads = viewModel.activeDownloadCount(uiState.downloadItems)
+                if (activeDownloads > 0) {
+                    viewModel.closeMenuSheet()
+                    showCloseAppDownloadWarning = true
+                } else {
+                    performAppExit()
+                }
+            }
+
             fun handleToolAction(toolId: String) {
                 val openedFromMenuSheet = uiState.showMenuSheet
                 val keepMenuOpen = toolId in setOf(
@@ -588,6 +599,7 @@ class MainActivity : FragmentActivity() {
                             showToolStatusPill("Open a web page for source")
                         }
                     }
+                    "close_app" -> requestCloseApp()
                 }
             }
 
@@ -707,16 +719,7 @@ class MainActivity : FragmentActivity() {
             }
             val statusBarSiteColor = if (uiState.isViewingWeb && !isSecondaryScreenOpen && !activeVideoFullscreen) {
                 if (uiState.floatingAddressBarEnabled) {
-                    val pageBgArgb = if (uiState.siteThemeColorBarEnabled) activePageBgColorArgb else null
-                    if (pageBgArgb != null || isDarkTheme) {
-                        resolvePillAddressBarBackdropColor(
-                            pageBgColorArgb = pageBgArgb,
-                            isDark = isDarkTheme,
-                            fallback = Color.Black
-                        )
-                    } else {
-                        null
-                    }
+                    null
                 } else if (uiState.siteThemeColorBarEnabled) {
                     activeSiteThemeColorArgb?.let { Color(it) }
                 } else {
@@ -1078,7 +1081,6 @@ class MainActivity : FragmentActivity() {
                                     forceSolidThemeBar = uiState.showTabsSheet,
                                     floatingBackdropColor = when {
                                         uiState.isViewingWeb && !uiState.showTabsSheet && effectiveFloatingToolbar && navigationBarSiteColor != null -> navigationBarSiteColor
-                                        uiState.isViewingWeb && !uiState.showTabsSheet && effectiveHomeWallpaperBitmap != null -> appTheme.background
                                         else -> null
                                     },
                                     overrideBarBgColor = animatedBottomBarBg,
@@ -1102,7 +1104,7 @@ class MainActivity : FragmentActivity() {
                     ) { innerPadding ->
                         BoxWithConstraints(modifier = Modifier.fillMaxSize().padding(bottom = innerPadding.calculateBottomPadding())) {
                             val widthClass = computeWindowWidthClass(maxWidth)
-                            val showTabletTabStrip = widthClass == BrowserWindowWidthClass.EXPANDED &&
+                            val showTabletTabStrip = shouldShowTabletTabStrip(widthClass, uiState.viewMode) &&
                                 !isSecondaryScreenOpen &&
                                 !uiState.isFullscreen &&
                                 !activeVideoFullscreen &&
@@ -1195,6 +1197,7 @@ class MainActivity : FragmentActivity() {
                                         onWebCommandHandledWithId = { viewModel.clearWebCommand(it) },
                                         defaultSearchEngine = uiState.defaultSearchEngine,
                                         desktopMode = uiState.desktopMode,
+                                        viewMode = uiState.viewMode,
                                         javaScriptEnabled = uiState.javaScriptEnabled,
                                         blockThirdPartyCookies = uiState.blockThirdPartyCookies,
                                         adBlockEnabled = uiState.adBlockEnabled,
@@ -1260,6 +1263,7 @@ class MainActivity : FragmentActivity() {
                                         clearDataEvent = uiState.clearDataEvent,
                                         hideAddressBarOnScroll = uiState.hideAddressBarOnScroll,
                                         hideToolbarOnScroll = uiState.hideToolbarOnScroll,
+                                        addressBarPosition = uiState.addressBarPosition,
                                         areBarsVisible = uiState.areWebBarsVisible,
                                         onBarsVisibilityChange = { viewModel.setWebBarsVisible(it) },
                                         adsBlockedCount = uiState.adsBlockedCount,
@@ -1511,6 +1515,10 @@ class MainActivity : FragmentActivity() {
                                             },
                                             onUngroupHomeFolder = { folderId, section ->
                                                 viewModel.ungroupHomeFolder(folderId, section)
+                                            },
+                                            onRemoveHomeFolder = { folderId, section ->
+                                                viewModel.removeHomeFolderWithItems(folderId, section)
+                                                AppNotificationBus.show("Folder removed")
                                             },
                                             onQrScanClick = { showQrScanner = true },
                                             onVoiceSearchClick = launchers.launchVoiceSearch,
@@ -1881,6 +1889,7 @@ class MainActivity : FragmentActivity() {
                                 }
                             },
                             activeToolIds = uiState.activeToolMenuIds,
+                            activeBottomToolIds = uiState.activeBottomToolMenuIds,
                             desktopMode = uiState.desktopMode,
                             isIncognito = uiState.isIncognitoMode,
                             adBlockEnabled = uiState.adBlockEnabled,
@@ -1906,15 +1915,7 @@ class MainActivity : FragmentActivity() {
                             blockedPopupsCount = menuBlockerState.blockedPopupsCount,
                             blockedPrivacyCount = menuBlockerState.blockedMalwareCount + uiState.dnsBlockedCount,
                             onOpenPrivacyDashboard = { viewModel.openPrivacyDashboardScreen() },
-                            onCloseApp = {
-                                val activeDownloads = viewModel.activeDownloadCount(uiState.downloadItems)
-                                if (activeDownloads > 0) {
-                                    viewModel.closeMenuSheet()
-                                    showCloseAppDownloadWarning = true
-                                } else {
-                                    performAppExit()
-                                }
-                            },
+                            onCloseApp = { requestCloseApp() },
                             onDismiss = { viewModel.closeMenuSheet() },
                             modifier = Modifier.zIndex(20f)
                         )

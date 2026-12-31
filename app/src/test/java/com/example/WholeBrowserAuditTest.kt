@@ -311,8 +311,8 @@ class WholeBrowserAuditTest {
         var speedDials = true
         var bookmarks = true
         var recent = true
-        var hideAddress = true
-        var hideToolbar = true
+        var hideAddress = false
+        var hideToolbar = false
 
         renderSettingsSubpage(
             page = SettingsMenuPage.HOME_SCREEN,
@@ -342,8 +342,8 @@ class WholeBrowserAuditTest {
         assertFalse(speedDials)
         assertFalse(bookmarks)
         assertFalse(recent)
-        assertFalse(hideAddress)
-        assertFalse(hideToolbar)
+        assertTrue(hideAddress)
+        assertTrue(hideToolbar)
     }
 
     @Test

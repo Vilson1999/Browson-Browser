@@ -8,6 +8,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -59,6 +61,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -367,38 +370,31 @@ fun BookmarkScreen(
                                 .widthIn(max = contentMaxWidth)
                                 .fillMaxWidth()
                                 .horizontalScroll(rememberScrollState())
-                                .padding(horizontal = 14.dp, vertical = 6.dp),
+                                .padding(horizontal = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                 folders.forEach { folder ->
                     val isAnchor = folder.id == "folder-all" || folder.id == "folder-mobile"
                     val isCheckedForDelete = isFolderSelectionMode && folder.id in selectedFolderIds
                     val isActive = !isFolderSelectionMode && folder.id == selectedFolderId
                     val count = if (folder.id == "folder-all") bookmarks.size else bookmarks.count { it.folderId == folder.id }
-                    val chipContainerColor = when {
-                        isCheckedForDelete -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.85f)
-                        isActive -> MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
-                        else -> MaterialTheme.colorScheme.surface
-                    }
-                    val chipBorderColor = when {
+                    val tabLabelColor = when {
                         isCheckedForDelete -> MaterialTheme.colorScheme.error
-                        isActive -> MaterialTheme.colorScheme.primary
-                        else -> MaterialTheme.colorScheme.outlineVariant
-                    }
-                    val chipLabelColor = when {
-                        isCheckedForDelete -> MaterialTheme.colorScheme.onErrorContainer
                         isActive -> MaterialTheme.colorScheme.primary
                         else -> MaterialTheme.colorScheme.onSurfaceVariant
                     }
-                    Box(
+                    val indicatorColor = when {
+                        isCheckedForDelete -> MaterialTheme.colorScheme.error
+                        isActive -> MaterialTheme.colorScheme.primary
+                        else -> Color.Transparent
+                    }
+                    Column(
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
-                            .height(34.dp)
+                            .height(44.dp)
                             .alpha(if (isFolderSelectionMode && isAnchor) 0.45f else 1f)
-                            .clip(RoundedCornerShape(16.dp))
-                            .bouncyCombinedClickable(
-                                pressedScale = 0.92f,
+                            .combinedClickable(
                                 onClick = {
                                     if (isFolderSelectionMode) {
                                         if (!isAnchor) {
@@ -419,19 +415,19 @@ fun BookmarkScreen(
                                     }
                                 }
                             )
-                            .background(chipContainerColor, RoundedCornerShape(16.dp))
-                            .border(
-                                width = if (isCheckedForDelete || isActive) 1.5.dp else 1.dp,
-                                color = chipBorderColor,
-                                shape = RoundedCornerShape(16.dp)
+                            .background(
+                                if (isCheckedForDelete) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f)
+                                else Color.Transparent
                             )
                             .padding(horizontal = 10.dp)
                             .testTag("folder_chip_${folder.id}"),
-                        contentAlignment = Alignment.Center
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.SpaceBetween
                     ) {
+                        Spacer(modifier = Modifier.height(2.dp))
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             if (isCheckedForDelete) {
                                 Icon(
@@ -443,56 +439,65 @@ fun BookmarkScreen(
                             } else {
                                 Box(
                                     modifier = Modifier
-                                        .size(10.dp)
+                                        .size(8.dp)
                                         .clip(CircleShape)
                                         .background(Color(folder.colorHex))
                                 )
                             }
                             Text(
                                 text = folder.name,
-                                fontSize = 12.sp,
+                                fontSize = 13.sp,
                                 fontWeight = if (isActive || isCheckedForDelete) FontWeight.Bold else FontWeight.Medium,
-                                color = chipLabelColor,
+                                color = tabLabelColor,
                                 maxLines = 1
                             )
-                            Surface(
-                                shape = CircleShape,
-                                color = when {
-                                    isCheckedForDelete -> MaterialTheme.colorScheme.error.copy(alpha = 0.16f)
-                                    isActive -> MaterialTheme.colorScheme.primaryContainer
-                                    else -> MaterialTheme.colorScheme.surfaceVariant
-                                },
-                                modifier = Modifier.size(18.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(
-                                        "$count",
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = when {
-                                            isCheckedForDelete -> MaterialTheme.colorScheme.error
-                                            isActive -> MaterialTheme.colorScheme.primary
-                                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                        }
-                                    )
-                                }
-                            }
+                            Text(
+                                text = "($count)",
+                                fontSize = 11.sp,
+                                fontWeight = if (isActive || isCheckedForDelete) FontWeight.SemiBold else FontWeight.Normal,
+                                color = tabLabelColor.copy(alpha = 0.78f),
+                                maxLines = 1
+                            )
                         }
+                        Box(
+                            modifier = Modifier
+                                .height(2.5.dp)
+                                .width(28.dp)
+                                .background(indicatorColor)
+                        )
                     }
                 }
 
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
-                    modifier = Modifier.height(32.dp).clip(RoundedCornerShape(16.dp)).bouncyClickable { showCreateFolderDialog = true }.testTag("create_folder_chip")
+                Box(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .height(44.dp)
+                        .clickable { showCreateFolderDialog = true }
+                        .padding(horizontal = 10.dp)
+                        .testTag("create_folder_chip"),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Row(modifier = Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Icon(Icons.Filled.CreateNewFolder, contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(16.dp))
-                        Text(stringResource(R.string.bookmark_create_folder), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.secondary)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            Icons.Filled.CreateNewFolder,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            stringResource(R.string.bookmark_create_folder),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
                     }
                 }
                         }
                     }
+                    HorizontalDivider(thickness = 1.dp, color = appTheme.topBarBorder)
 
             if (filteredBookmarks.isEmpty()) {
                 Box(modifier = Modifier.widthIn(max = contentMaxWidth).fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
@@ -527,8 +532,8 @@ fun BookmarkScreen(
                 val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                 LazyColumn(
                     modifier = Modifier.widthIn(max = contentMaxWidth).fillMaxSize().testTag("bookmark_list"),
-                    contentPadding = PaddingValues(start = 12.dp, top = 6.dp, end = 12.dp, bottom = 10.dp + navBottomPadding),
-                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                    contentPadding = PaddingValues(top = 0.dp, bottom = 10.dp + navBottomPadding),
+                    verticalArrangement = Arrangement.spacedBy(0.dp)
                 ) {
                     items(filteredBookmarks, key = { it.id }) { item ->
                         BookmarkRowItem(
@@ -557,6 +562,11 @@ fun BookmarkScreen(
                             onEditClick = { onEditBookmark(item) },
                             onDeleteClick = { onDeleteBookmarks(setOf(item.id)) },
                             onMoveClick = { bookmarkToMove = item }
+                        )
+                        HorizontalDivider(
+                            thickness = 0.5.dp,
+                            color = appTheme.cardBorder.copy(alpha = 0.7f),
+                            modifier = Modifier.padding(start = 58.dp)
                         )
                     }
                 }
@@ -730,79 +740,96 @@ private fun BookmarkRowItem(
     val appTheme = LocalAppTheme.current
     var showItemMenu by remember { mutableStateOf(false) }
 
-    Surface(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .bouncyCombinedClickable(pressedScale = 0.97f, onClick = onItemClick, onLongClick = onLongClick)
+            .background(if (isSelected) appTheme.primary.copy(alpha = 0.10f) else Color.Transparent)
+            .combinedClickable(onClick = onItemClick, onLongClick = onLongClick)
+            .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp)
             .testTag("bookmark_item_${item.id}"),
-        color = if (isSelected) appTheme.primary.copy(alpha = 0.08f) else appTheme.cardBg,
-        shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(if (isSelected) 2.dp else 1.dp, if (isSelected) appTheme.primary else appTheme.cardBorder),
-        tonalElevation = 0.dp,
-        shadowElevation = 0.dp
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 10.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (isSelectionMode) {
-                Checkbox(
-                    checked = isSelected,
-                    onCheckedChange = { onItemClick() },
-                    colors = CheckboxDefaults.colors(checkedColor = appTheme.primary),
-                    modifier = Modifier.padding(end = 6.dp)
-                )
-            } else {
-                WebsiteFaviconBadge(item = item, size = 34.dp)
-                Spacer(modifier = Modifier.width(10.dp))
-            }
+        if (isSelectionMode) {
+            Checkbox(
+                checked = isSelected,
+                onCheckedChange = { onItemClick() },
+                colors = CheckboxDefaults.colors(checkedColor = appTheme.primary),
+                modifier = Modifier.padding(end = 6.dp)
+            )
+        } else {
+            WebsiteFaviconBadge(item = item, size = 34.dp)
+            Spacer(modifier = Modifier.width(12.dp))
+        }
 
-            Column(modifier = Modifier.weight(1f).padding(vertical = 4.dp, horizontal = 2.dp)) {
-                Text(
-                    text = item.title,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 13.sp,
-                    lineHeight = 16.sp,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(modifier = Modifier.height(1.dp))
-                Text(
-                    text = extractDomain(item.url),
-                    fontSize = 11.sp,
-                    lineHeight = 14.sp,
-                    color = MaterialTheme.colorScheme.primary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+        Column(modifier = Modifier.weight(1f).padding(vertical = 2.dp)) {
+            Text(
+                text = item.title,
+                fontWeight = FontWeight.Medium,
+                fontSize = 14.sp,
+                lineHeight = 18.sp,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = extractDomain(item.url),
+                fontSize = 12.sp,
+                lineHeight = 15.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
 
-            if (!isSelectionMode) {
-                Box {
-                    BouncyIconButton(onClick = { showItemMenu = true }, modifier = Modifier.testTag("bookmark_row_menu_${item.id}")) {
-                        Icon(Icons.Filled.MoreVert, contentDescription = "Bookmark Options", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                    }
-                    DropdownMenu(expanded = showItemMenu, onDismissRequest = { showItemMenu = false }) {
-                        BouncyDropdownMenuItem(
-                            text = { Text(stringResource(R.string.bookmark_copy_link)) },
-                            leadingIcon = { Icon(Icons.Filled.ContentCopy, null, Modifier.size(18.dp)) },
-                            onClick = {
-                                showItemMenu = false
-                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                clipboard?.setPrimaryClip(ClipData.newPlainText("Bookmark URL", item.url))
-                                AppNotificationBus.show(context.getString(R.string.history_link_copied))
-                            }
-                        )
-                        BouncyDropdownMenuItem(text = { Text("Send") }, leadingIcon = { Icon(Icons.Filled.Share, null, Modifier.size(18.dp)) }, onClick = { showItemMenu = false; onSendClick() })
-                        BouncyDropdownMenuItem(text = { Text("Add to Home") }, leadingIcon = { Icon(Icons.Filled.Home, null, Modifier.size(18.dp)) }, onClick = { showItemMenu = false; onAddToSpeedDial() })
-                        BouncyDropdownMenuItem(text = { Text("Move to Folder") }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.DriveFileMove, null, Modifier.size(18.dp)) }, onClick = { showItemMenu = false; onMoveClick() })
-                        BouncyDropdownMenuItem(text = { Text("Edit") }, leadingIcon = { Icon(Icons.Filled.Edit, null, Modifier.size(18.dp)) }, onClick = { showItemMenu = false; onEditClick() })
-                        BouncyDropdownMenuItem(text = { Text("Delete", color = MaterialTheme.colorScheme.error) }, leadingIcon = { Icon(Icons.Filled.Delete, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp)) }, onClick = { showItemMenu = false; onDeleteClick() })
-                    }
+        if (!isSelectionMode) {
+            Box {
+                androidx.compose.material3.IconButton(
+                    onClick = { showItemMenu = true },
+                    modifier = Modifier.testTag("bookmark_row_menu_${item.id}")
+                ) {
+                    Icon(
+                        Icons.Filled.MoreVert,
+                        contentDescription = "Bookmark Options",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                DropdownMenu(expanded = showItemMenu, onDismissRequest = { showItemMenu = false }) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.bookmark_copy_link)) },
+                        leadingIcon = { Icon(Icons.Filled.ContentCopy, null, Modifier.size(18.dp)) },
+                        onClick = {
+                            showItemMenu = false
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            clipboard?.setPrimaryClip(ClipData.newPlainText("Bookmark URL", item.url))
+                            AppNotificationBus.show(context.getString(R.string.history_link_copied))
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Send") },
+                        leadingIcon = { Icon(Icons.Filled.Share, null, Modifier.size(18.dp)) },
+                        onClick = { showItemMenu = false; onSendClick() }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Add to Home") },
+                        leadingIcon = { Icon(Icons.Filled.Home, null, Modifier.size(18.dp)) },
+                        onClick = { showItemMenu = false; onAddToSpeedDial() }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Move to Folder") },
+                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.DriveFileMove, null, Modifier.size(18.dp)) },
+                        onClick = { showItemMenu = false; onMoveClick() }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Edit") },
+                        leadingIcon = { Icon(Icons.Filled.Edit, null, Modifier.size(18.dp)) },
+                        onClick = { showItemMenu = false; onEditClick() }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
+                        leadingIcon = { Icon(Icons.Filled.Delete, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp)) },
+                        onClick = { showItemMenu = false; onDeleteClick() }
+                    )
                 }
             }
         }

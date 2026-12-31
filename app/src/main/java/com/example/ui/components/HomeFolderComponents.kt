@@ -725,6 +725,7 @@ internal fun HomeFolderTile(
     dragState: HomeGridDragState,
     onOpenFolder: () -> Unit,
     onUngroupFolder: () -> Unit,
+    onRemoveFolder: (() -> Unit)? = null,
     onDropAction: (sourceId: String, targetId: String, zone: DragHoverZone) -> Unit = { _, _, _ -> },
     onDragActiveChange: (Boolean) -> Unit = {},
     tileTagPrefix: String,
@@ -880,7 +881,7 @@ internal fun HomeFolderTile(
                             Icon(
                                 Icons.Filled.Close,
                                 contentDescription = "Ungroup folder",
-                                tint = MaterialTheme.colorScheme.error,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(16.dp)
                             )
                         },
@@ -891,6 +892,32 @@ internal fun HomeFolderTile(
                         },
                         modifier = Modifier.testTag("folder_menu_ungroup")
                     )
+                    if (onRemoveFolder != null) {
+                        BouncyDropdownMenuItem(
+                            text = {
+                                Text(
+                                    stringResource(R.string.action_remove),
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Filled.Delete,
+                                    contentDescription = "Remove folder",
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            contentPadding = HomeContextMenuItemPadding,
+                            onClick = {
+                                showFolderMenu = false
+                                onRemoveFolder()
+                            },
+                            modifier = Modifier.testTag("folder_menu_remove")
+                        )
+                    }
                 }
             }
 

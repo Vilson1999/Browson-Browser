@@ -147,6 +147,7 @@ class SearchSuggestionService(
 
         private val defaultClient: OkHttpClient by lazy {
             OkHttpClient.Builder()
+                .dns(com.example.network.WebViewDnsResolver.okHttpDns)
                 .connectTimeout(4, TimeUnit.SECONDS)
                 .readTimeout(4, TimeUnit.SECONDS)
                 .callTimeout(5, TimeUnit.SECONDS)

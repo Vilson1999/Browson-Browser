@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.MutableContextWrapper
+import android.view.inputmethod.InputMethodManager
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
@@ -170,6 +171,8 @@ fun BrowserScreen(
     onWebCommandHandledWithId: ((Long) -> Unit)? = null,
     defaultSearchEngine: String = "Google",
     desktopMode: Boolean = false,
+    viewMode: com.example.model.BrowserViewMode =
+        if (desktopMode) com.example.model.BrowserViewMode.DESKTOP else com.example.model.BrowserViewMode.MOBILE,
     javaScriptEnabled: Boolean = true,
     blockThirdPartyCookies: Boolean = false,
     adBlockEnabled: Boolean = true,
@@ -209,8 +212,9 @@ fun BrowserScreen(
     onFindInPageHandled: () -> Unit = {},
     clearCacheTrigger: Int = 0,
     clearDataEvent: Pair<Int, ClearDataSelection>? = null,
-    hideAddressBarOnScroll: Boolean = true,
-    hideToolbarOnScroll: Boolean = true,
+    hideAddressBarOnScroll: Boolean = false,
+    hideToolbarOnScroll: Boolean = false,
+    addressBarPosition: com.example.model.AddressBarPosition = com.example.model.AddressBarPosition.TOP,
     areBarsVisible: Boolean = true,
     onBarsVisibilityChange: (Boolean) -> Unit = {},
     adsBlockedCount: Int = 0,
@@ -333,7 +337,12 @@ fun BrowserScreen(
     val activeSiteRule = remember(currentDisplayUrl, siteRulesVersion) {
         SiteSettingsStore.getRule(currentDisplayUrl)
     }
-    val effectiveDesktopMode = activeSiteRule?.desktopMode ?: desktopMode
+    val effectiveViewMode = when (activeSiteRule?.desktopMode) {
+        true -> com.example.model.BrowserViewMode.DESKTOP
+        false -> com.example.model.BrowserViewMode.MOBILE
+        null -> viewMode
+    }
+    val effectiveDesktopMode = effectiveViewMode == com.example.model.BrowserViewMode.DESKTOP
     val effectiveJavaScriptEnabled = activeSiteRule?.javaScriptEnabled ?: javaScriptEnabled
     val effectiveWebZoomPercent = activeSiteRule?.zoomPercent ?: webZoomPercent
     val effectiveAdBlockEnabled = activeSiteRule?.adBlockEnabled ?: adBlockEnabled
@@ -391,6 +400,9 @@ fun BrowserScreen(
     var lastRendererCrashRecoveryMs by remember(effectiveTabKey) { mutableLongStateOf(0L) }
     var rendererCrashMessage by remember(effectiveTabKey) { mutableStateOf<String?>(null) }
     var rendererCrashRestoreScrollY by remember(effectiveTabKey) { mutableIntStateOf(0) }
+    var isRendererUnresponsive by remember(effectiveTabKey) { mutableStateOf(initialSession?.isRendererUnresponsive == true) }
+    var pendingUnresponsiveRenderer by remember(effectiveTabKey) { mutableStateOf<androidx.webkit.WebViewRenderProcess?>(initialSession?.pendingUnresponsiveRenderer) }
+    val latestOnWebZoomChange by rememberUpdatedState(onWebZoomChange)
     var pageTitle by remember(effectiveTabKey) { mutableStateOf(initialTitle) }
     var progress by remember(effectiveTabKey) { mutableFloatStateOf(initialSession?.progress ?: 0f) }
     var isLoading by remember(effectiveTabKey) { mutableStateOf(initialSession?.isLoading ?: true) }
@@ -485,7 +497,54 @@ fun BrowserScreen(
     var pullRefreshOffsetPx by remember(effectiveTabKey) { mutableFloatStateOf(0f) }
     var isPullRefreshing by remember(effectiveTabKey) { mutableStateOf(false) }
     var autofillSuggestions by remember(effectiveTabKey) { mutableStateOf<List<SavedLoginEntry>>(emptyList()) }
+    var availableAutofillLogins by remember(effectiveTabKey) { mutableStateOf<List<SavedLoginEntry>>(emptyList()) }
+    var autofillBarVisible by remember(effectiveTabKey) { mutableStateOf(false) }
     var autofillBarDismissed by remember(effectiveTabKey) { mutableStateOf(false) }
+
+    fun syncAutofillJsState(
+        hasAutofill: Boolean,
+        barVisible: Boolean,
+        dismissed: Boolean,
+        targetWv: WebView? = webViewInstance
+    ) {
+        if (targetWv == null || activeSession?.isDestroyed == true) return
+        runCatching {
+            targetWv.evaluateJavascript(
+                WebLoginScripts.buildAutofillStateSyncJs(
+                    hasAutofill = hasAutofill,
+                    barVisible = barVisible,
+                    dismissed = dismissed
+                ),
+                null
+            )
+        }
+    }
+
+    fun showSoftKeyboardForWebView(targetWv: WebView?) {
+        if (targetWv == null || activeSession?.isDestroyed == true) return
+        runCatching {
+            targetWv.requestFocus()
+            val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            targetWv.post {
+                if (activeSession?.isDestroyed != true) {
+                    runCatching {
+                        imm?.showSoftInput(targetWv, InputMethodManager.SHOW_IMPLICIT)
+                    }
+                }
+            }
+        }
+    }
+
+    fun hideSoftKeyboardForWebView(targetWv: WebView?) {
+        if (targetWv == null) return
+        runCatching {
+            val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            targetWv.windowToken?.let { token ->
+                imm?.hideSoftInputFromWindow(token, 0)
+            }
+            keyboardController?.hide()
+        }
+    }
     var blockedPopupNotice by remember(effectiveTabKey) { mutableStateOf<BlockedPopupNotice?>(null) }
     var blockedPopupNoticeSeq by remember { mutableLongStateOf(0L) }
 
@@ -910,6 +969,7 @@ fun BrowserScreen(
 
     val runtimeConfig = WebViewRuntimeConfig(
         isDesktopSite = effectiveDesktopMode,
+        viewMode = effectiveViewMode,
         isDarkWeb = effectiveWebIsDark,
         textZoomPercent = textZoomPercent,
         javaScriptEnabled = effectiveJavaScriptEnabled,
@@ -922,7 +982,9 @@ fun BrowserScreen(
         textWrapEnabled = textWrapEnabled,
         httpsOnlyMode = httpsOnlyMode,
         allowFileAccess = isLocalOfflineArchive,
-        allowContentAccess = isContentSchemeUrl
+        allowContentAccess = isContentSchemeUrl,
+        isForegroundTab = isScreenActive,
+        pullToRefreshEnabled = pullToRefreshEnabled
     )
     val shouldBlockPopups = effectiveAdBlockEnabled || popupBlockerEnabled
     val isVideoFullscreenActive = customFullscreenView != null || domVideoFullscreen
@@ -963,6 +1025,7 @@ fun BrowserScreen(
         textWrapEnabled = textWrapEnabled,
         hideAddressBarOnScroll = hideAddressBarOnScroll,
         hideToolbarOnScroll = hideToolbarOnScroll,
+        floatingAddressBarEnabled = appTheme.usesFloatingAddressBar,
         areBarsVisible = areBarsVisible,
         smartCacheEnabled = smartCacheEnabled,
         siteThemeColorBarEnabled = siteThemeColorBarEnabled,
@@ -1002,6 +1065,13 @@ fun BrowserScreen(
     val topBarScrollAnim = remember { Animatable(if (!hideAddressBarOnScroll || areBarsVisible) 1f else 0f) }
     var isFingerDraggingTopBar by remember { mutableStateOf(false) }
     var frozenTopPaddingDuringDrag by remember { mutableStateOf<Boolean?>(null) }
+
+    val isFloatingPillOverWeb = appTheme.usesFloatingAddressBar && !effectiveFullscreen
+    val isFloatingPillAtBottom = isFloatingPillOverWeb && addressBarPosition == com.example.model.AddressBarPosition.BOTTOM
+    var floatingPillVisible by remember { mutableStateOf(true) }
+    var floatingPillInteractionSeq by remember { mutableLongStateOf(0L) }
+    val floatingPillVisibilityAnim = remember { Animatable(1f) }
+    val latestIsFloatingPillOverWeb by rememberUpdatedState(isFloatingPillOverWeb)
 
     val persistentCallbacks = remember(pool) {
         object : TabWebViewPersistentCallbacks {
@@ -1201,6 +1271,14 @@ fun BrowserScreen(
                 latestOnBarsVisibilityChange(targetVisible)
             }
 
+            override fun onFloatingAddressBarScroll(scrollDy: Int, scrollY: Int) {
+                if (!latestIsFloatingPillOverWeb) return
+                if (shouldShowFloatingAddressBarOnScroll(scrollDy)) {
+                    floatingPillVisible = true
+                    floatingPillInteractionSeq++
+                }
+            }
+
             override fun onTabScrollYChanged(tabId: String, scrollY: Int) {
                 latestOnTabScrollYChanged(tabId, scrollY)
             }
@@ -1233,9 +1311,13 @@ fun BrowserScreen(
                 blockedSecurityTarget = activeSession?.blockedSecurityTarget
                 isLoading = true
                 pageError = null
+                isRendererUnresponsive = false
+                pendingUnresponsiveRenderer = null
                 pendingJsDialog = null
                 pendingHttpAuth = null
                 autofillSuggestions = emptyList()
+                availableAutofillLogins = emptyList()
+                autofillBarVisible = false
                 autofillBarDismissed = false
                 domVideoFullscreen = false
                 if (hostChanged) {
@@ -1373,10 +1455,66 @@ fun BrowserScreen(
 
             override fun onAutofillSuggestionsUi(logins: List<SavedLoginEntry>) {
                 autofillSuggestions = logins
+                autofillBarVisible = logins.isNotEmpty()
             }
 
             override fun onAutofillBarDismissedUi(dismissed: Boolean) {
                 autofillBarDismissed = dismissed
+                if (dismissed) {
+                    autofillBarVisible = false
+                }
+            }
+
+            override fun onHasAutofillForSiteUi(logins: List<SavedLoginEntry>) {
+                availableAutofillLogins = logins
+                if (logins.isEmpty()) {
+                    autofillSuggestions = emptyList()
+                    autofillBarVisible = false
+                }
+            }
+
+            override fun onLoginFieldTappedUi(originUrl: String, isPassword: Boolean, allowKeyboard: Boolean) {
+                val wv = webViewInstance
+                if (isIncognitoMode || !latestSaveLoginDetails) {
+                    autofillBarVisible = false
+                    autofillSuggestions = emptyList()
+                    showSoftKeyboardForWebView(wv)
+                    return
+                }
+                val urlToCheck = originUrl.ifBlank { currentDisplayUrl }
+                val matching = latestSavedLoginsForSite(urlToCheck)
+                availableAutofillLogins = matching
+                if (!allowKeyboard && !autofillBarDismissed && matching.isNotEmpty()) {
+                    autofillSuggestions = matching
+                    autofillBarVisible = true
+                    syncAutofillJsState(
+                        hasAutofill = true,
+                        barVisible = true,
+                        dismissed = false,
+                        targetWv = wv
+                    )
+                    hideSoftKeyboardForWebView(wv)
+                } else {
+                    autofillBarVisible = false
+                    autofillSuggestions = emptyList()
+                    if (matching.isNotEmpty()) {
+                        autofillBarDismissed = true
+                        syncAutofillJsState(
+                            hasAutofill = true,
+                            barVisible = false,
+                            dismissed = true,
+                            targetWv = wv
+                        )
+                    } else {
+                        syncAutofillJsState(
+                            hasAutofill = false,
+                            barVisible = false,
+                            dismissed = false,
+                            targetWv = wv
+                        )
+                    }
+                    showSoftKeyboardForWebView(wv)
+                }
             }
 
             override fun showBlockedPopupNoticeUi(
@@ -1493,12 +1631,28 @@ fun BrowserScreen(
             override fun onRenderProcessFatalUi(view: WebView?, session: TabWebViewSession, msg: String) {
                 val lastScroll = (view?.scrollY ?: session.lastReportedScrollY).coerceAtLeast(latestSavedScrollY)
                 rendererCrashRestoreScrollY = lastScroll
+                isRendererUnresponsive = false
+                pendingUnresponsiveRenderer = null
                 if (webViewInstance === view) webViewInstance = null
                 if (activeSession === session) activeSession = null
                 isLoading = false
                 hasPageCommitted = true
                 pageError = null
                 rendererCrashMessage = msg
+            }
+
+            override fun onRenderProcessUnresponsiveUi(
+                view: WebView?,
+                session: TabWebViewSession,
+                renderer: androidx.webkit.WebViewRenderProcess?
+            ) {
+                isRendererUnresponsive = true
+                pendingUnresponsiveRenderer = renderer
+            }
+
+            override fun onRenderProcessResponsiveUi(view: WebView?, session: TabWebViewSession) {
+                isRendererUnresponsive = false
+                pendingUnresponsiveRenderer = null
             }
 
             override fun onNotifyDownloadFallback(message: String) {
@@ -1668,7 +1822,7 @@ fun BrowserScreen(
             pendingHttpAuth = null
             activeSession?.pendingHttpAuthHandler = null
             customFullscreenView?.let {
-                customViewCallback?.onCustomViewHidden()
+                runCatching { customViewCallback?.onCustomViewHidden() }
             }
             customFullscreenView = null
             customViewCallback = null
@@ -1735,6 +1889,8 @@ fun BrowserScreen(
             blockedPopupNotice = null
             pageError = null
             rendererCrashMessage = null
+            isRendererUnresponsive = false
+            pendingUnresponsiveRenderer = null
             progress = 0f
             isLoading = true
             hasPageCommitted = false
@@ -1894,13 +2050,15 @@ fun BrowserScreen(
         }
     }
 
-    LaunchedEffect(effectiveDesktopMode, activeSession) {
+    LaunchedEffect(effectiveViewMode, activeSession) {
         val session = activeSession?.takeIf { !it.isDestroyed } ?: return@LaunchedEffect
         val wv = webViewInstance
-        if (session.lastDesktopMode != effectiveDesktopMode) {
-            session.lastDesktopMode = effectiveDesktopMode
+        val effectiveDesktop = effectiveViewMode == com.example.model.BrowserViewMode.DESKTOP
+        if (session.lastViewMode != effectiveViewMode || session.lastDesktopMode != effectiveDesktop) {
+            session.lastViewMode = effectiveViewMode
+            session.lastDesktopMode = effectiveDesktop
             if (wv != null && currentDisplayUrl.isNotBlank()) {
-                val rewritten = if (effectiveDesktopMode) {
+                val rewritten = if (effectiveDesktop) {
                     SystemWebViewEngine.resolveDesktopUrlIfMobileSubdomain(currentDisplayUrl)
                 } else {
                     null
@@ -1935,6 +2093,19 @@ fun BrowserScreen(
                 "reload" -> {
                     pageError = null
                     reloadOrLoadCurrent(wv, session)
+                }
+                "hard_reload" -> {
+                    pageError = null
+                    if (wv != null && session != null) {
+                        session.clearBackForwardPending()
+                        wv.clearCache(false)
+                        wv.reload()
+                    }
+                }
+                "stop" -> {
+                    wv?.stopLoading()
+                    isLoading = false
+                    hasPageCommitted = true
                 }
                 "print" -> wv?.let { view ->
                     SystemWebViewEngine.printOrSaveAsPdf(context, view, pageTitle)
@@ -1978,13 +2149,27 @@ fun BrowserScreen(
                     if (isZapperActive) stopZapperMode() else startZapperMode()
                 }
                 "scroll_to_top" -> {
-                    if (appTheme.isAnimationEnabled && wv != null) {
-                        wv.evaluateJavascript("window.scrollTo({top:0,behavior:'smooth'})", null)
-                    } else {
-                        wv?.scrollTo(0, 0)
-                    }
+                    (wv as? BackgroundCapableWebView)?.safeScrollToEdge(top = true, smooth = appTheme.isAnimationEnabled)
+                        ?: if (appTheme.isAnimationEnabled && wv != null) {
+                            wv.evaluateJavascript("window.scrollTo({top:0,behavior:'smooth'})", null)
+                        } else {
+                            wv?.scrollTo(0, 0)
+                        }
                     onBarsVisibilityChange(true)
                 }
+                "scroll_to_bottom" -> {
+                    (wv as? BackgroundCapableWebView)?.safeScrollToEdge(top = false, smooth = appTheme.isAnimationEnabled)
+                        ?: wv?.pageDown(true)
+                }
+                "page_up" -> {
+                    (wv as? BackgroundCapableWebView)?.safeScrollByPage(down = false) ?: wv?.pageUp(false)
+                }
+                "page_down" -> {
+                    (wv as? BackgroundCapableWebView)?.safeScrollByPage(down = true) ?: wv?.pageDown(false)
+                }
+                "zoom_in" -> latestOnWebZoomChange((latestWebZoomPercent + 10).coerceIn(70, 150))
+                "zoom_out" -> latestOnWebZoomChange((latestWebZoomPercent - 10).coerceIn(70, 150))
+                "zoom_reset" -> latestOnWebZoomChange(100)
                 "media_toggle_play" -> {
                     wv?.evaluateJavascript(SystemWebViewEngine.buildTogglePlayPauseMediaJs(), null)
                 }
@@ -2145,6 +2330,22 @@ fun BrowserScreen(
                 null
             )
         }
+        val matchingForSite = if (loginCaptureEnabled && currentDisplayUrl.isNotBlank()) {
+            latestSavedLoginsForSite(currentDisplayUrl)
+        } else {
+            emptyList()
+        }
+        availableAutofillLogins = matchingForSite
+        if (matchingForSite.isEmpty()) {
+            autofillSuggestions = emptyList()
+            autofillBarVisible = false
+        }
+        syncAutofillJsState(
+            hasAutofill = matchingForSite.isNotEmpty(),
+            barVisible = autofillBarVisible && matchingForSite.isNotEmpty(),
+            dismissed = autofillBarDismissed,
+            targetWv = wv
+        )
     }
 
     var lastAppliedSiteRulesVersion by remember(effectiveTabKey) { mutableIntStateOf(siteRulesVersion) }
@@ -2176,7 +2377,7 @@ fun BrowserScreen(
         when {
             isVideoFullscreenActive -> {
                 if (customFullscreenView != null) {
-                    customViewCallback?.onCustomViewHidden()
+                    runCatching { customViewCallback?.onCustomViewHidden() }
                     customFullscreenView = null
                     customViewCallback = null
                 }
@@ -2198,6 +2399,7 @@ fun BrowserScreen(
             }
             showFindInPage -> {
                 showFindInPage = false
+                findQuery = ""
                 findActiveMatchOrdinal = 0
                 findTotalMatches = 0
                 webViewInstance?.clearMatches()
@@ -2263,8 +2465,68 @@ fun BrowserScreen(
     } else {
         appTheme.primary
     }
-    val showTopAddressBar = !effectiveFullscreen && (!hideAddressBarOnScroll || areBarsVisible || isEditingUrl || showFindInPage || showZoomBar)
-    val pinTopBarImmediately = isEditingUrl || showFindInPage || showZoomBar
+    val showTopAddressBar = !effectiveFullscreen && when {
+        isFloatingPillOverWeb -> floatingPillVisible || isEditingUrl || showMenu || showFindInPage || showZoomBar
+        else -> !hideAddressBarOnScroll || areBarsVisible || isEditingUrl || showFindInPage || showZoomBar
+    }
+    val pinTopBarImmediately = isEditingUrl || showFindInPage || showZoomBar || (isFloatingPillOverWeb && showMenu)
+    LaunchedEffect(
+        isFloatingPillOverWeb,
+        effectiveTabKey,
+        currentDisplayUrl,
+        addressBarPosition
+    ) {
+        if (isFloatingPillOverWeb) {
+            floatingPillVisible = true
+            floatingPillInteractionSeq++
+        } else {
+            floatingPillVisible = true
+        }
+    }
+    LaunchedEffect(
+        floatingPillInteractionSeq,
+        isFloatingPillOverWeb,
+        isScreenActive,
+        isEditingUrl,
+        showMenu,
+        showFindInPage,
+        showZoomBar
+    ) {
+        if (!isFloatingPillOverWeb || !isScreenActive) return@LaunchedEffect
+        if (isEditingUrl || showMenu || showFindInPage || showZoomBar) {
+            floatingPillVisible = true
+            return@LaunchedEffect
+        }
+        floatingPillVisible = true
+        delay(FLOATING_ADDRESS_BAR_AUTO_HIDE_MS)
+        floatingPillVisible = false
+    }
+    LaunchedEffect(
+        isFloatingPillOverWeb,
+        floatingPillVisible,
+        pinTopBarImmediately,
+        appTheme.isAnimationEnabled
+    ) {
+        if (!isFloatingPillOverWeb) {
+            floatingPillVisibilityAnim.snapTo(1f)
+            return@LaunchedEffect
+        }
+        val target = if (floatingPillVisible || pinTopBarImmediately) 1f else 0f
+        if (!appTheme.isAnimationEnabled || pinTopBarImmediately) {
+            floatingPillVisibilityAnim.snapTo(target)
+        } else if (floatingPillVisibilityAnim.value != target) {
+            floatingPillVisibilityAnim.animateTo(
+                targetValue = target,
+                animationSpec = tween(
+                    durationMillis = appTheme.scaledDuration(
+                        baseMs = if (target > 0.5f) SCROLL_BAR_SHOW_ANIMATION_MS else SCROLL_BAR_HIDE_ANIMATION_MS,
+                        minMs = 16
+                    ),
+                    easing = ScrollBarVisibilityEasing
+                )
+            )
+        }
+    }
     val topBarAnimDurationMs = appTheme.scaledDuration(
         baseMs = if (showTopAddressBar) SCROLL_BAR_SHOW_ANIMATION_MS else SCROLL_BAR_HIDE_ANIMATION_MS,
         minMs = 16
@@ -2372,6 +2634,7 @@ fun BrowserScreen(
     }
     val webViewTopPaddingPx = when {
         effectiveFullscreen -> 0
+        isFloatingPillOverWeb -> 0
         !hideAddressBarOnScroll -> topHeaderHeightPx
         isFingerDraggingTopBar && frozenTopPaddingDuringDrag != null ->
             if (frozenTopPaddingDuringDrag == true) topHeaderHeightPx else 0
@@ -2396,7 +2659,7 @@ fun BrowserScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(if (isVideoFullscreenActive) Color.Black else appTheme.background)
+            .background(if (isVideoFullscreenActive) Color.Black else Color.Transparent)
             .onGloballyPositioned { screenRootCoords = it }
             .pointerInput(showZoomBar, isEditingUrl) {
                 if (showZoomBar || isEditingUrl) {
@@ -2431,9 +2694,13 @@ fun BrowserScreen(
             }
     ) {
         if (!isVideoFullscreenActive && showStatusBarSpacer) {
-            val targetStatusBarBg = if (appTheme.usesFloatingAddressBar) pillBackdropBg else barBg
+            val targetStatusBarBg = when {
+                isFloatingPillOverWeb -> Color.Transparent
+                appTheme.usesFloatingAddressBar -> pillBackdropBg
+                else -> barBg
+            }
             val morphStatus = chromeMorphProgress.coerceIn(0f, 1f)
-            val statusBarSpacerBg = if (morphStatus >= 0.999f) {
+            val statusBarSpacerBg = if (morphStatus >= 0.999f || isFloatingPillOverWeb) {
                 targetStatusBarBg
             } else {
                 androidx.compose.ui.graphics.lerp(appTheme.background, targetStatusBarBg, morphStatus)
@@ -2447,22 +2714,65 @@ fun BrowserScreen(
             )
         }
 
+        val currentBottomOverlayDpForPill = if (isVideoFullscreenActive) {
+            0.dp
+        } else {
+            with(density) { bottomOverlayHeightPx.coerceAtLeast(0).toDp() }
+        }
+        val imeBottomForPillDp = with(density) { WindowInsets.ime.getBottom(density).toDp() }
+        val bottomPillAnchorDp = if (isEditingUrl) {
+            maxOf(
+                currentBottomOverlayDpForPill,
+                (imeBottomForPillDp - parentBottomInsetDp).coerceAtLeast(0.dp)
+            )
+        } else {
+            currentBottomOverlayDpForPill
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
                 .clipToBounds()
-                .background(if (isVideoFullscreenActive) Color.Black else appTheme.background)
+                .background(if (isVideoFullscreenActive) Color.Black else Color.Transparent)
         ) {
             if (!effectiveFullscreen) {
-                val isTopBarInteractive by remember(showTopAddressBar, topBarVisibilityProvider) {
-                    derivedStateOf { showTopAddressBar || topBarVisibilityProvider() > 0.01f }
+                val isTopBarInteractive by remember(
+                    showTopAddressBar,
+                    isFloatingPillOverWeb,
+                    floatingPillVisibilityAnim,
+                    topBarVisibilityProvider
+                ) {
+                    derivedStateOf {
+                        if (isFloatingPillOverWeb) {
+                            showTopAddressBar || floatingPillVisibilityAnim.value > 0.01f
+                        } else {
+                            showTopAddressBar || topBarVisibilityProvider() > 0.01f
+                        }
+                    }
                 }
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .align(Alignment.TopCenter)
+                        .align(if (isFloatingPillAtBottom) Alignment.BottomCenter else Alignment.TopCenter)
+                        .padding(
+                            top = if (isFloatingPillOverWeb && !isFloatingPillAtBottom) 6.dp else 0.dp,
+                            bottom = if (isFloatingPillAtBottom) bottomPillAnchorDp + 8.dp else 0.dp
+                        )
                         .zIndex(10f)
+                        .testTag(if (isFloatingPillAtBottom) "floating_address_bar_bottom_host" else "floating_address_bar_top_host")
+                        .pointerInput(isFloatingPillOverWeb) {
+                            if (isFloatingPillOverWeb) {
+                                awaitPointerEventScope {
+                                    while (true) {
+                                        val ev = awaitPointerEvent(PointerEventPass.Initial)
+                                        if (ev.changes.any { it.pressed }) {
+                                            floatingPillInteractionSeq++
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         .onSizeChanged { size ->
                             if (size.height > 0) {
                                 topHeaderHeightPx = size.height
@@ -2474,12 +2784,18 @@ fun BrowserScreen(
                         .graphicsLayer {
                             val visibility = when {
                                 effectiveFullscreen -> 0f
+                                isFloatingPillOverWeb -> if (pinTopBarImmediately) 1f else floatingPillVisibilityAnim.value.coerceIn(0f, 1f)
                                 !hideAddressBarOnScroll -> 1f
                                 pinTopBarImmediately && showTopAddressBar -> 1f
                                 else -> topBarVisibilityProvider().coerceIn(0f, 1f)
                             }
-                            translationY = -topHeaderHeightPx.toFloat() * (1f - visibility)
-                            alpha = if (isTopBarInteractive && visibility > 0.01f) 1f else 0f
+                            val hiddenOffset = topHeaderHeightPx.toFloat() + if (isFloatingPillOverWeb) 24f * density.density else 0f
+                            translationY = if (isFloatingPillAtBottom) {
+                                hiddenOffset * (1f - visibility)
+                            } else {
+                                -hiddenOffset * (1f - visibility)
+                            }
+                            alpha = if (isTopBarInteractive && visibility > 0.01f) visibility else 0f
                         }
                         .then(if (!isTopBarInteractive) Modifier.clearAndSetSemantics { } else Modifier)
                 ) {
@@ -2500,6 +2816,7 @@ fun BrowserScreen(
                         isLightSiteBar = isLightSiteBar,
                         barBg = barBg,
                         outerPillBg = pillBackdropBg,
+                        floatingOverWeb = isFloatingPillOverWeb,
                         loadingProgressProvider = { progress },
                         chromeMorphProgress = chromeMorphProgress,
                         barPrimaryContentColor = barPrimaryContentColor,
@@ -2702,7 +3019,7 @@ fun BrowserScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
-                            translationY = if (!effectiveFullscreen && hideAddressBarOnScroll) {
+                            translationY = if (!effectiveFullscreen && !isFloatingPillOverWeb && hideAddressBarOnScroll) {
                                 val barBottomPx = topHeaderHeightPx.toFloat() * topBarVisibilityProvider().coerceIn(0f, 1f)
                                 barBottomPx - webViewTopPaddingPx.toFloat()
                             } else {
@@ -2768,6 +3085,116 @@ fun BrowserScreen(
                         session.lastAppliedBgArgb = webViewBgArgb
                         if (session.lastDesktopMode == null) {
                             session.lastDesktopMode = desktopMode
+                        }
+                        if (session.lastViewMode == null) {
+                            session.lastViewMode = effectiveViewMode
+                        }
+                        (this as? BackgroundCapableWebView)?.onBrowserKeyShortcut = { keyEvent ->
+                            val ctrlOrMeta = keyEvent.isCtrlPressed || keyEvent.isMetaPressed
+                            val alt = keyEvent.isAltPressed
+                            when (keyEvent.keyCode) {
+                                android.view.KeyEvent.KEYCODE_R -> if (ctrlOrMeta) {
+                                    pageError = null
+                                    if (keyEvent.isShiftPressed) {
+                                        session.clearBackForwardPending()
+                                        clearCache(false)
+                                        reload()
+                                    } else {
+                                        reloadOrLoadCurrent(this, session)
+                                    }
+                                    true
+                                } else {
+                                    false
+                                }
+                                android.view.KeyEvent.KEYCODE_REFRESH -> {
+                                    pageError = null
+                                    reloadOrLoadCurrent(this, session)
+                                    true
+                                }
+                                android.view.KeyEvent.KEYCODE_F -> if (ctrlOrMeta) {
+                                    showFindInPage = true
+                                    true
+                                } else {
+                                    false
+                                }
+                                android.view.KeyEvent.KEYCODE_L -> if (ctrlOrMeta) {
+                                    editedUrlText = currentDisplayUrl
+                                    isEditingUrl = true
+                                    true
+                                } else {
+                                    false
+                                }
+                                android.view.KeyEvent.KEYCODE_PLUS,
+                                android.view.KeyEvent.KEYCODE_EQUALS,
+                                android.view.KeyEvent.KEYCODE_NUMPAD_ADD -> if (ctrlOrMeta) {
+                                    latestOnWebZoomChange((latestWebZoomPercent + 10).coerceIn(70, 150))
+                                    showZoomBar = true
+                                    true
+                                } else {
+                                    false
+                                }
+                                android.view.KeyEvent.KEYCODE_MINUS,
+                                android.view.KeyEvent.KEYCODE_NUMPAD_SUBTRACT -> if (ctrlOrMeta) {
+                                    latestOnWebZoomChange((latestWebZoomPercent - 10).coerceIn(70, 150))
+                                    showZoomBar = true
+                                    true
+                                } else {
+                                    false
+                                }
+                                android.view.KeyEvent.KEYCODE_0,
+                                android.view.KeyEvent.KEYCODE_NUMPAD_0 -> if (ctrlOrMeta) {
+                                    latestOnWebZoomChange(100)
+                                    showZoomBar = true
+                                    true
+                                } else {
+                                    false
+                                }
+                                android.view.KeyEvent.KEYCODE_FORWARD -> {
+                                    if (canGoForward()) {
+                                        prepareSmartBackForward(this, session, +1)
+                                        goForward()
+                                        true
+                                    } else {
+                                        false
+                                    }
+                                }
+                                android.view.KeyEvent.KEYCODE_DPAD_LEFT -> if (alt && canGoBack()) {
+                                    prepareSmartBackForward(this, session, -1)
+                                    goBack()
+                                    true
+                                } else {
+                                    false
+                                }
+                                android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> if (alt && canGoForward()) {
+                                    prepareSmartBackForward(this, session, +1)
+                                    goForward()
+                                    true
+                                } else {
+                                    false
+                                }
+                                android.view.KeyEvent.KEYCODE_ESCAPE -> when {
+                                    isLoading -> {
+                                        stopLoading()
+                                        isLoading = false
+                                        hasPageCommitted = true
+                                        true
+                                    }
+                                    showFindInPage -> {
+                                        showFindInPage = false
+                                        findQuery = ""
+                                        findActiveMatchOrdinal = 0
+                                        findTotalMatches = 0
+                                        clearMatches()
+                                        true
+                                    }
+                                    showZoomBar -> {
+                                        showZoomBar = false
+                                        true
+                                    }
+                                    else -> false
+                                }
+                                else -> false
+                            }
                         }
                         WebViewSessionBinder.bindSession(
                             session = session,
@@ -2844,6 +3271,7 @@ fun BrowserScreen(
                             session.lastAttemptedNavId = tabNavId
                             lastAttemptedNavId = tabNavId
                             session.lastDesktopMode = desktopMode
+                            session.lastViewMode = effectiveViewMode
                             val targetRestoreScrollY = when {
                                 pendingOomScrollY != null && pendingOomScrollY > 0 -> pendingOomScrollY
                                 rendererCrashRestoreScrollY > 0 -> rendererCrashRestoreScrollY
@@ -3082,13 +3510,46 @@ fun BrowserScreen(
                 )
             }
 
-            if (!isIncognitoMode &&
+            if (isRendererUnresponsive && rendererCrashMessage == null) {
+                BrowserRendererUnresponsiveBanner(
+                    url = currentDisplayUrl,
+                    onWait = {
+                        isRendererUnresponsive = false
+                    },
+                    onReloadTab = {
+                        val lastScroll = (webViewInstance?.scrollY ?: activeSession?.lastReportedScrollY ?: 0)
+                            .coerceAtLeast(latestSavedScrollY)
+                        rendererCrashRestoreScrollY = lastScroll
+                        val targetRenderer = pendingUnresponsiveRenderer ?: activeSession?.pendingUnresponsiveRenderer
+                        pendingUnresponsiveRenderer = null
+                        isRendererUnresponsive = false
+                        rendererCrashMessage = null
+                        pageError = null
+                        hasPageCommitted = false
+                        isLoading = true
+                        progress = 0.05f
+                        val terminated = SystemWebViewEngine.terminateUnresponsiveRenderer(targetRenderer)
+                        if (!terminated) {
+                            pool.remove(effectiveTabKey)
+                            webViewInstance = null
+                            activeSession = null
+                            webViewRecreateKey++
+                        }
+                    },
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .zIndex(11f)
+                )
+            }
+
+            val hasAutofillBar = !isIncognitoMode &&
                 !autofillBarDismissed &&
+                autofillBarVisible &&
                 autofillSuggestions.isNotEmpty() &&
                 !effectiveFullscreen &&
                 pageError == null &&
                 blockedSecurityTarget == null
-            ) {
+            if (hasAutofillBar) {
                 AutofillLoginBar(
                     logins = autofillSuggestions,
                     onSelectLogin = { selected ->
@@ -3101,22 +3562,49 @@ fun BrowserScreen(
                                 )
                             }
                         }
+                        autofillBarVisible = false
                         autofillBarDismissed = true
+                        hideSoftKeyboardForWebView(wv)
                     },
-                    onDismiss = { autofillBarDismissed = true },
+                    onUseKeyboard = {
+                        val wv = webViewInstance
+                        autofillBarVisible = false
+                        autofillBarDismissed = true
+                        syncAutofillJsState(
+                            hasAutofill = availableAutofillLogins.isNotEmpty(),
+                            barVisible = false,
+                            dismissed = true,
+                            targetWv = wv
+                        )
+                        if (wv != null && activeSession?.isDestroyed != true) {
+                            runCatching {
+                                wv.evaluateJavascript(WebLoginScripts.buildFocusLastLoginFieldJs()) {
+                                    showSoftKeyboardForWebView(wv)
+                                }
+                            }
+                        }
+                    },
+                    onDismiss = {
+                        autofillBarVisible = false
+                        autofillBarDismissed = true
+                        syncAutofillJsState(
+                            hasAutofill = availableAutofillLogins.isNotEmpty(),
+                            barVisible = false,
+                            dismissed = true
+                        )
+                    },
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .zIndex(6f)
                 )
             }
 
-            val hasAutofillBar = !isIncognitoMode &&
-                !autofillBarDismissed &&
-                autofillSuggestions.isNotEmpty() &&
-                !effectiveFullscreen &&
-                pageError == null &&
-                blockedSecurityTarget == null
-            val popupPillBottomPadding = if (hasAutofillBar) 68.dp else 4.dp
+            val bottomPillOverlayClearance = if (isFloatingPillAtBottom && (floatingPillVisible || pinTopBarImmediately)) {
+                currentBottomOverlayDpForPill + topHeaderHeightDp + 12.dp
+            } else {
+                0.dp
+            }
+            val popupPillBottomPadding = (if (hasAutofillBar) 68.dp else 4.dp) + bottomPillOverlayClearance
             if (!effectiveFullscreen && pageError == null && blockedSecurityTarget == null) {
                 BlockedPopupPill(
                     notice = blockedPopupNotice,
@@ -3253,7 +3741,7 @@ fun BrowserScreen(
                 onClick = {
                     if (isVideoFullscreenActive) {
                         if (customFullscreenView != null) {
-                            customViewCallback?.onCustomViewHidden()
+                            runCatching { customViewCallback?.onCustomViewHidden() }
                             customFullscreenView = null
                             customViewCallback = null
                         }
@@ -3308,8 +3796,13 @@ fun BrowserScreen(
                     onSuggestionQueryChange(suggestion)
                 },
                 modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = topHeaderHeightDp + 6.dp, start = 12.dp, end = 12.dp)
+                    .align(if (isFloatingPillAtBottom) Alignment.BottomCenter else Alignment.TopCenter)
+                    .padding(
+                        top = if (isFloatingPillAtBottom) 0.dp else topHeaderHeightDp + if (isFloatingPillOverWeb) 12.dp else 6.dp,
+                        bottom = if (isFloatingPillAtBottom) bottomPillAnchorDp + topHeaderHeightDp + 14.dp else 0.dp,
+                        start = 12.dp,
+                        end = 12.dp
+                    )
                     .zIndex(20f)
                     .onGloballyPositioned { coords ->
                         suggestionsBoundsInWindow = if (visibleBrowserSuggestions.isNotEmpty()) {

@@ -29,6 +29,7 @@ object BrowserPreferencesStore {
     private const val KEY_UI_DESIGN_TIER = "ui_design_tier"
     private const val KEY_FLOATING_TOOLBAR_ENABLED = "floating_toolbar_enabled"
     private const val KEY_FLOATING_ADDRESS_BAR_ENABLED = "floating_address_bar_enabled"
+    private const val KEY_ADDRESS_BAR_POSITION = "address_bar_position"
     private const val KEY_NARROW_BARS_ENABLED = "narrow_bars_enabled"
     private const val KEY_REDUCE_ANIMATIONS = "reduce_animations"
     private const val KEY_ANIMATION_SCALE = "animation_scale"
@@ -47,6 +48,7 @@ object BrowserPreferencesStore {
     private const val KEY_HIDE_TOOLBAR_ON_SCROLL = "hide_toolbar_on_scroll"
     private const val KEY_RECENT_SEARCHES = "recent_searches_json"
     private const val KEY_DESKTOP_MODE = "desktop_mode"
+    private const val KEY_BROWSER_VIEW_MODE = "browser_view_mode"
     private const val KEY_JAVASCRIPT_ENABLED = "javascript_enabled"
     private const val KEY_BLOCK_THIRD_PARTY_COOKIES = "block_third_party_cookies"
     private const val KEY_AD_BLOCK_ENABLED = "ad_block_enabled"
@@ -62,6 +64,8 @@ object BrowserPreferencesStore {
     private const val KEY_IS_FULLSCREEN = "is_fullscreen"
     private const val KEY_ACTIVE_TOOL_MENU_IDS = "active_tool_menu_ids"
     private const val KEY_AVAILABLE_TOOL_MENU_IDS = "available_tool_menu_ids"
+    private const val KEY_ACTIVE_BOTTOM_TOOL_MENU_IDS = "active_bottom_tool_menu_ids"
+    private const val KEY_AVAILABLE_BOTTOM_TOOL_MENU_IDS = "available_bottom_tool_menu_ids"
     private const val KEY_ACTIVE_TOOLBAR_TOOL_IDS = "active_toolbar_tool_ids"
     private const val KEY_AVAILABLE_TOOLBAR_TOOL_IDS = "available_toolbar_tool_ids"
     private const val KEY_SPEED_DIALS_JSON = "speed_dials_json"
@@ -230,6 +234,19 @@ object BrowserPreferencesStore {
             .map { it.id }
             .filter { it in allowedMenuIds && it !in knownMenuTools }
 
+        val allowedBottomMenuIds = BrowserToolCatalog.ALLOWED_BOTTOM_TOOL_MENU_ID_SET
+        val rawLoadedBottomMenu = loadStringList(p, KEY_ACTIVE_BOTTOM_TOOL_MENU_IDS)
+        val activeBottomToolMenu = when {
+            rawLoadedBottomMenu == null -> current.activeBottomToolMenuIds
+            else -> rawLoadedBottomMenu.filter { it in allowedBottomMenuIds }.distinct().take(3)
+        }
+        val loadedAvailableBottomMenu = (loadStringList(p, KEY_AVAILABLE_BOTTOM_TOOL_MENU_IDS) ?: current.availableBottomToolMenuIds)
+            .filter { it in allowedBottomMenuIds && it !in activeBottomToolMenu }
+            .distinct()
+        val knownBottomMenuTools = (activeBottomToolMenu + loadedAvailableBottomMenu).toSet()
+        val availableBottomToolMenu = loadedAvailableBottomMenu + BrowserToolCatalog.ALLOWED_BOTTOM_TOOL_MENU_IDS
+            .filter { it !in knownBottomMenuTools }
+
         val allowedToolbarIds = BrowserToolCatalog.ALLOWED_TOOLBAR_TOOL_IDS
         val loadedToolbar = loadStringList(p, KEY_ACTIVE_TOOLBAR_TOOL_IDS)
             ?.filter { it in allowedToolbarIds }
@@ -276,7 +293,7 @@ object BrowserPreferencesStore {
             current.customPrimaryHex
         }
 
-        val legacyHideBars = safeBoolean(p, KEY_HIDE_BARS_ON_SCROLL, true)
+        val legacyHideBars = safeBoolean(p, KEY_HIDE_BARS_ON_SCROLL, false)
         val hideAddressBar = safeBoolean(p, KEY_HIDE_ADDRESS_BAR_ON_SCROLL, legacyHideBars)
         val hideToolbar = safeBoolean(p, KEY_HIDE_TOOLBAR_ON_SCROLL, legacyHideBars)
         val recentSearches = (loadPlainStringList(p, KEY_RECENT_SEARCHES) ?: current.recentSearches)
@@ -291,6 +308,9 @@ object BrowserPreferencesStore {
                 ?: current.uiDesignTier,
             floatingToolbarEnabled = safeBoolean(p, KEY_FLOATING_TOOLBAR_ENABLED, current.floatingToolbarEnabled),
             floatingAddressBarEnabled = safeBoolean(p, KEY_FLOATING_ADDRESS_BAR_ENABLED, current.floatingAddressBarEnabled),
+            addressBarPosition = com.example.model.AddressBarPosition.fromStorageName(
+                safeString(p, KEY_ADDRESS_BAR_POSITION, current.addressBarPosition.name)
+            ),
             narrowBarsEnabled = safeBoolean(p, KEY_NARROW_BARS_ENABLED, current.narrowBarsEnabled),
             reduceAnimations = safeBoolean(p, KEY_REDUCE_ANIMATIONS, current.reduceAnimations),
             animationScale = safeFloat(p, KEY_ANIMATION_SCALE, current.animationScale).coerceIn(0f, 1f),
@@ -316,7 +336,18 @@ object BrowserPreferencesStore {
             hideAddressBarOnScroll = hideAddressBar,
             hideToolbarOnScroll = hideToolbar,
             areWebBarsVisible = if (!hideAddressBar && !hideToolbar) true else current.areWebBarsVisible,
-            desktopMode = safeBoolean(p, KEY_DESKTOP_MODE, current.desktopMode),
+            desktopMode = run {
+                val legacyDesktop = safeBoolean(p, KEY_DESKTOP_MODE, current.desktopMode)
+                val resolvedMode = com.example.model.BrowserViewMode.fromStorageName(
+                    safeString(p, KEY_BROWSER_VIEW_MODE, null),
+                    fallbackDesktop = legacyDesktop
+                )
+                resolvedMode == com.example.model.BrowserViewMode.DESKTOP
+            },
+            viewMode = com.example.model.BrowserViewMode.fromStorageName(
+                safeString(p, KEY_BROWSER_VIEW_MODE, null),
+                fallbackDesktop = safeBoolean(p, KEY_DESKTOP_MODE, current.desktopMode)
+            ),
             javaScriptEnabled = safeBoolean(p, KEY_JAVASCRIPT_ENABLED, current.javaScriptEnabled),
             blockThirdPartyCookies = safeBoolean(p, KEY_BLOCK_THIRD_PARTY_COOKIES, current.blockThirdPartyCookies),
             adBlockEnabled = safeBoolean(p, KEY_AD_BLOCK_ENABLED, current.adBlockEnabled),
@@ -332,6 +363,8 @@ object BrowserPreferencesStore {
             isFullscreen = safeBoolean(p, KEY_IS_FULLSCREEN, current.isFullscreen),
             activeToolMenuIds = activeToolMenu,
             availableToolMenuIds = availableToolMenu,
+            activeBottomToolMenuIds = activeBottomToolMenu,
+            availableBottomToolMenuIds = availableBottomToolMenu,
             activeToolbarToolIds = activeToolbar,
             availableToolbarToolIds = availableToolbar,
             speedDials = resolvedSpeedDials,
@@ -527,6 +560,8 @@ object BrowserPreferencesStore {
         val recentSearchesSnapshot = state.recentSearches.toList()
         val activeToolMenuSnapshot = state.activeToolMenuIds.toList()
         val availableToolMenuSnapshot = state.availableToolMenuIds.toList()
+        val activeBottomToolMenuSnapshot = state.activeBottomToolMenuIds.toList()
+        val availableBottomToolMenuSnapshot = state.availableBottomToolMenuIds.toList()
         val activeToolbarSnapshot = state.activeToolbarToolIds.toList()
         val availableToolbarSnapshot = state.availableToolbarToolIds.toList()
         persistBatch(p, sync) {
@@ -536,6 +571,7 @@ object BrowserPreferencesStore {
             putString(KEY_UI_DESIGN_TIER, state.uiDesignTier.name)
             putBoolean(KEY_FLOATING_TOOLBAR_ENABLED, state.floatingToolbarEnabled)
             putBoolean(KEY_FLOATING_ADDRESS_BAR_ENABLED, state.floatingAddressBarEnabled)
+            putString(KEY_ADDRESS_BAR_POSITION, state.addressBarPosition.name)
             putBoolean(KEY_NARROW_BARS_ENABLED, state.narrowBarsEnabled)
             putBoolean(KEY_REDUCE_ANIMATIONS, state.reduceAnimations)
             putFloat(KEY_ANIMATION_SCALE, state.animationScale)
@@ -552,6 +588,7 @@ object BrowserPreferencesStore {
             putBoolean(KEY_HIDE_TOOLBAR_ON_SCROLL, state.hideToolbarOnScroll)
             putString(KEY_RECENT_SEARCHES, encodeStringList(recentSearchesSnapshot))
             putBoolean(KEY_DESKTOP_MODE, state.desktopMode)
+            putString(KEY_BROWSER_VIEW_MODE, state.viewMode.name)
             putBoolean(KEY_JAVASCRIPT_ENABLED, state.javaScriptEnabled)
             putBoolean(KEY_BLOCK_THIRD_PARTY_COOKIES, state.blockThirdPartyCookies)
             putBoolean(KEY_AD_BLOCK_ENABLED, state.adBlockEnabled)
@@ -567,6 +604,8 @@ object BrowserPreferencesStore {
             putBoolean(KEY_IS_FULLSCREEN, state.isFullscreen)
             putString(KEY_ACTIVE_TOOL_MENU_IDS, encodeStringList(activeToolMenuSnapshot))
             putString(KEY_AVAILABLE_TOOL_MENU_IDS, encodeStringList(availableToolMenuSnapshot))
+            putString(KEY_ACTIVE_BOTTOM_TOOL_MENU_IDS, encodeStringList(activeBottomToolMenuSnapshot))
+            putString(KEY_AVAILABLE_BOTTOM_TOOL_MENU_IDS, encodeStringList(availableBottomToolMenuSnapshot))
             putString(KEY_ACTIVE_TOOLBAR_TOOL_IDS, encodeStringList(activeToolbarSnapshot))
             putString(KEY_AVAILABLE_TOOLBAR_TOOL_IDS, encodeStringList(availableToolbarSnapshot))
             putBoolean(KEY_WIFI_ONLY_DOWNLOADS, state.wifiOnlyDownloads)

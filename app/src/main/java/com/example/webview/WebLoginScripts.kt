@@ -177,6 +177,129 @@ object WebLoginScripts {
                     tryCapture(form);
                 }, true);
 
+                function isLoginAutofillField(el) {
+                    if (!el || el.tagName !== 'INPUT' || el.disabled || el.readOnly) return false;
+                    if (!isVisible(el)) return false;
+                    var t = (el.type || 'text').toLowerCase();
+                    var ac = (el.autocomplete || '').toLowerCase();
+                    if (ac === 'new-password' || ac === 'one-time-code') return false;
+                    if (t === 'password' || ac === 'current-password') return true;
+                    return looksLikeUserField(el);
+                }
+
+                function isPasswordField(el) {
+                    if (!el || el.tagName !== 'INPUT') return false;
+                    var t = (el.type || 'text').toLowerCase();
+                    var ac = (el.autocomplete || '').toLowerCase();
+                    return t === 'password' || ac === 'current-password';
+                }
+
+                function notifyLoginFieldTapped(el, allowKeyboard) {
+                    var isPw = isPasswordField(el);
+                    if (window.BrowsonSecureBridge && typeof window.BrowsonSecureBridge.postMessage === 'function') {
+                        window.BrowsonSecureBridge.postMessage(JSON.stringify({
+                            type: 'login_field_tapped',
+                            originUrl: location.href,
+                            isPassword: isPw,
+                            allowKeyboard: !!allowKeyboard
+                        }));
+                    } else if (window.BrowsonLoginBridge && typeof window.BrowsonLoginBridge.onLoginFieldTapped === 'function') {
+                        window.BrowsonLoginBridge.onLoginFieldTapped(location.href, isPw, !!allowKeyboard);
+                    }
+                }
+
+                if (typeof window.__browsonHasAutofillForSite !== 'boolean') {
+                    window.__browsonHasAutofillForSite = false;
+                }
+                if (typeof window.__browsonAutofillBarVisible !== 'boolean') {
+                    window.__browsonAutofillBarVisible = false;
+                }
+                if (typeof window.__browsonAutofillDismissed !== 'boolean') {
+                    window.__browsonAutofillDismissed = false;
+                }
+                if (typeof window.__browsonAutofillShownAt !== 'number') {
+                    window.__browsonAutofillShownAt = 0;
+                }
+
+                window.__browsonFocusLastLoginField = function() {
+                    try {
+                        var el = window.__browsonLastLoginInput;
+                        if (!el || !el.isConnected || !isVisible(el)) {
+                            var inputs = document.querySelectorAll('input');
+                            el = null;
+                            for (var i = 0; i < inputs.length; i++) {
+                                if (isLoginAutofillField(inputs[i])) {
+                                    el = inputs[i];
+                                    break;
+                                }
+                            }
+                        }
+                        if (!el) return false;
+                        el.__browsonAllowKeyboard = true;
+                        window.__browsonAutofillDismissed = true;
+                        window.__browsonAutofillBarVisible = false;
+                        window.__browsonLastLoginInput = el;
+                        try { el.focus({ preventScroll: false }); } catch (e) { el.focus(); }
+                        return true;
+                    } catch (e) {
+                        return false;
+                    }
+                };
+
+                var lastTapEl = null;
+                var lastTapTime = 0;
+
+                function handleLoginFieldInteraction(e) {
+                    if (window.__browsonLoginCaptureEnabled === false) return;
+                    var target = e && e.target;
+                    if (!isLoginAutofillField(target)) return;
+                    var now = Date.now();
+                    if (window.__browsonHasAutofillForSite && !window.__browsonAutofillDismissed && !target.__browsonAllowKeyboard) {
+                        var isSecondTapOnSameField =
+                            e.type === 'click' &&
+                            window.__browsonAutofillBarVisible &&
+                            window.__browsonLastLoginInput === target &&
+                            (now - window.__browsonAutofillShownAt) > 250;
+                        if (isSecondTapOnSameField) {
+                            target.__browsonAllowKeyboard = true;
+                            window.__browsonAutofillDismissed = true;
+                            window.__browsonAutofillBarVisible = false;
+                            window.__browsonLastLoginInput = target;
+                            try { target.focus({ preventScroll: false }); } catch (err) { target.focus(); }
+                            notifyLoginFieldTapped(target, true);
+                            return;
+                        }
+                        window.__browsonLastLoginInput = target;
+                        if (e.cancelable) e.preventDefault();
+                        if (e.type === 'focusin' || document.activeElement === target) {
+                            try { target.blur(); } catch (err) {}
+                        }
+                        if (target === lastTapEl && (now - lastTapTime) < 250) {
+                            return;
+                        }
+                        lastTapEl = target;
+                        lastTapTime = now;
+                        if (!window.__browsonAutofillBarVisible) {
+                            window.__browsonAutofillShownAt = now;
+                        }
+                        notifyLoginFieldTapped(target, false);
+                        return;
+                    }
+                    if (e.type === 'click') {
+                        window.__browsonLastLoginInput = target;
+                        if (target === lastTapEl && (now - lastTapTime) < 250) {
+                            return;
+                        }
+                        lastTapEl = target;
+                        lastTapTime = now;
+                        notifyLoginFieldTapped(target, true);
+                    }
+                }
+
+                document.addEventListener('mousedown', handleLoginFieldInteraction, true);
+                document.addEventListener('focusin', handleLoginFieldInteraction, true);
+                document.addEventListener('click', handleLoginFieldInteraction, true);
+
                 document.addEventListener('keydown', function(e) {
                     if (!e || e.key !== 'Enter') return;
                     var target = e.target;
@@ -185,6 +308,43 @@ object WebLoginScripts {
                     tryCapture(form);
                 }, true);
             } catch (e) {}
+        })();
+    """.trimIndent()
+
+    fun buildAutofillStateSyncJs(
+        hasAutofill: Boolean,
+        barVisible: Boolean,
+        dismissed: Boolean
+    ): String = """
+        (function() {
+            try {
+                var prevVisible = !!window.__browsonAutofillBarVisible;
+                window.__browsonHasAutofillForSite = $hasAutofill;
+                window.__browsonAutofillBarVisible = $barVisible;
+                window.__browsonAutofillDismissed = $dismissed;
+                if ($barVisible && !prevVisible) {
+                    window.__browsonAutofillShownAt = Date.now();
+                }
+                if (!$dismissed && !$barVisible) {
+                    var inputs = document.querySelectorAll('input');
+                    for (var i = 0; i < inputs.length; i++) {
+                        inputs[i].__browsonAllowKeyboard = false;
+                    }
+                }
+            } catch (e) {}
+        })();
+    """.trimIndent()
+
+    fun buildFocusLastLoginFieldJs(): String = """
+        (function() {
+            try {
+                if (typeof window.__browsonFocusLastLoginField === 'function') {
+                    return window.__browsonFocusLastLoginField();
+                }
+                return false;
+            } catch (e) {
+                return false;
+            }
         })();
     """.trimIndent()
 
@@ -225,6 +385,8 @@ object WebLoginScripts {
                 try {
                     var uVal = $quotedUser;
                     var pVal = $quotedPass;
+                    window.__browsonAutofillBarVisible = false;
+                    window.__browsonAutofillDismissed = true;
                     var valueSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
                     function setNativeValue(input, val) {
                         if (!input || !val) return;
@@ -268,6 +430,8 @@ object WebLoginScripts {
                     }
                     if (userEl) setNativeValue(userEl, uVal);
                     if (passEl) setNativeValue(passEl, pVal);
+                    if (passEl) { try { passEl.blur(); } catch (e) {} }
+                    else if (userEl) { try { userEl.blur(); } catch (e) {} }
                 } catch (e) {}
             })();
         """.trimIndent()

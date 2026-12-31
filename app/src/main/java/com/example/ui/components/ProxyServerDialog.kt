@@ -443,6 +443,13 @@ fun ProxyServerEditorDialog(
                                                     .bringVisibleOnFocus(passwordRequester)
                                                     .testTag("proxy_password_input")
                                             )
+                                            if (selectedType == ProxyType.SOCKS5 || selectedType == ProxyType.SOCKS5H) {
+                                                Text(
+                                                    text = "SOCKS5 login applies to downloads, suggestions, and DNS. WebView supports login for HTTP/HTTPS proxies.",
+                                                    fontSize = 11.sp,
+                                                    color = appTheme.onSurfaceVariant
+                                                )
+                                            }
                                         }
                                     }
                                 }

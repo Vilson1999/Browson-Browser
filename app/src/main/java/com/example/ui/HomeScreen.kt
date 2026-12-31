@@ -177,6 +177,7 @@ fun HomeScreen(
     onRenameHomeFolder: (folderId: String, section: HomeFolderSection, newName: String) -> Unit = { _, _, _ -> },
     onRemoveFromHomeFolder: (folderId: String, itemId: String, section: HomeFolderSection) -> Unit = { _, _, _ -> },
     onUngroupHomeFolder: (folderId: String, section: HomeFolderSection) -> Unit = { _, _ -> },
+    onRemoveHomeFolder: ((folderId: String, section: HomeFolderSection) -> Unit)? = null,
     onQrScanClick: (() -> Unit)? = null,
     onVoiceSearchClick: (() -> Unit)? = null,
     showStatusBarSpacer: Boolean = true,
@@ -635,6 +636,9 @@ fun HomeScreen(
                                                     onUngroupFolder = { folderId ->
                                                         onUngroupHomeFolder(folderId, HomeFolderSection.SPEED_DIAL)
                                                     },
+                                                    onRemoveFolder = onRemoveHomeFolder?.let { handler ->
+                                                        { folderId -> handler(folderId, HomeFolderSection.SPEED_DIAL) }
+                                                    },
                                                     onDragActiveChange = onPageDragActiveChange,
                                                     columns = gridColumns,
                                                     onAddToBookmarkClick = onAddSpeedDialToBookmark,
@@ -658,6 +662,9 @@ fun HomeScreen(
                                                     },
                                                     onUngroupFolder = { folderId ->
                                                         onUngroupHomeFolder(folderId, HomeFolderSection.BOOKMARK)
+                                                    },
+                                                    onRemoveFolder = onRemoveHomeFolder?.let { handler ->
+                                                        { folderId -> handler(folderId, HomeFolderSection.BOOKMARK) }
                                                     },
                                                     onDragActiveChange = onPageDragActiveChange,
                                                     columns = gridColumns,

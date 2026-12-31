@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Visibility
@@ -254,7 +255,8 @@ fun AutofillLoginBar(
     logins: List<SavedLoginEntry>,
     onSelectLogin: (SavedLoginEntry) -> Unit,
     onDismiss: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onUseKeyboard: (() -> Unit)? = null
 ) {
     if (logins.isEmpty()) return
     val appTheme = LocalAppTheme.current
@@ -322,6 +324,21 @@ fun AutofillLoginBar(
                             )
                         }
                     }
+                }
+            }
+            if (onUseKeyboard != null) {
+                BouncyIconButton(
+                    onClick = onUseKeyboard,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("autofill_login_keyboard_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Keyboard,
+                        contentDescription = "Open keyboard",
+                        tint = appTheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
             }
             BouncyIconButton(

@@ -15,6 +15,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -49,6 +50,7 @@ import androidx.compose.material.icons.filled.WebAssetOff
 import androidx.compose.material.icons.filled.WebAssetOff
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -130,6 +132,7 @@ fun MenuBottomSheet(
     onToolSelected: (String) -> Unit,
     onToolLongPress: (String) -> Unit = {},
     activeToolIds: List<String> = BrowserToolCatalog.DEFAULT_ACTIVE_IDS,
+    activeBottomToolIds: List<String> = BrowserToolCatalog.DEFAULT_BOTTOM_TOOL_MENU_IDS,
     desktopMode: Boolean = false,
     isIncognito: Boolean = false,
     adBlockEnabled: Boolean = true,
@@ -172,7 +175,7 @@ fun MenuBottomSheet(
         targetValue = dragOffsetY,
         animationSpec = appTheme.motionSpec(
             baseMs = 180,
-            dampingRatio = Spring.DampingRatioLowBouncy,
+            dampingRatio = Spring.DampingRatioNoBouncy,
             baseStiffness = Spring.StiffnessMedium
         ),
         label = "menu_sheet_drag_offset"
@@ -569,57 +572,103 @@ fun MenuBottomSheet(
             }
             val settingsBorder = settingsIconTint.copy(alpha = 0.24f)
 
+            val resolvedBottomToolIds = remember(activeBottomToolIds) {
+                activeBottomToolIds
+                    .filter { it in BrowserToolCatalog.ALLOWED_BOTTOM_TOOL_MENU_ID_SET }
+                    .distinct()
+                    .take(3)
+            }
+            val neutralBottomBg = if (appTheme.isDark) {
+                appTheme.onSurface.copy(alpha = 0.10f)
+            } else {
+                appTheme.onSurface.copy(alpha = 0.07f)
+            }
             Row(
                 modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                BottomActionPill(
-                    icon = themeIcon,
-                    contentDescription = themeContentDesc,
-                    backgroundColor = themeBg,
-                    borderColor = themeBorder,
-                    iconTint = themeIconTint,
-                    highlightIconOnClick = false,
-                    testTag = "tool_menu_bottom_theme_icon",
-                    modifier = Modifier.weight(1f),
-                    onClick = {
-                        onThemeModeChange(
-                            when (themeMode) {
-                                ThemeMode.SYSTEM -> ThemeMode.LIGHT
-                                ThemeMode.LIGHT -> ThemeMode.DARK
-                                ThemeMode.DARK -> ThemeMode.SYSTEM
+                resolvedBottomToolIds.forEach { bottomId ->
+                    when (bottomId) {
+                        "theme_switch" -> BottomActionPill(
+                            icon = themeIcon,
+                            contentDescription = themeContentDesc,
+                            backgroundColor = themeBg,
+                            borderColor = Color.Transparent,
+                            iconTint = themeIconTint,
+                            highlightIconOnClick = false,
+                            testTag = "tool_menu_bottom_theme_icon",
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                onThemeModeChange(
+                                    when (themeMode) {
+                                        ThemeMode.SYSTEM -> ThemeMode.LIGHT
+                                        ThemeMode.LIGHT -> ThemeMode.DARK
+                                        ThemeMode.DARK -> ThemeMode.SYSTEM
+                                    }
+                                )
                             }
                         )
+                        "add_bookmark" -> BottomActionPill(
+                            icon = Icons.Filled.BookmarkAdd,
+                            contentDescription = stringResource(R.string.add_bookmark),
+                            backgroundColor = bookmarkBg,
+                            borderColor = Color.Transparent,
+                            iconTint = bookmarkIconTint,
+                            highlightIconOnClick = false,
+                            testTag = "tool_menu_bottom_bookmark",
+                            modifier = Modifier.weight(1f),
+                            onClick = onAddBookmark
+                        )
+                        "add_speed_dial" -> BottomActionPill(
+                            icon = Icons.Filled.AddCircleOutline,
+                            contentDescription = stringResource(R.string.tool_add_speed_dial),
+                            backgroundColor = speedDialBg,
+                            borderColor = Color.Transparent,
+                            iconTint = speedDialIconTint,
+                            highlightIconOnClick = false,
+                            testTag = "tool_menu_bottom_speed_dial",
+                            modifier = Modifier.weight(1f),
+                            onClick = onAddSpeedDial
+                        )
+                        else -> {
+                            val tool = BrowserToolCatalog.getTool(bottomId)
+                            val isActive = when (bottomId) {
+                                "proxy" -> proxyEnabled
+                                "dns" -> dnsEnabled
+                                "data_saving" -> dataSavingEnabled
+                                "full_screen" -> isFullscreen
+                                else -> false
+                            }
+                            val pillBg = if (isActive) {
+                                appTheme.primary.copy(alpha = TOOL_MENU_PILL_SELECTED_ALPHA)
+                            } else {
+                                neutralBottomBg
+                            }
+                            val pillTint = if (isActive) {
+                                MaterialTheme.colorScheme.onPrimary
+                            } else {
+                                appTheme.onSurface
+                            }
+                            BottomActionPill(
+                                icon = tool.icon,
+                                contentDescription = tool.label,
+                                backgroundColor = pillBg,
+                                borderColor = Color.Transparent,
+                                iconTint = pillTint,
+                                highlightIconOnClick = false,
+                                testTag = "tool_menu_bottom_$bottomId",
+                                modifier = Modifier.weight(1f),
+                                onClick = { onToolSelected(bottomId) }
+                            )
+                        }
                     }
-                )
-                BottomActionPill(
-                    icon = Icons.Filled.BookmarkAdd,
-                    contentDescription = stringResource(R.string.add_bookmark),
-                    backgroundColor = bookmarkBg,
-                    borderColor = bookmarkBorder,
-                    iconTint = bookmarkIconTint,
-                    highlightIconOnClick = false,
-                    testTag = "tool_menu_bottom_bookmark",
-                    modifier = Modifier.weight(1f),
-                    onClick = onAddBookmark
-                )
-                BottomActionPill(
-                    icon = Icons.Filled.AddCircleOutline,
-                    contentDescription = stringResource(R.string.tool_add_speed_dial),
-                    backgroundColor = speedDialBg,
-                    borderColor = speedDialBorder,
-                    iconTint = speedDialIconTint,
-                    highlightIconOnClick = false,
-                    testTag = "tool_menu_bottom_speed_dial",
-                    modifier = Modifier.weight(1f),
-                    onClick = onAddSpeedDial
-                )
+                }
                 BottomActionPill(
                     icon = Icons.Filled.Settings,
                     contentDescription = stringResource(R.string.tool_settings),
                     backgroundColor = settingsBg,
-                    borderColor = settingsBorder,
+                    borderColor = Color.Transparent,
                     iconTint = settingsIconTint,
                     highlightIconOnClick = false,
                     testTag = "tool_menu_bottom_settings",
@@ -630,14 +679,14 @@ fun MenuBottomSheet(
                     painter = painterResource(R.drawable.ic_power_bold),
                     contentDescription = stringResource(R.string.tool_close_app),
                     backgroundColor = closeAppBg,
-                    borderColor = closeAppBorder,
+                    borderColor = Color.Transparent,
                     iconTint = closeAppColor,
                     highlightIconOnClick = false,
                     testTag = "tool_menu_close_button",
                     modifier = Modifier.weight(1f),
                     onClick = onCloseApp
                 )
-                    }
+            }
                 }
             }
             }
@@ -665,7 +714,6 @@ private fun HeaderBlockerStatChip(
 ) {
     val appTheme = LocalAppTheme.current
     val shape = RoundedCornerShape(10.dp)
-    val bounce = rememberBouncyClickAnimation(pressedScale = 0.90f, pulseDurationMs = 140L)
     val animatedTint = rememberThemeAwareColor(
         targetValue = accentColor,
         animationSpec = appTheme.colorMotionSpec(140),
@@ -673,15 +721,10 @@ private fun HeaderBlockerStatChip(
     )
     Row(
         modifier = modifier
-            .bouncyScale(bounce)
             .height(40.dp)
             .clip(shape)
             .background(backgroundColor)
-            .clickable(
-                interactionSource = bounce.interactionSource,
-                indication = LocalIndication.current,
-                onClick = bounce.wrap(onClick)
-            )
+            .clickable(onClick = onClick)
             .padding(horizontal = 6.dp)
             .testTag(testTag),
         horizontalArrangement = Arrangement.Center,
@@ -845,7 +888,6 @@ private fun ToolMenuPill(
 ) {
     val appTheme = LocalAppTheme.current
     val shape = RoundedCornerShape(12.dp)
-    val bounce = rememberBouncyClickAnimation(pressedScale = 0.90f, pulseDurationMs = 150L)
 
     val isSelected = isToggleFeature && isActive
     val pillColors = remember(
@@ -885,14 +927,11 @@ private fun ToolMenuPill(
 
     Row(
         modifier = modifier
-            .bouncyScale(bounce)
             .height(48.dp)
             .clip(shape)
             .background(animatedBg)
             .combinedClickable(
-                interactionSource = bounce.interactionSource,
-                indication = LocalIndication.current,
-                onClick = bounce.wrap(onClick),
+                onClick = onClick,
                 onLongClick = onLongClick,
                 onLongClickLabel = if (onLongClick != null) "Open related settings" else null
             )
@@ -928,33 +967,27 @@ private fun BottomActionPill(
 ) {
     val appTheme = LocalAppTheme.current
     val shape = RoundedCornerShape(12.dp)
-    val bounce = rememberBouncyClickAnimation(pressedScale = 0.88f, pulseDurationMs = 150L)
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
     val animatedBg = rememberThemeAwareColor(
         targetValue = backgroundColor,
         animationSpec = appTheme.colorMotionSpec(160),
         label = "bottom_action_pill_bg"
     )
-    val animatedBorder = rememberThemeAwareColor(
-        targetValue = borderColor,
-        animationSpec = appTheme.colorMotionSpec(160),
-        label = "bottom_action_pill_border"
-    )
     val animatedIconTint = rememberThemeAwareColor(
-        targetValue = if (highlightIconOnClick && bounce.isPressedOrPulsing) appTheme.primary else iconTint,
+        targetValue = if (highlightIconOnClick && isPressed) appTheme.primary else iconTint,
         animationSpec = appTheme.colorMotionSpec(130),
         label = "bottom_action_pill_icon_tint"
     )
     Box(
         modifier = modifier
-            .bouncyScale(bounce)
             .height(48.dp)
             .clip(shape)
             .background(animatedBg)
-            .border(1.dp, animatedBorder, shape)
             .clickable(
-                interactionSource = bounce.interactionSource,
+                interactionSource = interactionSource,
                 indication = LocalIndication.current,
-                onClick = bounce.wrap(onClick)
+                onClick = onClick
             )
             .testTag(testTag),
         contentAlignment = Alignment.Center

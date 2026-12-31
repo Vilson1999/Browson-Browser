@@ -509,4 +509,118 @@ class FloatingBarsSettingsTest {
             webBounds.height < midBounds.height
         )
     }
+
+    @Test
+    fun appearanceSettingsShowsAddressBarPositionPillsAndUpdatesSelection() {
+        var floatingEnabled by mutableStateOf(true)
+        var position by mutableStateOf(com.example.model.AddressBarPosition.TOP)
+
+        composeRule.setContent {
+            BrowsonTheme(floatingAddressBarEnabled = floatingEnabled) {
+                SettingsScreen(
+                    uiState = BrowserUiState(
+                        floatingAddressBarEnabled = floatingEnabled,
+                        addressBarPosition = position
+                    ),
+                    initialSubPage = SettingsMenuPage.APPEARANCE,
+                    onBack = {},
+                    onThemeModeChange = {},
+                    onToggleMaterialDesignUi = {},
+                    onToggleFloatingAddressBar = { floatingEnabled = it },
+                    onAddressBarPositionChange = { position = it },
+                    onAnimationScaleChange = {},
+                    onDefaultSearchEngineChange = {},
+                    onToggleSpeedDialsOnHome = {},
+                    onToggleBookmarksOnHome = {},
+                    onToggleRecentOnHome = {},
+                    onRemoveTool = {},
+                    onAddTool = {},
+                    onMoveTool = { _, _ -> },
+                    onResetTools = {},
+                    onRemoveToolbarTool = { false },
+                    onAddToolbarTool = { false },
+                    onMoveToolbarTool = { _, _ -> },
+                    onResetToolbar = {},
+                    onOpenBookmarks = {},
+                    onOpenDownloads = {},
+                    onClearCompletedDownloads = {},
+                    onClearAllDownloads = {},
+                    onSelectNormalColor = {},
+                    onResetColor = {},
+                    onToggleDesktopMode = {},
+                    onToggleJavaScript = {},
+                    onToggleBlockThirdPartyCookies = {},
+                    onToggleAdBlock = {},
+                    onDnsProviderChange = {},
+                    onToggleSafeBrowsing = {},
+                    onToggleHttpsOnly = {},
+                    onToggleForceDarkWeb = {},
+                    onTextZoomChange = {},
+                    onToggleFullscreen = {},
+                    onClearBrowsingData = {},
+                    onResetAllSettings = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("settings_subpage_list")
+            .performScrollToNode(hasTestTag("address_bar_position_row"))
+        val topBounds = composeRule.onNodeWithTag("address_bar_position_top").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val bottomBounds = composeRule.onNodeWithTag("address_bar_position_bottom").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+
+        // Top and Bottom pills sit side-by-side on one row
+        assertEquals(topBounds.top, bottomBounds.top, 4f)
+
+        composeRule.onNodeWithTag("address_bar_position_bottom").performClick()
+        assertEquals(com.example.model.AddressBarPosition.BOTTOM, position)
+
+        composeRule.onNodeWithTag("address_bar_position_top").performClick()
+        assertEquals(com.example.model.AddressBarPosition.TOP, position)
+    }
+
+    @Test
+    fun floatingAddressBarPositionPersistsAndAutoHideDelayIsThreeSeconds() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        com.example.data.BrowserPreferencesStore.init(context)
+        assertEquals(3_000L, com.example.ui.FLOATING_ADDRESS_BAR_AUTO_HIDE_MS)
+
+        val vm = com.example.ui.BrowserViewModel()
+        assertEquals(com.example.model.AddressBarPosition.TOP, vm.uiState.value.addressBarPosition)
+
+        vm.setFloatingAddressBarEnabled(true)
+        vm.setAddressBarPosition(com.example.model.AddressBarPosition.BOTTOM)
+        assertEquals(com.example.model.AddressBarPosition.BOTTOM, vm.uiState.value.addressBarPosition)
+
+        com.example.data.BrowserPreferencesStore.saveSettings(vm.uiState.value, sync = true)
+        val restored = com.example.data.BrowserPreferencesStore.applyToState(BrowserUiState())
+        assertTrue(restored.floatingAddressBarEnabled)
+        assertEquals(com.example.model.AddressBarPosition.BOTTOM, restored.addressBarPosition)
+    }
+
+    @Test
+    fun floatingAddressBarRendersAboveToolbarWhenBottomSelected() {
+        composeRule.setContent {
+            BrowsonTheme(floatingAddressBarEnabled = true) {
+                com.example.ui.BrowserScreen(
+                    url = "https://example.com",
+                    addressBarPosition = com.example.model.AddressBarPosition.BOTTOM,
+                    bottomOverlayHeightPx = 120,
+                    onNavigationUpdate = { _, _, _, _, _ -> },
+                    onClose = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("floating_address_bar_bottom_host").assertIsDisplayed()
+        composeRule.onNodeWithTag("floating_address_bar_top_host").assertDoesNotExist()
+    }
+
+    @Test
+    fun floatingAddressBarShowsOnlyWhenScrollingDownTowardTop() {
+        assertFalse(com.example.ui.shouldShowFloatingAddressBarOnScroll(0))
+        assertFalse(com.example.ui.shouldShowFloatingAddressBarOnScroll(12))
+        assertFalse(com.example.ui.shouldShowFloatingAddressBarOnScroll(1))
+        assertTrue(com.example.ui.shouldShowFloatingAddressBarOnScroll(-1))
+        assertTrue(com.example.ui.shouldShowFloatingAddressBarOnScroll(-24))
+    }
 }

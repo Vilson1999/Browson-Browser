@@ -260,26 +260,7 @@ object PageMediaSniffer {
             .writeTimeout(5000L, TimeUnit.MILLISECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
-            .dns(object : Dns {
-                override fun lookup(hostname: String): List<InetAddress> {
-                    val cfg = WebViewDnsResolver.currentActiveConfig()
-                    if (cfg.provider != DnsProvider.SYSTEM) {
-                        val resolved = WebViewDnsResolver.resolveHostWithBriefWait(
-                            host = hostname,
-                            provider = cfg.provider,
-                            customDns = cfg.customDns,
-                            timeoutMs = 800L
-                        )
-                        if (resolved != null && !resolved.isBlocked && resolved.ips.isNotEmpty()) {
-                            val addrs = resolved.ips.mapNotNull { ip ->
-                                runCatching { InetAddress.getByName(ip) }.getOrNull()
-                            }
-                            if (addrs.isNotEmpty()) return addrs
-                        }
-                    }
-                    return Dns.SYSTEM.lookup(hostname)
-                }
-            })
+            .dns(WebViewDnsResolver.okHttpDns)
             .addNetworkInterceptor { chain ->
                 val request = chain.request()
                 val cookieTag = request.tag(CookieOriginTag::class.java)
@@ -2897,10 +2878,11 @@ object PageMediaSniffer {
                 if (profile.includeCookies && !cookieHeader.isNullOrBlank() && targetDomain.isNotBlank()) {
                     reqBuilder.tag(CookieOriginTag::class.java, CookieOriginTag(targetDomain))
                 }
+                val baseProbeClient = com.example.proxy.ProxyManager.getOkHttpClient(probeClient, forDownloads = true)
                 val client = if (profile.forceHttp1) {
-                    com.example.downloads.DownloadHttpCompat.http1ClientFor(probeClient)
+                    com.example.downloads.DownloadHttpCompat.http1ClientFor(baseProbeClient)
                 } else {
-                    probeClient
+                    baseProbeClient
                 }
                 var jumpToHttp1 = false
                 var retryAfterMs: Long? = null
@@ -2981,6 +2963,7 @@ object PageMediaSniffer {
                     val headAttempts = listOf(false, true)
                     for (useFallback in headAttempts) {
                         val reqBuilder = Request.Builder().url(cleanUrl).head()
+                        val baseProbeClient = com.example.proxy.ProxyManager.getOkHttpClient(probeClient, forDownloads = true)
                         val client = if (useFallback) {
                             if (!userAgent.isNullOrBlank()) reqBuilder.header("User-Agent", userAgent)
                             if (!effectiveReferer.isNullOrBlank()) reqBuilder.header("Referer", effectiveReferer)
@@ -2988,10 +2971,10 @@ object PageMediaSniffer {
                                 reqBuilder.header("Cookie", cookieHeader)
                                 reqBuilder.tag(CookieOriginTag::class.java, CookieOriginTag(targetDomain))
                             }
-                            com.example.downloads.DownloadHttpCompat.http1ClientFor(probeClient)
+                            com.example.downloads.DownloadHttpCompat.http1ClientFor(baseProbeClient)
                         } else {
                             reqBuilder.applyCommonHeaders()
-                            probeClient
+                            baseProbeClient
                         }
                         var shouldRetryFallback = false
                         client.newCall(reqBuilder.build()).execute().use { resp ->
@@ -3061,6 +3044,7 @@ object PageMediaSniffer {
                             .url(cleanUrl)
                             .get()
                             .header("Range", "bytes=0-0")
+                        val baseProbeClient = com.example.proxy.ProxyManager.getOkHttpClient(probeClient, forDownloads = true)
                         val client = if (useFallback) {
                             if (!userAgent.isNullOrBlank()) reqBuilder.header("User-Agent", userAgent)
                             if (!effectiveReferer.isNullOrBlank()) reqBuilder.header("Referer", effectiveReferer)
@@ -3068,10 +3052,10 @@ object PageMediaSniffer {
                                 reqBuilder.header("Cookie", cookieHeader)
                                 reqBuilder.tag(CookieOriginTag::class.java, CookieOriginTag(targetDomain))
                             }
-                            com.example.downloads.DownloadHttpCompat.http1ClientFor(probeClient)
+                            com.example.downloads.DownloadHttpCompat.http1ClientFor(baseProbeClient)
                         } else {
                             reqBuilder.applyCommonHeaders()
-                            probeClient
+                            baseProbeClient
                         }
                         var shouldRetryFallback = false
                         client.newCall(reqBuilder.build()).execute().use { resp ->

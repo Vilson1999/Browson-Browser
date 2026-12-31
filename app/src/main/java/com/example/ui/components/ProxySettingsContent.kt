@@ -16,7 +16,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AltRoute
+import androidx.compose.material.icons.automirrored.filled.AltRoute
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
@@ -339,6 +339,16 @@ fun LazyListScope.proxySettingsItems(
                                             Spacer(modifier = Modifier.width(4.dp))
                                         }
                                         ProxyCheckState.CONNECTED -> {
+                                            val latency = ProxyManager.lastProbeResult(server.id)?.latencyMs ?: 0L
+                                            if (latency > 0L) {
+                                                Text(
+                                                    text = "${latency} ms",
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = Color(0xFF16A34A)
+                                                )
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                            }
                                             Icon(
                                                 imageVector = Icons.Filled.Check,
                                                 contentDescription = "Proxy connected",
@@ -442,7 +452,7 @@ fun LazyListScope.proxySettingsItems(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.AltRoute,
+                            imageVector = Icons.AutoMirrored.Filled.AltRoute,
                             contentDescription = null,
                             tint = Color(0xFF7C3AED),
                             modifier = Modifier.size(18.dp)

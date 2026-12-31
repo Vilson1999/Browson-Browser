@@ -211,7 +211,7 @@ class DnsAndAdBlockerUnitTest {
             )
             assertTrue(health.isWorking)
             assertEquals("Local UDP DNS", health.serverLabel)
-            assertEquals("Custom UDP DNS", health.protocol)
+            assertEquals("Custom UDP/TCP DNS", health.protocol)
             assertEquals(listOf("93.184.216.34"), health.resolvedIps)
 
             val sinkholeLookup = WebViewDnsResolver.resolveHost(
@@ -551,6 +551,158 @@ class DnsAndAdBlockerUnitTest {
             assertTrue(proxiedClient !== base)
         } finally {
             com.example.proxy.ProxyManager.updateActiveSettings(originalSettings)
+        }
+    }
+
+    @Test
+    fun `dns upgrades support truncated udp tcp fallback aaaa queries ede 18 and ipv6 mapped sinkholes`() {
+        val aaaaQuery = WebViewDnsResolver.buildDnsQuery("ipv6.example", qType = 28, txId = 0x4242, includeEdns0 = false)
+        // Confirm QTYPE=28 (0x00, 0x1C) precedes QCLASS=1 (0x00, 0x01)
+        assertEquals(0x00.toByte(), aaaaQuery[aaaaQuery.size - 4])
+        assertEquals(0x1C.toByte(), aaaaQuery[aaaaQuery.size - 3])
+
+        assertTrue(WebViewDnsResolver.hasEdeBlockComment("EDE(18): Prohibited"))
+        assertTrue(WebViewDnsResolver.isIpv6MappedSinkhole("::ffff:0.0.0.0"))
+        assertTrue(WebViewDnsResolver.isIpv6MappedSinkhole("::ffff:127.0.0.1"))
+        assertFalse(WebViewDnsResolver.isIpv6MappedSinkhole("::ffff:93.184.216.34"))
+
+        // Verify UDP TC=1 triggers TCP fallback over the same local port
+        WebViewDnsResolver.clearCache()
+        val udpSocket = DatagramSocket(0, InetAddress.getByName("127.0.0.1"))
+        val port = udpSocket.localPort
+        val tcpServer = java.net.ServerSocket(port, 2, InetAddress.getByName("127.0.0.1"))
+        udpSocket.soTimeout = 3000
+        tcpServer.soTimeout = 3000
+        val executor = Executors.newFixedThreadPool(2)
+        try {
+            val udpFuture = executor.submit {
+                val buf = ByteArray(512)
+                val req = DatagramPacket(buf, buf.size)
+                udpSocket.receive(req)
+                val tcResp = ByteArrayOutputStream().apply {
+                    write(buf, 0, 2)
+                    // QR=1, TC=1, RD=1, RA=1 (0x83, 0x80)
+                    write(byteArrayOf(0x83.toByte(), 0x80.toByte(), 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00))
+                    write(buf, 12, req.length - 12)
+                }.toByteArray()
+                assertTrue(WebViewDnsResolver.isTruncatedDnsPacket(tcResp))
+                udpSocket.send(DatagramPacket(tcResp, tcResp.size, req.address, req.port))
+            }
+            val tcpFuture = executor.submit {
+                tcpServer.accept().use { client ->
+                    client.soTimeout = 3000
+                    val input = client.getInputStream()
+                    val lenBuf = ByteArray(2)
+                    assertEquals(2, input.read(lenBuf))
+                    val qLen = ((lenBuf[0].toInt() and 0xFF) shl 8) or (lenBuf[1].toInt() and 0xFF)
+                    val qBuf = ByteArray(qLen)
+                    var read = 0
+                    while (read < qLen) {
+                        val n = input.read(qBuf, read, qLen - read)
+                        if (n <= 0) break
+                        read += n
+                    }
+                    // Build response skipping EDNS0 OPT additional bytes from question echo
+                    var qEnd = 12
+                    while (qEnd < qLen && qBuf[qEnd].toInt() != 0) {
+                        qEnd += (qBuf[qEnd].toInt() and 0xFF) + 1
+                    }
+                    val questionBytes = qBuf.copyOfRange(12, qEnd + 5)
+                    val resp = ByteArrayOutputStream().apply {
+                        write(qBuf, 0, 2)
+                        write(byteArrayOf(0x81.toByte(), 0x80.toByte(), 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00))
+                        write(questionBytes)
+                        write(byteArrayOf(0xC0.toByte(), 0x0C, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x3C, 0x00, 0x04))
+                        write(byteArrayOf(93.toByte(), 184.toByte(), 216.toByte(), 34))
+                    }.toByteArray()
+                    val out = client.getOutputStream()
+                    out.write((resp.size ushr 8) and 0xFF)
+                    out.write(resp.size and 0xFF)
+                    out.write(resp)
+                    out.flush()
+                }
+            }
+            val server = CustomDnsServer(id = "tcp_fallback_test", name = "Local TCP Fallback", address = "127.0.0.1:$port", isDoh = false)
+            val result = WebViewDnsResolver.resolveHost("fallback.example", DnsProvider.CLOUDFLARE, server)
+            assertEquals(listOf("93.184.216.34"), result.ips)
+            assertFalse(result.isBlocked)
+            udpFuture.get()
+            tcpFuture.get()
+        } finally {
+            runCatching { udpSocket.close() }
+            runCatching { tcpServer.close() }
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `proxy manager supports cidr bypass auth normalization retry limit uri decoding and http get fallback probe`() {
+        val parsed = com.example.proxy.ProxyValidator.tryParseUri("socks5h://user%40mail:p%2Bass%21@proxy.example.com:1080")
+        assertNotNull(parsed)
+        assertEquals(com.example.proxy.ProxyType.SOCKS5H, parsed!!.type)
+        assertEquals("user@mail", parsed.username)
+        assertEquals("p+ass!", parsed.password)
+        assertTrue(parsed.requiresSocksAuthWarning)
+
+        val rules = listOf("10.0.0.0/8", "192.168.*", "*.internal.test", "example.org:8443", "<local>")
+        assertTrue(com.example.proxy.ProxyManager.shouldBypassHost("10.42.1.7", rules))
+        assertFalse(com.example.proxy.ProxyManager.shouldBypassHost("11.0.0.1", rules))
+        assertTrue(com.example.proxy.ProxyManager.shouldBypassHost("192.168.5.10", rules))
+        assertTrue(com.example.proxy.ProxyManager.shouldBypassHost("api.internal.test", rules))
+        assertTrue(com.example.proxy.ProxyManager.shouldBypassHost("example.org", rules, port = 8443))
+        assertFalse(com.example.proxy.ProxyManager.shouldBypassHost("example.org", rules, port = 443))
+        assertTrue(com.example.proxy.ProxyManager.shouldBypassHost("intranet", rules))
+
+        assertEquals("proxy.example.com", com.example.proxy.ProxyManager.normalizeChallengeHost("http://proxy.example.com:8080/"))
+        assertEquals("2001:db8::1", com.example.proxy.ProxyManager.normalizeChallengeHost("[2001:db8::1]:3128"))
+
+        val authServer = com.example.proxy.ProxyServer(
+            id = "retry_guard_srv",
+            name = "Auth Proxy",
+            type = com.example.proxy.ProxyType.HTTP,
+            host = "proxy.example.com",
+            port = 8080,
+            username = "u",
+            password = "p"
+        )
+        com.example.proxy.ProxyManager.resetProxyAuthRetries()
+        assertTrue(com.example.proxy.ProxyManager.shouldAutoProceedProxyAuth(authServer))
+        assertTrue(com.example.proxy.ProxyManager.shouldAutoProceedProxyAuth(authServer))
+        assertFalse(com.example.proxy.ProxyManager.shouldAutoProceedProxyAuth(authServer))
+
+        // Verify HTTP proxy probe falls back to GET when CONNECT returns 403
+        java.net.ServerSocket(0, 4, InetAddress.getByName("127.0.0.1")).use { ss ->
+            ss.soTimeout = 3000
+            val executor = Executors.newSingleThreadExecutor()
+            val future = executor.submit {
+                repeat(2) {
+                    ss.accept().use { sock ->
+                        val reader = sock.getInputStream().bufferedReader(Charsets.US_ASCII)
+                        val reqLine = reader.readLine().orEmpty()
+                        while (reader.readLine()?.isNotEmpty() == true) { /* drain headers */ }
+                        val resp = if (reqLine.startsWith("CONNECT ")) {
+                            "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n"
+                        } else {
+                            "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK"
+                        }
+                        sock.getOutputStream().apply {
+                            write(resp.toByteArray(Charsets.US_ASCII))
+                            flush()
+                        }
+                    }
+                }
+            }
+            val srv = com.example.proxy.ProxyServer(
+                id = "http_get_fallback",
+                name = "HTTP Only Proxy",
+                type = com.example.proxy.ProxyType.HTTP,
+                host = "127.0.0.1",
+                port = ss.localPort
+            )
+            val probe = com.example.proxy.ProxyManager.checkProxyConnection(srv, timeoutMs = 2000)
+            assertTrue(probe.isConnected)
+            future.get()
+            executor.shutdownNow()
         }
     }
 }

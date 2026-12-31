@@ -30,6 +30,13 @@ fun computeWindowWidthClass(maxWidth: Dp): BrowserWindowWidthClass = when {
     else -> BrowserWindowWidthClass.COMPACT
 }
 
+fun shouldShowTabletTabStrip(
+    widthClass: BrowserWindowWidthClass,
+    viewMode: com.example.model.BrowserViewMode
+): Boolean = widthClass == BrowserWindowWidthClass.EXPANDED ||
+    viewMode == com.example.model.BrowserViewMode.TABLET ||
+    viewMode == com.example.model.BrowserViewMode.DESKTOP
+
 fun adaptiveHomeGridColumns(widthClass: BrowserWindowWidthClass): Int = when (widthClass) {
     BrowserWindowWidthClass.COMPACT -> 5
     BrowserWindowWidthClass.MEDIUM -> 7

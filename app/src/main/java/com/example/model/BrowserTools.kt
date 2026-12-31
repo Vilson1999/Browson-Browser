@@ -4,8 +4,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.AddBox
+import androidx.compose.material.icons.filled.AddCircleOutline
 import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.BrightnessAuto
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Contrast
@@ -27,6 +30,7 @@ import androidx.compose.material.icons.filled.OfflinePin
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.RoundedCorner
 import androidx.compose.material.icons.filled.Search
@@ -90,7 +94,11 @@ object BrowserToolCatalog {
         BrowserTool("nav_forward", Icons.AutoMirrored.Filled.ArrowForward, "Forward"),
         BrowserTool("nav_home", Icons.Filled.Home, "Home"),
         BrowserTool("nav_tabs", Icons.Filled.AddBox, "Tabs"),
-        BrowserTool("nav_menu", Icons.Filled.Person, "Me / Menu")
+        BrowserTool("nav_menu", Icons.Filled.Person, "Me / Menu"),
+        BrowserTool("close_app", Icons.Filled.PowerSettingsNew, "Close App"),
+        BrowserTool("theme_switch", Icons.Filled.BrightnessAuto, "Theme"),
+        BrowserTool("add_bookmark", Icons.Filled.BookmarkAdd, "Add Bookmark"),
+        BrowserTool("add_speed_dial", Icons.Filled.AddCircleOutline, "Speed Dial")
     )
 
     val ALLOWED_TOOL_MENU_IDS: Set<String> = setOf(
@@ -119,11 +127,39 @@ object BrowserToolCatalog {
     )
 
     val DEFAULT_AVAILABLE_TOOLBAR_IDS: List<String> = listOf(
-        "history", "downloads", "full_screen"
+        "history", "downloads", "bookmarks", "media_grab", "full_screen", "close_app"
     )
 
     val ALLOWED_TOOLBAR_TOOL_IDS: Set<String> =
         (DEFAULT_ACTIVE_TOOLBAR_IDS + DEFAULT_AVAILABLE_TOOLBAR_IDS).toSet()
+
+    val DEFAULT_BOTTOM_TOOL_MENU_IDS: List<String> = listOf(
+        "theme_switch", "add_bookmark", "add_speed_dial"
+    )
+
+    val ALLOWED_BOTTOM_TOOL_MENU_IDS: List<String> = listOf(
+        "theme_switch",
+        "add_bookmark",
+        "add_speed_dial",
+        "proxy",
+        "dns",
+        "downloads",
+        "bookmarks",
+        "history",
+        "media_grab",
+        "clear_data",
+        "full_screen",
+        "data_saving",
+        "share",
+        "copy_link"
+    )
+
+    val ALLOWED_BOTTOM_TOOL_MENU_ID_SET: Set<String> = ALLOWED_BOTTOM_TOOL_MENU_IDS.toSet()
+
+    val LOCKED_BOTTOM_TOOL_MENU_IDS: List<String> = listOf("settings", "close_app")
+
+    val DEFAULT_AVAILABLE_BOTTOM_TOOL_MENU_IDS: List<String> =
+        ALLOWED_BOTTOM_TOOL_MENU_IDS.filter { it !in DEFAULT_BOTTOM_TOOL_MENU_IDS }
 
     fun getTool(id: String): BrowserTool {
         return ALL_TOOLS.firstOrNull { it.id == id }

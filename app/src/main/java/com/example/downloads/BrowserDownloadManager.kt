@@ -4512,6 +4512,7 @@ class BrowserDownloadManager(
                 .followRedirects(true)
                 .followSslRedirects(true)
                 .retryOnConnectionFailure(true)
+                .dns(com.example.network.WebViewDnsResolver.okHttpDns)
                 .addNetworkInterceptor(DownloadHttpCompat.redirectCookieInterceptor)
                 .build()
         }

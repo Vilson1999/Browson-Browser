@@ -565,25 +565,30 @@ internal object WebViewScriptBuilders {
                         if (host) host.appendChild(st);
                     }
                     if (st) {
+                        var protectedContainers =
+                            'table, thead, tbody, tfoot, tr, td, th, ' +
+                            'nav, header, button, [role="button"], [role="tablist"], [role="menubar"], ' +
+                            '[role="toolbar"], [role="row"], [role="grid"], [role="table"], ' +
+                            'svg, canvas, video, audio, img, picture, figure, iframe, object, embed, ' +
+                            '[class*="chart" i], [class*="graph" i], [class*="plot" i], [class*="sparkline" i], ' +
+                            '[class*="thumb" i], [class*="thumbnail" i], [class*="poster" i], ' +
+                            '[class*="carousel" i], [class*="slider" i], [class*="scroller" i], ' +
+                            '[class*="row" i], [class*="nav" i], [class*="chip" i], [class*="badge" i]';
+                        var proseElements =
+                            'p, h1, h2, h3, h4, h5, h6, blockquote, figcaption, li, dt, dd';
                         st.textContent =
-                            'html.browson-text-wrap, html.browson-text-wrap body { ' +
-                            'overflow-x: hidden !important; max-width: 100% !important; box-sizing: border-box !important; } ' +
-                            'html.browson-text-wrap p, html.browson-text-wrap span, html.browson-text-wrap a, ' +
-                            'html.browson-text-wrap li, html.browson-text-wrap dt, html.browson-text-wrap dd, ' +
-                            'html.browson-text-wrap td, html.browson-text-wrap th, ' +
-                            'html.browson-text-wrap h1, html.browson-text-wrap h2, html.browson-text-wrap h3, ' +
-                            'html.browson-text-wrap h4, html.browson-text-wrap h5, html.browson-text-wrap h6, ' +
-                            'html.browson-text-wrap blockquote, html.browson-text-wrap article, html.browson-text-wrap section, ' +
-                            'html.browson-text-wrap div, html.browson-text-wrap label { ' +
+                            'html.browson-text-wrap p, html.browson-text-wrap h1, html.browson-text-wrap h2, ' +
+                            'html.browson-text-wrap h3, html.browson-text-wrap h4, html.browson-text-wrap h5, ' +
+                            'html.browson-text-wrap h6, html.browson-text-wrap blockquote, html.browson-text-wrap figcaption, ' +
+                            'html.browson-text-wrap li, html.browson-text-wrap dt, html.browson-text-wrap dd { ' +
                             'white-space: normal !important; overflow-wrap: anywhere !important; ' +
-                            'word-break: break-word !important; max-width: 100% !important; box-sizing: border-box !important; } ' +
+                            'word-break: break-word !important; } ' +
                             'html.browson-text-wrap pre, html.browson-text-wrap code { ' +
                             'white-space: pre-wrap !important; overflow-wrap: anywhere !important; ' +
-                            'word-break: break-word !important; max-width: 100% !important; box-sizing: border-box !important; } ' +
-                            'html.browson-text-wrap img, html.browson-text-wrap video, html.browson-text-wrap canvas { ' +
-                            'max-width: 100% !important; height: auto; } ' +
-                            'html.browson-text-wrap input, html.browson-text-wrap textarea, html.browson-text-wrap select, ' +
-                            'html.browson-text-wrap button { box-sizing: border-box !important; max-width: 100% !important; }';
+                            'word-break: break-word !important; } ' +
+                            'html.browson-text-wrap :is(' + protectedContainers + ') :is(' + proseElements + ', pre, code) { ' +
+                            'white-space: revert !important; overflow-wrap: revert !important; ' +
+                            'word-break: revert !important; }';
                     }
                 } catch (e) {}
             })();

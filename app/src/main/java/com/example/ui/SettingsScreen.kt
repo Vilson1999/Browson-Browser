@@ -139,6 +139,7 @@ fun SettingsScreen(
     onUiDesignTierChange: (UiDesignTier) -> Unit = {},
     onToggleFloatingToolbar: (Boolean) -> Unit = {},
     onToggleFloatingAddressBar: (Boolean) -> Unit = {},
+    onAddressBarPositionChange: (com.example.model.AddressBarPosition) -> Unit = {},
     onToggleNarrowBars: (Boolean) -> Unit = {},
     onToggleReduceAnimations: (Boolean) -> Unit = {},
     onAnimationScaleChange: (Float) -> Unit,
@@ -155,6 +156,10 @@ fun SettingsScreen(
     onAddTool: (String) -> Unit,
     onMoveTool: (Int, Int) -> Unit,
     onResetTools: () -> Unit,
+    onRemoveBottomTool: (String) -> Boolean = { false },
+    onAddBottomTool: (String) -> Boolean = { false },
+    onMoveBottomTool: (Int, Int) -> Unit = { _, _ -> },
+    onResetBottomTools: () -> Unit = {},
     onRemoveToolbarTool: (String) -> Boolean,
     onAddToolbarTool: (String) -> Boolean,
     onMoveToolbarTool: (Int, Int) -> Unit,
@@ -168,6 +173,9 @@ fun SettingsScreen(
     onSelectNormalColor: (Long) -> Unit,
     onResetColor: () -> Unit,
     onToggleDesktopMode: (Boolean) -> Unit,
+    onViewModeChange: (com.example.model.BrowserViewMode) -> Unit = { mode ->
+        onToggleDesktopMode(mode == com.example.model.BrowserViewMode.DESKTOP)
+    },
     onToggleJavaScript: (Boolean) -> Unit,
     onToggleBlockThirdPartyCookies: (Boolean) -> Unit,
     onToggleAdBlock: (Boolean) -> Unit,
@@ -547,6 +555,7 @@ fun SettingsScreen(
                 badgeBgColor = badgeBgColor,
                 onToggleFloatingToolbar = onToggleFloatingToolbar,
                 onToggleFloatingAddressBar = onToggleFloatingAddressBar,
+                onAddressBarPositionChange = onAddressBarPositionChange,
                 onToggleNarrowBars = onToggleNarrowBars,
                 onThemeModeChange = onThemeModeChange,
                 onToggleAmoledMode = onToggleAmoledMode,
@@ -569,7 +578,11 @@ fun SettingsScreen(
                 onResetTools = onResetTools,
                 onRemoveTool = onRemoveTool,
                 onAddTool = onAddTool,
-                onMoveTool = onMoveTool
+                onMoveTool = onMoveTool,
+                onResetBottomTools = onResetBottomTools,
+                onRemoveBottomTool = onRemoveBottomTool,
+                onAddBottomTool = onAddBottomTool,
+                onMoveBottomTool = onMoveBottomTool
             )
             SettingsMenuPage.TOOLBAR -> settingsToolbarSubPage(
                 uiState = uiState,
@@ -689,6 +702,7 @@ fun SettingsScreen(
             SettingsMenuPage.BROWSER_CONTROLS -> settingsBrowserControlsSubPage(
                 uiState = uiState,
                 onToggleDesktopMode = onToggleDesktopMode,
+                onViewModeChange = onViewModeChange,
                 onToggleFullscreen = onToggleFullscreen,
                 onTogglePullToRefresh = onTogglePullToRefresh,
                 onToggleSwipeToolbarTabs = onToggleSwipeToolbarTabs,

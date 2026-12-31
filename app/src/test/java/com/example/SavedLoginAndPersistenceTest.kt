@@ -226,6 +226,52 @@ class SavedLoginAndPersistenceTest {
     }
 
     @Test
+    fun `autofill bar keyboard button triggers keyboard fallback callback`() {
+        var keyboardRequested = false
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.LIGHT) {
+                AutofillLoginBar(
+                    logins = listOf(
+                        SavedLoginEntry("1", "x.com", "https://x.com", "x_account", "pw1")
+                    ),
+                    onSelectLogin = {},
+                    onDismiss = {},
+                    onUseKeyboard = { keyboardRequested = true }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("autofill_login_keyboard_button")
+            .assertIsDisplayed()
+            .performClick()
+        assertTrue(keyboardRequested)
+    }
+
+    @Test
+    fun `login scripts include one-tap autofill interception and state sync helpers`() {
+        val captureJs = WebLoginScripts.buildLoginCaptureJs()
+        assertTrue(captureJs.contains("login_field_tapped"))
+        assertTrue(captureJs.contains("onLoginFieldTapped"))
+        assertTrue(captureJs.contains("isLoginAutofillField"))
+        assertTrue(captureJs.contains("__browsonFocusLastLoginField"))
+        assertTrue(captureJs.contains("new-password"))
+
+        val syncJs = WebLoginScripts.buildAutofillStateSyncJs(
+            hasAutofill = true,
+            barVisible = false,
+            dismissed = false
+        )
+        assertTrue(syncJs.contains("window.__browsonHasAutofillForSite = true;"))
+        assertTrue(syncJs.contains("window.__browsonAutofillBarVisible = false;"))
+        assertTrue(syncJs.contains("window.__browsonAutofillDismissed = false;"))
+
+        val fillJs = WebLoginScripts.buildAutofillLoginJs("u@example.com", "pw")
+        assertTrue(fillJs.contains("window.__browsonAutofillDismissed = true;"))
+        assertTrue(fillJs.contains(".blur()"))
+        assertTrue(WebLoginScripts.buildFocusLastLoginFieldJs().contains("__browsonFocusLastLoginField"))
+    }
+
+    @Test
     fun `settings saved logins folder displays entries and toggles`() {
         var keepSignedIn = true
         var deletedId = ""

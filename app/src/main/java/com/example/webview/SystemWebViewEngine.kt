@@ -108,6 +108,9 @@ object SystemWebViewEngine {
     private val mediaBridgeHandlers = Collections.synchronizedMap(
         WeakHashMap<WebView, (String) -> Unit>()
     )
+    private val appliedUaIdentityBySettings = Collections.synchronizedMap(
+        WeakHashMap<WebSettings, String>()
+    )
     private val lastCookieFlushMs = AtomicLong(0L)
     private val backgroundIoExecutor = ThreadPoolExecutor(
         0,
@@ -191,12 +194,22 @@ object SystemWebViewEngine {
                             val reqHost = reqUri.host?.lowercase().orEmpty()
                             val pageHost = runCatching { Uri.parse(effectivePageUrl).host?.lowercase() }.getOrNull().orEmpty()
                             if (reqHost.isNotEmpty() && reqHost != pageHost) {
-                                val cachedDns = com.example.network.WebViewDnsResolver.getCachedResult(
+                                val resolvedDns = com.example.network.WebViewDnsResolver.getCachedResult(
                                     reqHost,
                                     dnsCfg.effectiveProvider,
                                     dnsCfg.effectiveCustomDns
+                                ) ?: com.example.network.WebViewDnsResolver.resolveHostWithBriefWait(
+                                    host = reqHost,
+                                    provider = dnsCfg.effectiveProvider,
+                                    customDns = dnsCfg.effectiveCustomDns,
+                                    timeoutMs = 250L
                                 )
-                                if (cachedDns?.isBlocked == true) {
+                                if (resolvedDns?.isBlocked == true) {
+                                    com.example.blocker.ContentBlockerEngine.recordDnsBlockedEvent(
+                                        host = reqHost,
+                                        pageHost = pageHost,
+                                        providerLabel = dnsCfg.effectiveCustomDns?.name ?: dnsCfg.effectiveProvider.label
+                                    )
                                     val inferred = ContentBlockerEngine.inferResourceType(reqUrl, headers)
                                     return com.example.network.WebViewAdBlocker.blockedResponse(reqUrl, inferred)
                                 }
@@ -353,9 +366,28 @@ object SystemWebViewEngine {
         return sanitized.ifEmpty { MOBILE_CHROME_FALLBACK_USER_AGENT }
     }
 
+    internal fun buildTabletUserAgent(rawMobileUserAgent: String?): String {
+        val sanitizedMobile = sanitizeMobileUserAgent(rawMobileUserAgent)
+        val withoutMobileToken = sanitizedMobile
+            .replace(Regex("\\s+Mobile(?=\\s+Safari/)", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("\\s{2,}"), " ")
+            .trim()
+        return withoutMobileToken.ifEmpty {
+            MOBILE_CHROME_FALLBACK_USER_AGENT.replace(" Mobile Safari/", " Safari/")
+        }
+    }
+
     internal fun buildCompatibleUserAgentMetadata(
         desiredUserAgent: String,
         isDesktopSite: Boolean
+    ): UserAgentMetadata = buildCompatibleUserAgentMetadata(
+        desiredUserAgent = desiredUserAgent,
+        viewMode = if (isDesktopSite) com.example.model.BrowserViewMode.DESKTOP else com.example.model.BrowserViewMode.MOBILE
+    )
+
+    internal fun buildCompatibleUserAgentMetadata(
+        desiredUserAgent: String,
+        viewMode: com.example.model.BrowserViewMode
     ): UserAgentMetadata {
         val fullVersion = CHROME_VERSION_REGEX.find(desiredUserAgent)?.groupValues?.getOrNull(1)
             ?.takeIf { it.isNotBlank() } ?: "136.0.0.0"
@@ -377,11 +409,13 @@ object SystemWebViewEngine {
                 .setFullVersion("99.0.0.0")
                 .build()
         )
+        val isDesktop = viewMode == com.example.model.BrowserViewMode.DESKTOP
+        val isMobile = viewMode == com.example.model.BrowserViewMode.MOBILE
         return UserAgentMetadata.Builder()
             .setBrandVersionList(brands)
             .setFullVersion(fullVersion)
-            .setPlatform(if (isDesktopSite) "Linux" else "Android")
-            .setMobile(!isDesktopSite)
+            .setPlatform(if (isDesktop) "Linux" else "Android")
+            .setMobile(isMobile)
             .build()
     }
 
@@ -391,6 +425,24 @@ object SystemWebViewEngine {
         desiredUserAgent: String,
         isDesktopSite: Boolean
     ) {
+        applyBrowserCompatibilityIdentity(
+            settings = settings,
+            desiredUserAgent = desiredUserAgent,
+            viewMode = if (isDesktopSite) com.example.model.BrowserViewMode.DESKTOP else com.example.model.BrowserViewMode.MOBILE
+        )
+    }
+
+    @android.annotation.SuppressLint("RestrictedApi")
+    private fun applyBrowserCompatibilityIdentity(
+        settings: WebSettings,
+        desiredUserAgent: String,
+        viewMode: com.example.model.BrowserViewMode
+    ) {
+        val identityKey = "${viewMode.name}|$desiredUserAgent"
+        if (appliedUaIdentityBySettings[settings] == identityKey) {
+            return
+        }
+        appliedUaIdentityBySettings[settings] = identityKey
         runCatching {
             if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
                 WebSettingsCompat.setRequestedWithHeaderOriginAllowList(settings, emptySet())
@@ -400,10 +452,21 @@ object SystemWebViewEngine {
             if (WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) {
                 WebSettingsCompat.setUserAgentMetadata(
                     settings,
-                    buildCompatibleUserAgentMetadata(desiredUserAgent, isDesktopSite)
+                    buildCompatibleUserAgentMetadata(desiredUserAgent, viewMode)
                 )
             }
         }
+    }
+
+    fun terminateUnresponsiveRenderer(renderer: androidx.webkit.WebViewRenderProcess?): Boolean {
+        if (renderer == null) return false
+        return runCatching {
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_VIEW_RENDERER_TERMINATE)) {
+                renderer.terminate()
+            } else {
+                false
+            }
+        }.getOrDefault(false)
     }
 
     val SUPPORTED_TRANSLATE_LANGUAGES = listOf(
@@ -438,6 +501,12 @@ object SystemWebViewEngine {
         val supportsRender = runCatching {
             WebViewFeature.isFeatureSupported(WebViewFeature.WEB_VIEW_RENDERER_CLIENT_BASIC_USAGE)
         }.getOrDefault(false)
+        val supportsTerminate = runCatching {
+            WebViewFeature.isFeatureSupported(WebViewFeature.WEB_VIEW_RENDERER_TERMINATE)
+        }.getOrDefault(false)
+        val multiProcess = runCatching {
+            WebViewCompat.isMultiProcessEnabled()
+        }.getOrDefault(false)
 
         _engineInfo.value = WebViewEngineInfo(
             packageName = pkgName,
@@ -448,7 +517,9 @@ object SystemWebViewEngine {
             isWarmedUp = _engineInfo.value.isWarmedUp,
             supportsAlgorithmicDarkening = supportsDark,
             supportsSafeBrowsing = supportsSafe,
-            supportsRenderProcessClient = supportsRender
+            supportsRenderProcessClient = supportsRender,
+            isMultiProcessEnabled = multiProcess,
+            supportsRendererTerminate = supportsTerminate
         )
 
         if (webViewStartUpInProgress.get() || _engineInfo.value.isWarmedUp) {
@@ -520,6 +591,9 @@ object SystemWebViewEngine {
             settings.layoutAlgorithm = WebSettings.LayoutAlgorithm.NORMAL
             settings.loadsImagesAutomatically = true
             settings.blockNetworkImage = false
+            webView.scrollBarStyle = View.SCROLLBARS_INSIDE_OVERLAY
+            webView.isScrollbarFadingEnabled = true
+            webView.overScrollMode = View.OVER_SCROLL_NEVER
             runCatching { settings.offscreenPreRaster = false }
             runCatching {
                 if (WebViewFeature.isFeatureSupported(WebViewFeature.BACK_FORWARD_CACHE)) {
@@ -583,22 +657,26 @@ object SystemWebViewEngine {
         if (!settings.loadsImagesAutomatically) settings.loadsImagesAutomatically = true
         if (settings.blockNetworkImage) settings.blockNetworkImage = false
         runCatching {
-            val wantPreRaster = TabWebViewPool.shouldUseOffscreenPreRaster()
+            val wantPreRaster = config.isForegroundTab && TabWebViewPool.shouldUseOffscreenPreRaster()
             if (settings.offscreenPreRaster != wantPreRaster) {
                 settings.offscreenPreRaster = wantPreRaster
             }
         }
 
-        val desiredUa = if (config.isDesktopSite) {
-            DESKTOP_USER_AGENT
-        } else {
-            cachedDefaultMobileUserAgent ?: settings.userAgentString
+        val effectiveViewMode = config.resolvedViewMode
+        val desiredUa = when (effectiveViewMode) {
+            com.example.model.BrowserViewMode.DESKTOP -> DESKTOP_USER_AGENT
+            com.example.model.BrowserViewMode.TABLET -> buildTabletUserAgent(
+                cachedDefaultMobileUserAgent ?: settings.userAgentString
+            )
+            com.example.model.BrowserViewMode.MOBILE ->
+                cachedDefaultMobileUserAgent ?: settings.userAgentString
         }
         if (settings.userAgentString != desiredUa) {
             settings.userAgentString = desiredUa
             runCatching { webView.setInitialScale(0) }
         }
-        applyBrowserCompatibilityIdentity(settings, desiredUa, isDesktopSite = config.isDesktopSite)
+        applyBrowserCompatibilityIdentity(settings, desiredUa, viewMode = effectiveViewMode)
         val targetLayoutAlgorithm = if (config.textWrapEnabled) {
             WebSettings.LayoutAlgorithm.TEXT_AUTOSIZING
         } else {
@@ -612,7 +690,7 @@ object SystemWebViewEngine {
         if (webView.layerType != View.LAYER_TYPE_NONE) {
             webView.setLayerType(View.LAYER_TYPE_NONE, null)
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        if (config.isForegroundTab && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             runCatching {
                 if (webView.rendererRequestedPriority != WebView.RENDERER_PRIORITY_IMPORTANT ||
                     webView.rendererPriorityWaivedWhenNotVisible
@@ -621,9 +699,13 @@ object SystemWebViewEngine {
                 }
             }
         }
+        if (webView.scrollBarStyle != View.SCROLLBARS_INSIDE_OVERLAY) {
+            webView.scrollBarStyle = View.SCROLLBARS_INSIDE_OVERLAY
+        }
         if (!webView.isVerticalScrollBarEnabled) webView.isVerticalScrollBarEnabled = true
         if (!webView.isHorizontalScrollBarEnabled) webView.isHorizontalScrollBarEnabled = true
         if (!webView.isScrollbarFadingEnabled) webView.isScrollbarFadingEnabled = true
+        (webView as? BackgroundCapableWebView)?.setPullToRefreshOverScrollMode(config.pullToRefreshEnabled)
 
         runCatching {
             if (WebViewFeature.isFeatureSupported(WebViewFeature.SAFE_BROWSING_ENABLE)) {
@@ -973,7 +1055,7 @@ object SystemWebViewEngine {
 
     const val PREVIEW_CAPTURE_MIN_PROGRESS: Int = 100
     const val PREVIEW_CAPTURE_FIRST_DELAY_MS: Long = 1_000L
-    const val PREVIEW_CAPTURE_SECOND_DELAY_MS: Long = 4_000L
+    const val PREVIEW_CAPTURE_SECOND_DELAY_MS: Long = 3_000L
     const val PREVIEW_CAPTURE_SCROLL_IDLE_MS: Long = 500L
     const val PREVIEW_CAPTURE_STATIC_DELAY_MS: Long = PREVIEW_CAPTURE_FIRST_DELAY_MS
     const val PREVIEW_CAPTURE_DELAY_MS: Long = PREVIEW_CAPTURE_SECOND_DELAY_MS

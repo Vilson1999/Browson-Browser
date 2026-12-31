@@ -143,12 +143,13 @@ class ExampleUnitTest {
   @Test
   fun testToolbarMenuAllowedAndRemovedTools() {
     val removedIds = setOf(
-      "bookmarks", "new_tab", "share", "dark_mode", "desktop",
+      "new_tab", "share", "dark_mode", "desktop",
       "find", "reader", "ad_block", "privacy_dashboard", "offline",
       "translate", "incognito", "print", "clear_data", "zoom",
       "cookie", "view_source", "night_light", "home"
     )
-    assertEquals(listOf("history", "downloads", "full_screen"), com.example.model.BrowserToolCatalog.DEFAULT_AVAILABLE_TOOLBAR_IDS)
+    val expectedToolbarAvailable = listOf("history", "downloads", "bookmarks", "media_grab", "full_screen", "close_app")
+    assertEquals(expectedToolbarAvailable, com.example.model.BrowserToolCatalog.DEFAULT_AVAILABLE_TOOLBAR_IDS)
     assertTrue(removedIds.none { it in com.example.model.BrowserToolCatalog.DEFAULT_AVAILABLE_TOOLBAR_IDS })
     assertTrue(removedIds.none { it in com.example.model.BrowserToolCatalog.ALLOWED_TOOLBAR_TOOL_IDS })
     assertFalse("reader" in com.example.model.BrowserToolCatalog.ALLOWED_TOOL_MENU_IDS)
@@ -159,10 +160,42 @@ class ExampleUnitTest {
     assertFalse("desktop" in com.example.model.BrowserToolCatalog.DEFAULT_AVAILABLE_IDS)
 
     val viewModel = com.example.ui.BrowserViewModel()
-    assertEquals(listOf("history", "downloads", "full_screen"), viewModel.uiState.value.availableToolbarToolIds)
-    assertFalse(viewModel.addToolToToolbar("bookmarks"))
+    assertEquals(expectedToolbarAvailable, viewModel.uiState.value.availableToolbarToolIds)
+    assertFalse(viewModel.addToolToToolbar("share"))
+    assertTrue(viewModel.addToolToToolbar("bookmarks"))
+    assertTrue("bookmarks" in viewModel.uiState.value.activeToolbarToolIds)
+    assertTrue(viewModel.removeToolFromToolbar("bookmarks"))
+    assertTrue(viewModel.addToolToToolbar("close_app"))
+    assertTrue("close_app" in viewModel.uiState.value.activeToolbarToolIds)
+    assertTrue(viewModel.removeToolFromToolbar("close_app"))
+    assertTrue(viewModel.addToolToToolbar("media_grab"))
+    assertTrue("media_grab" in viewModel.uiState.value.activeToolbarToolIds)
+    assertTrue(viewModel.removeToolFromToolbar("media_grab"))
     assertTrue(viewModel.addToolToToolbar("history"))
     assertTrue("history" in viewModel.uiState.value.activeToolbarToolIds)
+  }
+
+  @Test
+  fun testBottomToolMenuCustomizationAndLockedButtons() {
+    val expectedChangeable = listOf(
+      "theme_switch", "add_bookmark", "add_speed_dial",
+      "proxy", "dns", "downloads", "bookmarks", "history",
+      "media_grab", "clear_data", "full_screen", "data_saving",
+      "share", "copy_link"
+    )
+    assertEquals(listOf("theme_switch", "add_bookmark", "add_speed_dial"), com.example.model.BrowserToolCatalog.DEFAULT_BOTTOM_TOOL_MENU_IDS)
+    assertEquals(expectedChangeable, com.example.model.BrowserToolCatalog.ALLOWED_BOTTOM_TOOL_MENU_IDS)
+    assertEquals(listOf("settings", "close_app"), com.example.model.BrowserToolCatalog.LOCKED_BOTTOM_TOOL_MENU_IDS)
+
+    val viewModel = com.example.ui.BrowserViewModel()
+    assertFalse(viewModel.removeBottomToolFromMenu("settings"))
+    assertFalse(viewModel.removeBottomToolFromMenu("close_app"))
+    assertFalse(viewModel.addBottomToolToMenu("proxy")) // already 3 active
+    assertTrue(viewModel.removeBottomToolFromMenu("add_speed_dial"))
+    assertTrue(viewModel.addBottomToolToMenu("proxy"))
+    assertEquals(listOf("theme_switch", "add_bookmark", "proxy"), viewModel.uiState.value.activeBottomToolMenuIds)
+    viewModel.resetBottomToolMenu()
+    assertEquals(listOf("theme_switch", "add_bookmark", "add_speed_dial"), viewModel.uiState.value.activeBottomToolMenuIds)
   }
 
   @Test

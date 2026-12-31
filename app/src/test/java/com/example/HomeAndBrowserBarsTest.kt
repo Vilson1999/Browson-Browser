@@ -106,9 +106,15 @@ class HomeAndBrowserBarsTest {
     @Test
     fun `viewmodel manages separate scroll bar hiding flags and resets visibility cleanly`() {
         val viewModel = BrowserViewModel()
+        assertFalse(viewModel.uiState.value.hideAddressBarOnScroll)
+        assertFalse(viewModel.uiState.value.hideToolbarOnScroll)
+        assertTrue(viewModel.uiState.value.areWebBarsVisible)
+
+        // Enable scroll-hide toggles to verify hide and restore behavior
+        viewModel.setHideAddressBarOnScroll(true)
+        viewModel.setHideToolbarOnScroll(true)
         assertTrue(viewModel.uiState.value.hideAddressBarOnScroll)
         assertTrue(viewModel.uiState.value.hideToolbarOnScroll)
-        assertTrue(viewModel.uiState.value.areWebBarsVisible)
 
         viewModel.navigateToUrl("https://example.com", "Example")
         viewModel.setWebBarsVisible(false)
@@ -132,10 +138,12 @@ class HomeAndBrowserBarsTest {
         viewModel.setWebBarsVisible(false)
         assertTrue(viewModel.uiState.value.areWebBarsVisible)
 
-        // Reset restores defaults
+        // Reset restores defaults (both off)
+        viewModel.setHideAddressBarOnScroll(true)
+        viewModel.setHideToolbarOnScroll(true)
         viewModel.resetAllSettings()
-        assertTrue(viewModel.uiState.value.hideAddressBarOnScroll)
-        assertTrue(viewModel.uiState.value.hideToolbarOnScroll)
+        assertFalse(viewModel.uiState.value.hideAddressBarOnScroll)
+        assertFalse(viewModel.uiState.value.hideToolbarOnScroll)
         assertTrue(viewModel.uiState.value.areWebBarsVisible)
     }
 

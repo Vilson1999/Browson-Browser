@@ -1857,7 +1857,8 @@ class HlsToMp4Downloader(
                 builder.header("Range", "bytes=$start-$end")
             }
 
-            val activeClient = if (profile.forceHttp1) DownloadHttpCompat.http1ClientFor(httpClient) else httpClient
+            val proxiedClient = com.example.proxy.ProxyManager.getOkHttpClient(httpClient, forDownloads = true)
+            val activeClient = if (profile.forceHttp1) DownloadHttpCompat.http1ClientFor(proxiedClient) else proxiedClient
             val call = activeClient.newCall(builder.build())
             registerCall(call)
             val job = currentCoroutineContext()[kotlinx.coroutines.Job]

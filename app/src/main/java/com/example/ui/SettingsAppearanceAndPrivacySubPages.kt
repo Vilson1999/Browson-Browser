@@ -48,6 +48,8 @@ import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.UnfoldLess
+import androidx.compose.material.icons.filled.VerticalAlignBottom
+import androidx.compose.material.icons.filled.VerticalAlignTop
 import androidx.compose.material.icons.filled.ViewStream
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -371,6 +373,7 @@ internal fun LazyListScope.settingsAppearanceSubPage(
     onToggleForceDarkWeb: (Boolean) -> Unit,
     onToggleFloatingToolbar: (Boolean) -> Unit = {},
     onToggleFloatingAddressBar: (Boolean) -> Unit = {},
+    onAddressBarPositionChange: (com.example.model.AddressBarPosition) -> Unit = {},
     onToggleNarrowBars: (Boolean) -> Unit = {}
 ) {
     item {
@@ -388,13 +391,100 @@ internal fun LazyListScope.settingsAppearanceSubPage(
             HorizontalDivider(color = appTheme.cardBorder)
             SettingsIconToggleRow(
                 title = "Pill Address Bar",
-                subtitle = if (uiState.floatingAddressBarEnabled) "Floating pill top bar" else "Docked full-width top bar",
+                subtitle = if (uiState.floatingAddressBarEnabled) {
+                    "Floating pill over webpage • auto-hides after 3s"
+                } else {
+                    "Docked full-width top bar"
+                },
                 checked = uiState.floatingAddressBarEnabled,
                 onCheckedChange = onToggleFloatingAddressBar,
                 icon = Icons.Filled.Search,
                 iconTint = Color(0xFF10B981),
                 modifier = Modifier.testTag("toggle_floating_address_bar")
             )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 48.dp, top = 4.dp, bottom = 10.dp)
+                    .alpha(if (uiState.floatingAddressBarEnabled) 1f else 0.55f)
+                    .testTag("address_bar_position_section")
+            ) {
+                Text(
+                    text = "Address Bar Position",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = appTheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("address_bar_position_row"),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    listOf(
+                        Triple(
+                            com.example.model.AddressBarPosition.TOP,
+                            "Top",
+                            Icons.Filled.VerticalAlignTop
+                        ),
+                        Triple(
+                            com.example.model.AddressBarPosition.BOTTOM,
+                            "Bottom",
+                            Icons.Filled.VerticalAlignBottom
+                        )
+                    ).forEach { (position, label, icon) ->
+                        val selected = uiState.addressBarPosition == position
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (selected) {
+                                appTheme.primary.copy(alpha = 0.16f)
+                            } else {
+                                appTheme.surfaceVariant.copy(alpha = 0.55f)
+                            },
+                            border = BorderStroke(
+                                width = if (selected) 1.5.dp else 1.dp,
+                                color = if (selected) appTheme.primary else appTheme.cardBorder
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable(
+                                    role = androidx.compose.ui.semantics.Role.Tab,
+                                    onClickLabel = "$label address bar position"
+                                ) { onAddressBarPositionChange(position) }
+                                .testTag("address_bar_position_${position.name.lowercase()}")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = label,
+                                    tint = if (selected) appTheme.primary else appTheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = label,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) appTheme.primary else appTheme.onSurface,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
             HorizontalDivider(color = appTheme.cardBorder)
             SettingsIconToggleRow(
                 title = "Narrow Top/Bottom Bar",

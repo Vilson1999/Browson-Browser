@@ -76,6 +76,9 @@ data class ProxyServer(
     val hasAuth: Boolean
         get() = username.isNotBlank() || password.isNotBlank()
 
+    val requiresSocksAuthWarning: Boolean
+        get() = hasAuth && (type == ProxyType.SOCKS5 || type == ProxyType.SOCKS5H)
+
     val formattedHost: String
         get() {
             val trimmed = host.trim().removePrefix("[").removeSuffix("]")
@@ -137,6 +140,13 @@ object ProxyValidator {
     fun normalizeBypassRules(raw: String): String =
         parseBypassList(raw).joinToString(", ")
 
+    private fun decodeUriComponent(raw: String): String {
+        if (!raw.contains('%')) return raw
+        return runCatching {
+            java.net.URLDecoder.decode(raw.replace("+", "%2B"), "UTF-8")
+        }.getOrDefault(raw)
+    }
+
     fun tryParseUri(raw: String): ProxyServer? {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return null
@@ -153,9 +163,13 @@ object ProxyValidator {
         val rawHost = uri.host?.trim()?.removePrefix("[")?.removeSuffix("]").orEmpty()
         if (rawHost.isBlank()) return null
         val port = if (uri.port in 1..65535) uri.port else type.defaultPort
-        val userInfo = uri.userInfo.orEmpty()
-        val username = if (userInfo.contains(':')) userInfo.substringBefore(':') else userInfo
-        val password = if (userInfo.contains(':')) userInfo.substringAfter(':') else ""
+        val rawUserInfo = uri.rawUserInfo.orEmpty()
+        val username = decodeUriComponent(
+            if (rawUserInfo.contains(':')) rawUserInfo.substringBefore(':') else rawUserInfo
+        )
+        val password = decodeUriComponent(
+            if (rawUserInfo.contains(':')) rawUserInfo.substringAfter(':') else ""
+        )
         return ProxyServer(
             name = "$rawHost:$port",
             type = type,

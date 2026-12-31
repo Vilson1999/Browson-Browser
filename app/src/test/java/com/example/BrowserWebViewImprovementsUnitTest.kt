@@ -147,4 +147,28 @@ class BrowserWebViewImprovementsUnitTest {
         )
         assertNull(ignoredEmpty)
     }
+
+    @Test
+    fun `runtime config and engine info expose rendering and renderer control defaults`() {
+        val cfg = com.example.webview.WebViewRuntimeConfig()
+        assertTrue(cfg.isForegroundTab)
+        assertTrue(cfg.pullToRefreshEnabled)
+
+        val info = com.example.webview.WebViewEngineInfo()
+        assertFalse(info.isMultiProcessEnabled)
+        assertFalse(info.supportsRendererTerminate)
+    }
+
+    @Test
+    fun `webview command supports hard reload scroll and zoom controls`() {
+        val cmds: List<com.example.webview.WebViewCommand> = listOf(
+            com.example.webview.WebViewCommand.HardReload,
+            com.example.webview.WebViewCommand.ScrollToTop,
+            com.example.webview.WebViewCommand.ScrollToBottom,
+            com.example.webview.WebViewCommand.PageUp,
+            com.example.webview.WebViewCommand.PageDown,
+            com.example.webview.WebViewCommand.ResetZoom
+        )
+        assertEquals(6, cmds.distinct().size)
+    }
 }

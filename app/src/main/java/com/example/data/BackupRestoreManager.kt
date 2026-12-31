@@ -585,8 +585,8 @@ object BackupRestoreManager {
             webZoomPercent = s.optInt("webZoomPercent", 100).coerceIn(70, 150),
             pinchToZoomEnabled = s.optBoolean("pinchToZoomEnabled", true),
             textWrapEnabled = s.optBoolean("textWrapEnabled", false),
-            hideAddressBarOnScroll = s.optBoolean("hideAddressBarOnScroll", true),
-            hideToolbarOnScroll = s.optBoolean("hideToolbarOnScroll", true),
+            hideAddressBarOnScroll = s.optBoolean("hideAddressBarOnScroll", false),
+            hideToolbarOnScroll = s.optBoolean("hideToolbarOnScroll", false),
             siteThemeColorBarEnabled = s.optBoolean("siteThemeColorBarEnabled", true),
             wifiOnlyDownloads = s.optBoolean("wifiOnlyDownloads", false),
             externalAppLinkMode = runCatching {

@@ -623,25 +623,37 @@ object WebViewSessionBinder {
             session.previewRetryCount = 0
             val gen = ++session.previewCaptureGeneration
 
-            // Single snapshot once the top of the page finishes loading (deferred until scroll stops if user scrolls first).
-            wv.postDelayed({
-                if (session.isDestroyed || session.previewCaptureGeneration != gen) return@postDelayed
-                if (session.previewFirstSnapshotTaken) return@postDelayed
-                if (session.previewIsCurrentlyScrolling) {
-                    session.previewFirstSnapshotWaitingForScrollStop = true
-                    return@postDelayed
+            // Static pages capture after 1s; dynamic or still-loading pages wait 3s.
+            fun scheduleCaptureWithDelay(delayMs: Long) {
+                wv.postDelayed({
+                    if (session.isDestroyed || session.previewCaptureGeneration != gen) return@postDelayed
+                    if (session.previewFirstSnapshotTaken) return@postDelayed
+                    if (session.previewIsCurrentlyScrolling) {
+                        session.previewFirstSnapshotWaitingForScrollStop = true
+                        return@postDelayed
+                    }
+                    executeSinglePreviewCapture(
+                        view = wv,
+                        resolvedUrl = wv.url?.takeUnless { isBlankOrAboutBlank(it) } ?: resolvedUrl,
+                        pageKey = pageKey,
+                        captureGen = gen,
+                        targetProgress = 100,
+                        attempt = 0,
+                        stage = 1,
+                        fromScrollStop = false
+                    )
+                }, delayMs)
+            }
+            val probeResult = runCatching {
+                wv.evaluateJavascript(SystemWebViewEngine.buildPreviewDynamicPageProbeJs()) { raw ->
+                    if (session.isDestroyed || session.previewCaptureGeneration != gen) return@evaluateJavascript
+                    val isDynamic = raw?.trim()?.removeSurrounding("\"") == "1"
+                    scheduleCaptureWithDelay(SystemWebViewEngine.resolvePreviewCaptureDelayMs(isDynamic))
                 }
-                executeSinglePreviewCapture(
-                    view = wv,
-                    resolvedUrl = wv.url?.takeUnless { isBlankOrAboutBlank(it) } ?: resolvedUrl,
-                    pageKey = pageKey,
-                    captureGen = gen,
-                    targetProgress = 100,
-                    attempt = 0,
-                    stage = 1,
-                    fromScrollStop = false
-                )
-            }, SystemWebViewEngine.PREVIEW_CAPTURE_FIRST_DELAY_MS)
+            }
+            if (probeResult.isFailure) {
+                scheduleCaptureWithDelay(SystemWebViewEngine.PREVIEW_CAPTURE_FIRST_DELAY_MS)
+            }
         }
 
         fun injectLoginScriptsAndDetectAutofill(wv: WebView?, targetUrl: String) {
@@ -670,35 +682,17 @@ object WebViewSessionBinder {
                     wv.evaluateJavascript(WebLoginScripts.buildLoginCaptureJs(), null)
                 }
                 val matching = persistent()?.savedLoginsForSite(targetUrl).orEmpty()
-                if (matching.isEmpty()) {
-                    liveUi.onAutofillSuggestionsUi(emptyList())
-                } else {
-                    val detectJs = WebLoginScripts.buildDetectLoginFormJs()
-                    val probeNavGen = session.navigationGeneration.get()
-                    fun probeForm() {
-                        if (session.isDestroyed || session.navigationGeneration.get() != probeNavGen) return
-                        val u = ui() ?: return
-                        if (!isCurrentTab()) return
-                        runCatching {
-                            wv.evaluateJavascript(detectJs) { rawResult ->
-                                if (session.isDestroyed ||
-                                    session.navigationGeneration.get() != probeNavGen ||
-                                    !isCurrentTab()
-                                ) return@evaluateJavascript
-                                val clean = rawResult?.trim()?.removeSurrounding("\"")
-                                    ?.replace("\\\"", "\"")
-                                    .orEmpty()
-                                val hasLoginForm = runCatching {
-                                    val json = JSONObject(clean)
-                                    json.optBoolean("hasPasswordField") || json.optBoolean("hasUsernameField")
-                                }.getOrDefault(false)
-                                u.onAutofillSuggestionsUi(if (hasLoginForm) matching else emptyList())
-                            }
-                        }
-                    }
-                    probeForm()
-                    wv.postDelayed({ probeForm() }, 600L)
-                }
+                liveUi.onHasAutofillForSiteUi(matching)
+                // Keep the bar hidden until the user taps a login field once.
+                liveUi.onAutofillSuggestionsUi(emptyList())
+                wv.evaluateJavascript(
+                    WebLoginScripts.buildAutofillStateSyncJs(
+                        hasAutofill = matching.isNotEmpty(),
+                        barVisible = false,
+                        dismissed = false
+                    ),
+                    null
+                )
             }
         }
 
@@ -765,6 +759,22 @@ object WebViewSessionBinder {
                                 post {
                                     if (!session.isDestroyed) {
                                         persistent()?.onLoginCredentialsSubmitted(effectiveOrigin, u, p)
+                                    }
+                                }
+                            }
+                            "login_field_tapped" -> {
+                                val claimedOrigin = json.optString("originUrl").trim()
+                                val effectiveOrigin = when {
+                                    isTrustedBridgeOrigin(originStr) -> originStr
+                                    isTrustedBridgeOrigin(claimedOrigin) -> claimedOrigin
+                                    else -> session.pageUrlRef.get().orEmpty()
+                                }
+                                if (!isTrustedBridgeOrigin(effectiveOrigin)) return@addWebMessageListener
+                                val isPassword = json.optBoolean("isPassword", false)
+                                val allowKeyboard = json.optBoolean("allowKeyboard", false)
+                                post {
+                                    if (!session.isDestroyed && isCurrentTab()) {
+                                        ui()?.onLoginFieldTappedUi(effectiveOrigin, isPassword, allowKeyboard)
                                     }
                                 }
                             }
@@ -1307,6 +1317,18 @@ object WebViewSessionBinder {
                                 }
                             }
                         }
+                        @JavascriptInterface
+                        fun onLoginFieldTapped(originUrl: String?, isPassword: Boolean, allowKeyboard: Boolean) {
+                            if (session.isDestroyed) return
+                            val resolvedPageUrl = originUrl?.trim()?.takeIf { it.isNotBlank() }
+                                ?: session.pageUrlRef.get().orEmpty()
+                            if (!isTrustedBridgeOrigin(resolvedPageUrl)) return
+                            post {
+                                if (!session.isDestroyed && isCurrentTab()) {
+                                    ui()?.onLoginFieldTappedUi(resolvedPageUrl, isPassword, allowKeyboard)
+                                }
+                            }
+                        }
                     },
                     "BrowsonLoginBridge"
                 )
@@ -1751,7 +1773,7 @@ object WebViewSessionBinder {
                     cachedScrollUrl = curPageUrl
                     cachedIsPureBenchmark = SystemWebViewEngine.isPureBenchmarkHost(curPageUrl)
                 }
-                if ((!liveCfg.hideAddressBarOnScroll && !liveCfg.hideToolbarOnScroll) ||
+                if ((!liveCfg.hideAddressBarOnScroll && !liveCfg.hideToolbarOnScroll && !liveCfg.floatingAddressBarEnabled) ||
                     liveCfg.capturePreviewSignal ||
                     !liveCfg.isScreenActive ||
                     liveCfg.isEditingUrl ||
@@ -1763,6 +1785,22 @@ object WebViewSessionBinder {
                     return@setOnScrollChangeListener
                 }
                 val scrollDy = scrollY - oldScrollY
+                if (liveCfg.floatingAddressBarEnabled &&
+                    !withinResizeEchoGuard &&
+                    !session.isTouchInNestedScroller.get() &&
+                    scrollDy < 0
+                ) {
+                    val contradictsFinger = activePointerDown && netFingerDragY < -18f
+                    if (!contradictsFinger) {
+                        persistent()?.onFloatingAddressBarScroll(
+                            scrollDy = scrollDy,
+                            scrollY = scrollY.coerceAtLeast(0)
+                        )
+                    }
+                }
+                if (!liveCfg.hideAddressBarOnScroll && !liveCfg.hideToolbarOnScroll) {
+                    return@setOnScrollChangeListener
+                }
                 if (liveCfg.hideAddressBarOnScroll &&
                     activePointerDown &&
                     !withinResizeEchoGuard &&
@@ -2170,9 +2208,9 @@ object WebViewSessionBinder {
                     // Fast exit for subresources when ad blocking, DNS blocking, data saving, and media sniffing are all inactive.
                     if (!request.isForMainFrame) {
                         val quickAdBlock = SiteSettingsStore.getRule(pageUrl)?.adBlockEnabled ?: liveCfg.adBlockEnabled
-                        val quickDnsEnabled = WebViewDnsResolver.currentActiveConfig().enabled
-                        val quickProvider = if (liveCfg.dnsProvider == DnsProvider.SYSTEM) DnsProvider.CLOUDFLARE else liveCfg.dnsProvider
-                        val quickDnsCanBlock = quickDnsEnabled && (quickProvider.blocksAds || liveCfg.customDns != null)
+                        val quickDnsCfg = WebViewDnsResolver.currentActiveConfig()
+                        val quickDnsCanBlock = quickDnsCfg.enabled &&
+                            (quickDnsCfg.effectiveProvider.blocksAds || quickDnsCfg.effectiveCustomDns != null)
                         if (!quickAdBlock && !quickDnsCanBlock && !liveCfg.dataSavingEnabled && !liveCfg.pageMediaSniffingEnabled) {
                             return super.shouldInterceptRequest(view, request)
                         }
@@ -2245,10 +2283,11 @@ object WebViewSessionBinder {
                     }
 
                     val blockAdsHere = SiteSettingsStore.getRule(effectivePageUrl)?.adBlockEnabled ?: liveCfg.adBlockEnabled
-                    val dnsEnabledNow = WebViewDnsResolver.currentActiveConfig().enabled
-                    val provider = if (liveCfg.dnsProvider == DnsProvider.SYSTEM) DnsProvider.CLOUDFLARE else liveCfg.dnsProvider
-                    val customDns = if (dnsEnabledNow) liveCfg.customDns else null
-                    val usesCustomOrDohDns = true
+                    val activeDnsCfg = WebViewDnsResolver.currentActiveConfig()
+                    val dnsEnabledNow = activeDnsCfg.enabled
+                    val provider = activeDnsCfg.effectiveProvider
+                    val customDns = activeDnsCfg.effectiveCustomDns
+                    val usesCustomOrDohDns = activeDnsCfg.usesCustomOrDoh
                     val dnsCanBlockDomains = dnsEnabledNow && (provider.blocksAds || customDns != null)
                     var inferredType: BlockerResourceType? = null
 
@@ -2300,7 +2339,7 @@ object WebViewSessionBinder {
                                     host = host,
                                     provider = provider,
                                     customDns = customDns,
-                                    timeoutMs = 1_000L
+                                    timeoutMs = 1_200L
                                 ) { resolved ->
                                     if (resolved.ips.isNotEmpty() || resolved.isBlocked) {
                                         session.lastReportedHostRef.set(host)
@@ -2342,7 +2381,7 @@ object WebViewSessionBinder {
                                     host = host,
                                     provider = provider,
                                     customDns = customDns,
-                                    timeoutMs = 300L
+                                    timeoutMs = 450L
                                 )
                             if (resolved != null) {
                                 if (session.lastReportedHostRef.get() == null && (resolved.ips.isNotEmpty() || resolved.isBlocked)) {
@@ -2386,6 +2425,7 @@ object WebViewSessionBinder {
                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                     if (session.isDestroyed) return
                     if (isInternalErrorUrl(url)) return
+                    com.example.proxy.ProxyManager.ensureWebViewProxyApplied()
                     val isCurrentTabNow = isCurrentTab()
                     val currentBlockedUrl = session.blockedSecurityTarget?.first
                     if (currentBlockedUrl != null && !url.isNullOrBlank() && url != currentBlockedUrl) {
@@ -2449,6 +2489,7 @@ object WebViewSessionBinder {
                         session.currentDisplayUrl = it
                         session.pageUrlRef.set(it)
                     }
+                    session.clearUnresponsiveRenderer()
                     val startedTargetUrl = url ?: session.currentDisplayUrl
                     SystemWebViewEngine.updateActivePageUrl(startedTargetUrl)
                     val startedHost = runCatching { Uri.parse(startedTargetUrl).host?.lowercase() }.getOrNull()
@@ -2934,6 +2975,7 @@ object WebViewSessionBinder {
                     val isCurrentTabNow = isCurrentTab()
                     session.isLoading = false
                     session.hasPageCommitted = true
+                    com.example.proxy.ProxyManager.resetProxyAuthRetries()
                     url?.let {
                         session.currentDisplayUrl = it
                         session.lastCommittedUrlRef.set(it)
@@ -3344,8 +3386,10 @@ object WebViewSessionBinder {
                     }
                     val matchingProxy = com.example.proxy.ProxyManager.matchesProxyAuthChallenge(host)
                     if (matchingProxy != null && matchingProxy.hasAuth) {
-                        handler.proceed(matchingProxy.username, matchingProxy.password)
-                        return
+                        if (com.example.proxy.ProxyManager.shouldAutoProceedProxyAuth(matchingProxy)) {
+                            handler.proceed(matchingProxy.username, matchingProxy.password)
+                            return
+                        }
                     }
                     session.pendingHttpAuthHandler?.let { prev ->
                         if (prev !== handler) runCatching { prev.cancel() }
@@ -3446,6 +3490,42 @@ object WebViewSessionBinder {
                         liveUi?.onRenderProcessFatalUi(view, session, msg)
                     }
                     return true
+                }
+            }
+
+            runCatching {
+                if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_VIEW_RENDERER_CLIENT_BASIC_USAGE)) {
+                    WebViewCompat.setWebViewRenderProcessClient(
+                        this,
+                        object : androidx.webkit.WebViewRenderProcessClient() {
+                            override fun onRenderProcessUnresponsive(
+                                view: WebView,
+                                renderer: androidx.webkit.WebViewRenderProcess?
+                            ) {
+                                if (session.isDestroyed || session.isFrozen) return
+                                session.isRendererUnresponsive = true
+                                session.pendingUnresponsiveRenderer = renderer
+                                val postTarget = view
+                                postTarget.post {
+                                    if (!session.isDestroyed && session.isRendererUnresponsive && isCurrentTab()) {
+                                        ui()?.onRenderProcessUnresponsiveUi(view, session, renderer)
+                                    }
+                                }
+                            }
+
+                            override fun onRenderProcessResponsive(
+                                view: WebView,
+                                renderer: androidx.webkit.WebViewRenderProcess?
+                            ) {
+                                session.clearUnresponsiveRenderer()
+                                view.post {
+                                    if (!session.isDestroyed && isCurrentTab()) {
+                                        ui()?.onRenderProcessResponsiveUi(view, session)
+                                    }
+                                }
+                            }
+                        }
+                    )
                 }
             }
 
@@ -4072,6 +4152,7 @@ object WebViewSessionBinder {
                             popupSession.initialPopupNavPending = true
                             popupSession.isIncognito = incog
                             popupSession.lastDesktopMode = session.lastDesktopMode
+                            popupSession.lastViewMode = session.lastViewMode
                             popupSession.lastAppliedBgArgb = session.lastAppliedBgArgb
                             (popupSession.webView as? BackgroundCapableWebView)?.isIncognitoImeMode = incog
                             liveCfg?.let { cfgSnapshot ->

@@ -36,8 +36,9 @@ data class TabWebViewHostConfig(
     val webZoomPercent: Int = 100,
     val pinchToZoomEnabled: Boolean = true,
     val textWrapEnabled: Boolean = false,
-    val hideAddressBarOnScroll: Boolean = true,
-    val hideToolbarOnScroll: Boolean = true,
+    val hideAddressBarOnScroll: Boolean = false,
+    val hideToolbarOnScroll: Boolean = false,
+    val floatingAddressBarEnabled: Boolean = false,
     val areBarsVisible: Boolean = true,
     val smartCacheEnabled: Boolean = true,
     val siteThemeColorBarEnabled: Boolean = true,
@@ -130,6 +131,7 @@ interface TabWebViewPersistentCallbacks {
     fun onBarsVisibilityChange(visible: Boolean)
     fun onTopBarScrollDelta(scrollDy: Int, scrollY: Int, canScrollDown: Boolean) {}
     fun onTopBarScrollRelease(scrollY: Int) {}
+    fun onFloatingAddressBarScroll(scrollDy: Int, scrollY: Int) {}
     fun onTabScrollYChanged(tabId: String, scrollY: Int) {}
 }
 
@@ -165,6 +167,8 @@ interface TabWebViewUiCallbacks {
     fun onLongPressResolvedUi(target: WebLongPressTarget)
     fun onAutofillSuggestionsUi(logins: List<com.example.model.SavedLoginEntry>)
     fun onAutofillBarDismissedUi(dismissed: Boolean)
+    fun onHasAutofillForSiteUi(logins: List<com.example.model.SavedLoginEntry>) {}
+    fun onLoginFieldTappedUi(originUrl: String, isPassword: Boolean, allowKeyboard: Boolean) {}
     fun showBlockedPopupNoticeUi(
         urlOrHost: String?,
         targetUrl: String?,
@@ -191,6 +195,12 @@ interface TabWebViewUiCallbacks {
     )
     fun onRenderProcessAutoRecoverUi(view: WebView?, session: TabWebViewSession, didCrash: Boolean): Boolean
     fun onRenderProcessFatalUi(view: WebView?, session: TabWebViewSession, msg: String)
+    fun onRenderProcessUnresponsiveUi(
+        view: WebView?,
+        session: TabWebViewSession,
+        renderer: androidx.webkit.WebViewRenderProcess?
+    ) {}
+    fun onRenderProcessResponsiveUi(view: WebView?, session: TabWebViewSession) {}
     fun onNotifyDownloadFallback(message: String)
     fun onJsDialogRequestUi(request: WebJsDialogRequest) {}
     fun onHttpAuthRequestUi(request: WebHttpAuthRequest) {}
@@ -211,7 +221,9 @@ data class WebViewEngineInfo(
     val isWarmedUp: Boolean = false,
     val supportsAlgorithmicDarkening: Boolean = false,
     val supportsSafeBrowsing: Boolean = false,
-    val supportsRenderProcessClient: Boolean = false
+    val supportsRenderProcessClient: Boolean = false,
+    val isMultiProcessEnabled: Boolean = false,
+    val supportsRendererTerminate: Boolean = false
 )
 
 enum class WebMediaKind {
@@ -244,10 +256,21 @@ data class WebViewRuntimeConfig(
     val textWrapEnabled: Boolean = false,
     val httpsOnlyMode: Boolean = false,
     val allowFileAccess: Boolean = false,
-    val allowContentAccess: Boolean = false
+    val allowContentAccess: Boolean = false,
+    val isForegroundTab: Boolean = true,
+    val pullToRefreshEnabled: Boolean = true,
+    val viewMode: com.example.model.BrowserViewMode =
+        if (isDesktopSite) com.example.model.BrowserViewMode.DESKTOP else com.example.model.BrowserViewMode.MOBILE
 ) {
     val isPrivateSession: Boolean
         get() = isIncognito || privateBrowsingEnabled
+
+    val resolvedViewMode: com.example.model.BrowserViewMode
+        get() = when {
+            viewMode == com.example.model.BrowserViewMode.TABLET -> com.example.model.BrowserViewMode.TABLET
+            viewMode == com.example.model.BrowserViewMode.DESKTOP || isDesktopSite -> com.example.model.BrowserViewMode.DESKTOP
+            else -> com.example.model.BrowserViewMode.MOBILE
+        }
 }
 
 enum class WebpageCssThemeMode {
@@ -317,7 +340,13 @@ sealed interface WebViewCommand {
     data object GoBack : WebViewCommand
     data object GoForward : WebViewCommand
     data object Reload : WebViewCommand
+    data object HardReload : WebViewCommand
     data object StopLoading : WebViewCommand
+    data object ScrollToTop : WebViewCommand
+    data object ScrollToBottom : WebViewCommand
+    data object PageUp : WebViewCommand
+    data object PageDown : WebViewCommand
+    data object ResetZoom : WebViewCommand
     data object SaveAsPdf : WebViewCommand
     data object CaptureScreenshot : WebViewCommand
     data object CaptureTabPreview : WebViewCommand
@@ -350,6 +379,7 @@ class TabWebViewSession(
     var lastAppliedBgArgb: Int? = null,
     var lastAppliedConfig: Pair<WebViewRuntimeConfig, Boolean>? = null,
     var lastDesktopMode: Boolean? = null,
+    var lastViewMode: com.example.model.BrowserViewMode? = null,
     @Volatile var previewCapturedPageKey: String? = null,
     @Volatile var previewLockedForCurrentPage: Boolean = false,
     @Volatile var pendingBackForwardPreviewUpdate: Boolean = false,
@@ -420,11 +450,18 @@ class TabWebViewSession(
     @Volatile var lastKnownVideoPlaying: Boolean = false,
     @Volatile var lastKeepMediaPlayingFlag: Boolean? = null,
     @Volatile var lastAutoHybridAudioFlag: Boolean? = null,
+    @Volatile var isRendererUnresponsive: Boolean = false,
+    @Volatile var pendingUnresponsiveRenderer: androidx.webkit.WebViewRenderProcess? = null,
     val lastSpaNavUpdateMs: AtomicLong = AtomicLong(0L),
     val navigationGeneration: AtomicLong = AtomicLong(0L),
     val isTouchInNestedScroller: AtomicBoolean = AtomicBoolean(false),
     val destroyedOnce: AtomicBoolean = AtomicBoolean(false)
 ) {
+    fun clearUnresponsiveRenderer() {
+        isRendererUnresponsive = false
+        pendingUnresponsiveRenderer = null
+    }
+
     fun clearPendingSslErrorHandler(cancel: Boolean = true) {
         val handler = pendingSslErrorHandler
         pendingSslErrorHandler = null
@@ -436,6 +473,7 @@ class TabWebViewSession(
     }
 
     fun clearPendingClientPrompts() {
+        clearUnresponsiveRenderer()
         clearPendingSslErrorHandler(cancel = true)
         pendingJsResult?.let { runCatching { it.cancel() } }
         pendingJsResult = null

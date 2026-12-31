@@ -926,6 +926,28 @@ class TabWebViewPool(
                 runCatching { wrapper.baseContext = wv.context.applicationContext }
             }
             syncKeepVisibleForSession(session, false)
+            (wv as? BackgroundCapableWebView)?.onBrowserKeyShortcut = null
+            runCatching {
+                if (androidx.webkit.WebViewFeature.isFeatureSupported(
+                        androidx.webkit.WebViewFeature.WEB_VIEW_RENDERER_CLIENT_BASIC_USAGE
+                    )
+                ) {
+                    androidx.webkit.WebViewCompat.setWebViewRenderProcessClient(
+                        wv,
+                        object : androidx.webkit.WebViewRenderProcessClient() {
+                            override fun onRenderProcessUnresponsive(
+                                view: WebView,
+                                renderer: androidx.webkit.WebViewRenderProcess?
+                            ) {}
+
+                            override fun onRenderProcessResponsive(
+                                view: WebView,
+                                renderer: androidx.webkit.WebViewRenderProcess?
+                            ) {}
+                        }
+                    )
+                }
+            }
             (wv.parent as? ViewGroup)?.removeView(wv)
             SystemWebViewEngine.clearMediaBridgeHandler(wv)
             wv.onPause()

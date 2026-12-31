@@ -132,10 +132,10 @@ fun LazyListScope.settingsRootItems(
     item {
         SettingsMenuCard(
             title = "Browser Controls",
-            subtitle = "Desktop, fullscreen & gestures",
+            subtitle = "View mode, fullscreen & gestures",
             icon = Icons.Filled.TouchApp,
             iconTint = Color(0xFF6366F1),
-            trailingValue = if (uiState.desktopMode) "Desktop" else "Mobile",
+            trailingValue = uiState.viewMode.label,
             onClick = { onOpenSubPage(SettingsMenuPage.BROWSER_CONTROLS) },
             testTag = "settings_menu_accessibility"
         )

@@ -2036,6 +2036,72 @@ class BrowserViewModel(
         }
     }
 
+    fun removeHomeFolderWithItems(folderId: String, section: HomeFolderSection) {
+        var removedBookmarkIds: Set<String> = emptySet()
+        _uiState.update { state ->
+            when (section) {
+                HomeFolderSection.SPEED_DIAL -> {
+                    val targetFolder = state.speedDialFolders.firstOrNull { it.id == folderId } ?: return@update state
+                    val removedIds = targetFolder.itemIds.toSet()
+                    val remainingDials = state.speedDials.filterNot { it.id in removedIds }
+                    val validIds = remainingDials.map { it.id }.toSet()
+                    state.copy(
+                        speedDials = remainingDials,
+                        speedDialFolders = pruneFolders(
+                            folders = state.speedDialFolders.filterNot { it.id == folderId },
+                            validIds = validIds,
+                            removedIds = removedIds
+                        )
+                    )
+                }
+                HomeFolderSection.BOOKMARK -> {
+                    val targetFolder = state.homeBookmarkFolders.firstOrNull { it.id == folderId } ?: return@update state
+                    val removedIds = targetFolder.itemIds.toSet()
+                    removedBookmarkIds = removedIds
+                    val remainingBookmarks = state.bookmarks.filterNot { it.id in removedIds }
+                    val validHomeIds = remainingBookmarks.filter { it.showOnHomeScreen }.map { it.id }.toSet()
+                    state.copy(
+                        bookmarks = remainingBookmarks,
+                        homeBookmarkFolders = pruneFolders(
+                            folders = state.homeBookmarkFolders.filterNot { it.id == folderId },
+                            validIds = validHomeIds,
+                            removedIds = removedIds
+                        ),
+                        homeBookmarkOrder = state.homeBookmarkOrder.filterNot { it in removedIds }
+                    )
+                }
+                HomeFolderSection.RECENT -> {
+                    val targetFolder = state.homeRecentFolders.firstOrNull { it.id == folderId } ?: return@update state
+                    val removedUrls = targetFolder.itemIds.toSet()
+                    state.copy(
+                        homeRecentFolders = state.homeRecentFolders.filterNot { it.id == folderId },
+                        homeRecentOrder = state.homeRecentOrder.filterNot { it in removedUrls }
+                    )
+                }
+            }
+        }
+        when (section) {
+            HomeFolderSection.SPEED_DIAL -> {
+                BrowserPreferencesStore.saveSpeedDials(_uiState.value.speedDials)
+                BrowserPreferencesStore.saveSpeedDialFolders(_uiState.value.speedDialFolders)
+            }
+            HomeFolderSection.BOOKMARK -> {
+                BrowserPreferencesStore.saveBookmarksCache(_uiState.value.bookmarks, sync = false)
+                BrowserPreferencesStore.saveHomeBookmarkFolders(_uiState.value.homeBookmarkFolders)
+                BrowserPreferencesStore.saveHomeBookmarkOrder(_uiState.value.homeBookmarkOrder)
+                if (removedBookmarkIds.isNotEmpty()) {
+                    viewModelScope.launch(Dispatchers.IO) {
+                        bookmarkRepository?.deleteBookmarksByIds(removedBookmarkIds)
+                    }
+                }
+            }
+            HomeFolderSection.RECENT -> {
+                BrowserPreferencesStore.saveHomeRecentFolders(_uiState.value.homeRecentFolders)
+                BrowserPreferencesStore.saveHomeRecentOrder(_uiState.value.homeRecentOrder)
+            }
+        }
+    }
+
     private fun pruneFolders(
         folders: List<HomeIconFolder>,
         validIds: Set<String>,
@@ -3520,6 +3586,68 @@ class BrowserViewModel(
         persistSettings()
     }
 
+    // Bottom Tool Menu customization (Max 3 changeable slots; Settings & Close App stay locked)
+    fun removeBottomToolFromMenu(toolId: String): Boolean {
+        if (toolId in BrowserToolCatalog.LOCKED_BOTTOM_TOOL_MENU_IDS) return false
+        var removed = false
+        _uiState.update { state ->
+            if (toolId in state.activeBottomToolMenuIds) {
+                removed = true
+                val updatedAvailable = if (toolId in BrowserToolCatalog.ALLOWED_BOTTOM_TOOL_MENU_ID_SET) {
+                    (state.availableBottomToolMenuIds - toolId) + toolId
+                } else {
+                    state.availableBottomToolMenuIds - toolId
+                }
+                state.copy(
+                    activeBottomToolMenuIds = state.activeBottomToolMenuIds - toolId,
+                    availableBottomToolMenuIds = updatedAvailable
+                )
+            } else state
+        }
+        if (removed) persistSettings()
+        return removed
+    }
+
+    fun addBottomToolToMenu(toolId: String): Boolean {
+        if (toolId in BrowserToolCatalog.LOCKED_BOTTOM_TOOL_MENU_IDS) return false
+        var added = false
+        _uiState.update { state ->
+            if (state.activeBottomToolMenuIds.size < 3 &&
+                toolId in BrowserToolCatalog.ALLOWED_BOTTOM_TOOL_MENU_ID_SET &&
+                toolId in state.availableBottomToolMenuIds
+            ) {
+                added = true
+                state.copy(
+                    availableBottomToolMenuIds = state.availableBottomToolMenuIds - toolId,
+                    activeBottomToolMenuIds = state.activeBottomToolMenuIds + toolId
+                )
+            } else state
+        }
+        if (added) persistSettings()
+        return added
+    }
+
+    fun moveBottomToolInMenu(fromIndex: Int, toIndex: Int) {
+        _uiState.update { state ->
+            val list = state.activeBottomToolMenuIds.toMutableList()
+            if (fromIndex in list.indices && toIndex in list.indices && fromIndex != toIndex) {
+                list.add(toIndex, list.removeAt(fromIndex))
+                state.copy(activeBottomToolMenuIds = list)
+            } else state
+        }
+        persistSettings()
+    }
+
+    fun resetBottomToolMenu() {
+        _uiState.update {
+            it.copy(
+                activeBottomToolMenuIds = BrowserToolCatalog.DEFAULT_BOTTOM_TOOL_MENU_IDS,
+                availableBottomToolMenuIds = BrowserToolCatalog.DEFAULT_AVAILABLE_BOTTOM_TOOL_MENU_IDS
+            )
+        }
+        persistSettings()
+    }
+
     // Toolbar customization (Min 4, Max 6)
     fun removeToolFromToolbar(toolId: String): Boolean {
         var removed = false
@@ -4444,6 +4572,11 @@ class BrowserViewModel(
         persistSettings()
     }
 
+    fun setAddressBarPosition(position: com.example.model.AddressBarPosition) {
+        _uiState.update { it.copy(addressBarPosition = position) }
+        persistSettings()
+    }
+
     fun setNarrowBarsEnabled(enabled: Boolean) {
         _uiState.update { it.copy(narrowBarsEnabled = enabled) }
         persistSettings()
@@ -4580,13 +4713,39 @@ class BrowserViewModel(
         if (state.areWebBarsVisible == resolved) state else state.copy(areWebBarsVisible = resolved)
     }
 
+    fun setViewMode(mode: com.example.model.BrowserViewMode) {
+        _uiState.update {
+            it.copy(
+                viewMode = mode,
+                desktopMode = mode == com.example.model.BrowserViewMode.DESKTOP
+            )
+        }
+        persistSettings()
+    }
+
     fun toggleDesktopMode() {
-        _uiState.update { it.copy(desktopMode = !it.desktopMode) }
+        _uiState.update { state ->
+            val nextMode = if (state.viewMode == com.example.model.BrowserViewMode.DESKTOP) {
+                com.example.model.BrowserViewMode.MOBILE
+            } else {
+                com.example.model.BrowserViewMode.DESKTOP
+            }
+            state.copy(
+                viewMode = nextMode,
+                desktopMode = nextMode == com.example.model.BrowserViewMode.DESKTOP
+            )
+        }
         persistSettings()
     }
 
     fun setDesktopMode(enabled: Boolean) {
-        _uiState.update { it.copy(desktopMode = enabled) }
+        val nextMode = if (enabled) com.example.model.BrowserViewMode.DESKTOP else com.example.model.BrowserViewMode.MOBILE
+        _uiState.update {
+            it.copy(
+                viewMode = nextMode,
+                desktopMode = enabled
+            )
+        }
         persistSettings()
     }
 
@@ -5924,6 +6083,7 @@ class BrowserViewModel(
                 uiDesignTier = UiDesignTier.NORMAL,
                 floatingToolbarEnabled = false,
                 floatingAddressBarEnabled = false,
+                addressBarPosition = com.example.model.AddressBarPosition.TOP,
                 narrowBarsEnabled = false,
                 reduceAnimations = false,
                 animationScale = 1f,
@@ -5939,10 +6099,11 @@ class BrowserViewModel(
                 showSpeedDialsOnHome = true,
                 showBookmarksOnHome = true,
                 showRecentOnHome = true,
-                hideAddressBarOnScroll = true,
-                hideToolbarOnScroll = true,
+                hideAddressBarOnScroll = false,
+                hideToolbarOnScroll = false,
                 areWebBarsVisible = true,
                 desktopMode = false,
+                viewMode = com.example.model.BrowserViewMode.MOBILE,
                 javaScriptEnabled = true,
                 blockThirdPartyCookies = false,
                 adBlockEnabled = true,
@@ -5967,6 +6128,8 @@ class BrowserViewModel(
                 isFullscreen = false,
                 activeToolMenuIds = BrowserToolCatalog.DEFAULT_ACTIVE_IDS,
                 availableToolMenuIds = BrowserToolCatalog.DEFAULT_AVAILABLE_IDS,
+                activeBottomToolMenuIds = BrowserToolCatalog.DEFAULT_BOTTOM_TOOL_MENU_IDS,
+                availableBottomToolMenuIds = BrowserToolCatalog.DEFAULT_AVAILABLE_BOTTOM_TOOL_MENU_IDS,
                 activeToolbarToolIds = BrowserToolCatalog.DEFAULT_ACTIVE_TOOLBAR_IDS,
                 availableToolbarToolIds = BrowserToolCatalog.DEFAULT_AVAILABLE_TOOLBAR_IDS,
                 wifiOnlyDownloads = false,

@@ -97,6 +97,14 @@ internal fun computeWebViewBottomPaddingDp(
 internal const val SCROLL_BAR_SHOW_ANIMATION_MS = 280
 internal const val SCROLL_BAR_HIDE_ANIMATION_MS = 260
 internal const val SCROLL_BAR_MIN_ANIMATION_MS = 180
+internal const val FLOATING_ADDRESS_BAR_AUTO_HIDE_MS = 3_000L
+
+/**
+ * Reveals the floating pill address bar only when the user pulls/scrolls down toward the top
+ * (`scrollDy < 0`, finger moving down). Pushing/scrolling up to read further down (`scrollDy > 0`)
+ * must not reveal it.
+ */
+internal fun shouldShowFloatingAddressBarOnScroll(scrollDy: Int): Boolean = scrollDy < 0
 
 internal val ScrollBarVisibilityEasing = androidx.compose.animation.core.CubicBezierEasing(0.3f, 0f, 0.2f, 1f)
 

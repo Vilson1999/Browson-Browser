@@ -166,12 +166,12 @@ private val SETTINGS_SEARCH_INDEX: List<SettingsSearchEntry> = listOf(
     SettingsSearchEntry(
         id = "browser_controls",
         title = "Browser Controls",
-        subtitle = "Desktop mode, fullscreen, pull to refresh & external app links",
+        subtitle = "View mode (Mobile, Tablet, Desktop), fullscreen & gestures",
         categoryLabel = "Controls",
         icon = Icons.Filled.TouchApp,
         iconTint = Color(0xFF6366F1),
         targetPage = SettingsMenuPage.BROWSER_CONTROLS,
-        keywords = "desktop pc mobile mode fullscreen pull to refresh swipe toolbar switch tabs external app links open in app intent"
+        keywords = "view mode desktop pc tablet mobile mode fullscreen pull to refresh swipe toolbar switch tabs external app links open in app intent"
     ),
     SettingsSearchEntry(
         id = "webpage_zoom",

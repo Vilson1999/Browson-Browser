@@ -531,4 +531,111 @@ class HomeFoldersAndPillTest {
         composeRule.onNodeWithTag("folder_menu_copy").performClick()
         assertEquals(bmFolder.id, copiedBmFolder?.id)
     }
+
+    @Test
+    fun `removeHomeFolderWithItems removes folder and contained websites and persists`() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        BrowserPreferencesStore.init(context)
+        val viewModel = BrowserViewModel()
+        viewModel.addSpeedDial("One", "https://one-rm.example")
+        viewModel.addSpeedDial("Two", "https://two-rm.example")
+        viewModel.addSpeedDial("Keep", "https://keep-rm.example")
+
+        val sd1 = viewModel.uiState.value.speedDials.first { it.url.contains("one-rm.example") }
+        val sd2 = viewModel.uiState.value.speedDials.first { it.url.contains("two-rm.example") }
+        val sdKeep = viewModel.uiState.value.speedDials.first { it.url.contains("keep-rm.example") }
+        val sdFolderId = viewModel.mergeSpeedDialsIntoFolder(sd2.id, sd1.id)
+        assertNotNull(sdFolderId)
+
+        viewModel.removeHomeFolderWithItems(sdFolderId!!, HomeFolderSection.SPEED_DIAL)
+        assertTrue(viewModel.uiState.value.speedDialFolders.none { it.id == sdFolderId })
+        assertTrue(viewModel.uiState.value.speedDials.none { it.id == sd1.id || it.id == sd2.id })
+        assertTrue(viewModel.uiState.value.speedDials.any { it.id == sdKeep.id })
+
+        val bmList = viewModel.uiState.value.bookmarks.filter { it.showOnHomeScreen }
+        assertTrue(bmList.size >= 2)
+        val bm1 = bmList[0]
+        val bm2 = bmList[1]
+        val bmFolderId = viewModel.mergeHomeBookmarksIntoFolder(bm2.id, bm1.id)
+        assertNotNull(bmFolderId)
+
+        viewModel.removeHomeFolderWithItems(bmFolderId!!, HomeFolderSection.BOOKMARK)
+        assertTrue(viewModel.uiState.value.homeBookmarkFolders.none { it.id == bmFolderId })
+        assertTrue(viewModel.uiState.value.bookmarks.none { it.id == bm1.id || it.id == bm2.id })
+
+        viewModel.saveAllStateOnExit(sync = true)
+        val restored = BrowserPreferencesStore.applyToState(BrowserUiState())
+        assertTrue(restored.speedDialFolders.none { it.id == sdFolderId })
+        assertTrue(restored.speedDials.none { it.id == sd1.id || it.id == sd2.id })
+        assertTrue(restored.homeBookmarkFolders.none { it.id == bmFolderId })
+    }
+
+    @Test
+    fun `long press on speed dial and bookmark folder shows Remove option`() {
+        val sd1 = SpeedDialItem("sd-1", "One", "https://one.example")
+        val sd2 = SpeedDialItem("sd-2", "Two", "https://two.example")
+        val sdFolder = HomeIconFolder("sd-folder-rm", "Daily", listOf("sd-1", "sd-2"), HomeFolderSection.SPEED_DIAL)
+
+        val bm1 = BookmarkItem("bm-1", "Alpha", "https://alpha.example", folderId = "folder-news", folderName = "News")
+        val bmFolder = HomeIconFolder("bm-sync-folder-news", "News", listOf("bm-1"), HomeFolderSection.BOOKMARK)
+
+        val removed = mutableListOf<Pair<String, HomeFolderSection>>()
+        var activePill by mutableStateOf(0)
+
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.LIGHT) {
+                Box(modifier = Modifier.width(360.dp).height(640.dp)) {
+                    HomeScreen(
+                        searchQuery = "",
+                        speedDials = listOf(sd1, sd2),
+                        speedDialFolders = listOf(sdFolder),
+                        bookmarks = listOf(bm1),
+                        bookmarkFoldersOnHome = listOf(bmFolder),
+                        onSearchQueryChange = {},
+                        onSearchSubmit = {},
+                        onSpeedDialClick = {},
+                        onEditSpeedDial = {},
+                        onRemoveSpeedDial = {},
+                        onBookmarkClick = {},
+                        onEditBookmark = {},
+                        onDeleteBookmark = {},
+                        onRemoveBookmark = {},
+                        showSpeedDials = true,
+                        showBookmarks = true,
+                        showRecent = false,
+                        selectedPillType = activePill,
+                        onSelectPillType = { activePill = it },
+                        onRemoveHomeFolder = { folderId, section -> removed += folderId to section }
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("speed_dial_folder_sd-folder-rm").performTouchInput {
+            down(center)
+            advanceEventTime(650L)
+            up()
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("folder_menu_remove").assertIsDisplayed().performClick()
+        assertEquals(listOf(sdFolder.id to HomeFolderSection.SPEED_DIAL), removed)
+
+        composeRule.onNodeWithTag("pill_menu_bookmark").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("bookmark_folder_bm-sync-folder-news").assertIsDisplayed().performTouchInput {
+            down(center)
+            advanceEventTime(650L)
+            up()
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("folder_menu_remove").assertIsDisplayed().performClick()
+        assertEquals(
+            listOf(
+                sdFolder.id to HomeFolderSection.SPEED_DIAL,
+                bmFolder.id to HomeFolderSection.BOOKMARK
+            ),
+            removed
+        )
+    }
 }

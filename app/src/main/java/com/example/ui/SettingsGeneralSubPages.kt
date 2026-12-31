@@ -39,6 +39,8 @@ import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.DesktopWindows
+import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
@@ -46,7 +48,9 @@ import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
@@ -55,6 +59,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Tab
+import androidx.compose.material.icons.filled.TabletAndroid
 import androidx.compose.material.icons.filled.ViewStream
 import androidx.compose.material.icons.filled.WebAsset
 import androidx.compose.material.icons.filled.Wifi
@@ -427,7 +432,11 @@ internal fun LazyListScope.settingsToolMenuSubPage(
     onResetTools: () -> Unit,
     onRemoveTool: (String) -> Unit,
     onAddTool: (String) -> Unit,
-    onMoveTool: (Int, Int) -> Unit
+    onMoveTool: (Int, Int) -> Unit,
+    onResetBottomTools: () -> Unit = {},
+    onRemoveBottomTool: (String) -> Boolean = { false },
+    onAddBottomTool: (String) -> Boolean = { false },
+    onMoveBottomTool: (Int, Int) -> Unit = { _, _ -> }
 ) {
     item {
         ToolCustomizationBox(
@@ -462,6 +471,87 @@ internal fun LazyListScope.settingsToolMenuSubPage(
             tagPrefix = "available_tool",
             boxTag = "below_box_tool_menu",
             emptyMessage = "All available tools are in your Tool Menu."
+        )
+    }
+    item {
+        ToolCustomizationBox(
+            title = "Bottom Tool Menu",
+            subtitle = "${uiState.activeBottomToolMenuIds.size} / 3 customizable",
+            toolIds = uiState.activeBottomToolMenuIds,
+            isTopBox = true,
+            onReset = {
+                onResetBottomTools()
+                AppNotificationBus.show("Reset bottom tool menu")
+            },
+            onAction = { id ->
+                if (onRemoveBottomTool(id)) {
+                    AppNotificationBus.show("Removed ${BrowserToolCatalog.getTool(id).label}")
+                }
+            },
+            onReorder = onMoveBottomTool,
+            tagPrefix = "bottom_active_tool",
+            boxTag = "top_box_bottom_tool_menu",
+            resetTag = "reset_bottom_tools_button",
+            emptyMessage = "Tap a tool below to fill the 3 changeable slots."
+        )
+    }
+    item {
+        val appTheme = LocalAppTheme.current
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("locked_bottom_tool_menu_card"),
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = appTheme.cardBg),
+            elevation = CardDefaults.cardElevation(defaultElevation = if (appTheme.isDark || appTheme.isAmoled) 0.dp else 1.dp),
+            border = BorderStroke(1.dp, appTheme.cardBorder)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                SettingsIconBadge(
+                    icon = Icons.Filled.Lock,
+                    tint = appTheme.onSurfaceVariant,
+                    size = 34.dp,
+                    iconSize = 18.dp,
+                    cornerRadius = 10.dp
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Locked Bottom Buttons",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = appTheme.onSurface
+                    )
+                    Text(
+                        text = "Settings and Close App are always kept in the bottom row.",
+                        fontSize = 11.sp,
+                        color = appTheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+    item {
+        ToolCustomizationBox(
+            title = "Available Bottom Tools",
+            subtitle = "${uiState.availableBottomToolMenuIds.size} available",
+            toolIds = uiState.availableBottomToolMenuIds,
+            isTopBox = false,
+            onAction = { id ->
+                if (uiState.activeBottomToolMenuIds.size >= 3) {
+                    AppNotificationBus.show("Bottom Tool Menu has 3 changeable slots", isError = true)
+                } else if (onAddBottomTool(id)) {
+                    AppNotificationBus.show("Added ${BrowserToolCatalog.getTool(id).label}")
+                }
+            },
+            tagPrefix = "bottom_available_tool",
+            boxTag = "below_box_bottom_tool_menu",
+            emptyMessage = "All bottom tools are active."
         )
     }
 }
@@ -1598,6 +1688,9 @@ internal fun LazyListScope.settingsSmartFeaturesSubPage(
 internal fun LazyListScope.settingsBrowserControlsSubPage(
     uiState: BrowserUiState,
     onToggleDesktopMode: (Boolean) -> Unit,
+    onViewModeChange: (com.example.model.BrowserViewMode) -> Unit = { mode ->
+        onToggleDesktopMode(mode == com.example.model.BrowserViewMode.DESKTOP)
+    },
     onToggleFullscreen: () -> Unit,
     onTogglePullToRefresh: (Boolean) -> Unit,
     onToggleSwipeToolbarTabs: (Boolean) -> Unit,
@@ -1605,14 +1698,83 @@ internal fun LazyListScope.settingsBrowserControlsSubPage(
 ) {
     item {
         val appTheme = LocalAppTheme.current
-        SettingsOptionCard(title = "Page & Viewing Controls") {
-            SettingsIconToggleRow(
-                title = "Desktop Site Mode",
-                checked = uiState.desktopMode,
-                onCheckedChange = onToggleDesktopMode,
-                icon = Icons.Filled.Computer,
-                iconTint = Color(0xFF2563EB)
+        SettingsOptionCard(
+            title = "Page & Viewing Controls",
+            icon = Icons.Filled.Devices,
+            iconTint = Color(0xFF2563EB)
+        ) {
+            Text(
+                text = "View Mode",
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = appTheme.onSurface
             )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = "Choose browser and webpage layout.",
+                fontSize = 12.sp,
+                color = appTheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("view_mode_pill_row"),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val options = listOf(
+                    Triple(com.example.model.BrowserViewMode.MOBILE, "Mobile", Icons.Filled.PhoneAndroid),
+                    Triple(com.example.model.BrowserViewMode.TABLET, "Tablet", Icons.Filled.TabletAndroid),
+                    Triple(com.example.model.BrowserViewMode.DESKTOP, "Desktop", Icons.Filled.DesktopWindows)
+                )
+                options.forEach { (mode, label, icon) ->
+                    val selected = uiState.viewMode == mode
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (selected) appTheme.primary.copy(alpha = 0.16f) else appTheme.surfaceVariant.copy(alpha = 0.55f),
+                        border = BorderStroke(
+                            width = if (selected) 1.5.dp else 1.dp,
+                            color = if (selected) appTheme.primary else appTheme.cardBorder
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable(
+                                role = androidx.compose.ui.semantics.Role.Tab,
+                                onClickLabel = "$label view mode"
+                            ) { onViewModeChange(mode) }
+                            .testTag("view_mode_${mode.name.lowercase()}")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = label,
+                                tint = if (selected) appTheme.primary else appTheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = label,
+                                fontSize = 12.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) appTheme.primary else appTheme.onSurface,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
             HorizontalDivider(color = appTheme.cardBorder)
             SettingsIconToggleRow(
                 title = "Fullscreen Web View",

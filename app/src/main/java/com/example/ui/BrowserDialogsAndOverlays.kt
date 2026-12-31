@@ -598,6 +598,96 @@ internal fun BrowserRendererCrashBanner(
 }
 
 @Composable
+internal fun BrowserRendererUnresponsiveBanner(
+    url: String,
+    onWait: () -> Unit,
+    onReloadTab: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val appTheme = LocalAppTheme.current
+    val hostLabel = extractDomain(url).ifBlank { url }
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 12.dp)
+            .widthIn(max = 460.dp)
+            .testTag("renderer_unresponsive_banner"),
+        shape = RoundedCornerShape(18.dp),
+        color = appTheme.cardBg,
+        tonalElevation = 4.dp,
+        shadowElevation = 6.dp,
+        border = BorderStroke(1.dp, Color(0xFFEF4444).copy(alpha = 0.55f))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFFEF4444).copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Refresh,
+                        contentDescription = "Page unresponsive",
+                        tint = Color(0xFFDC2626),
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (hostLabel.isNotBlank()) "$hostLabel isn't responding" else "Page isn't responding",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = appTheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "The page renderer is busy or frozen. You can wait or reload this tab.",
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                        color = appTheme.onSurfaceVariant
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                BouncyTextButton(
+                    onClick = onWait,
+                    modifier = Modifier.testTag("renderer_unresponsive_wait_button")
+                ) {
+                    Text("Wait", fontSize = 13.sp)
+                }
+                BouncyButton(
+                    onClick = onReloadTab,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.testTag("renderer_unresponsive_reload_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Refresh,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(" Reload Tab", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
 internal fun BrowserExitFullscreenButton(
     visible: Boolean,
     isVideoFullscreenActive: Boolean,

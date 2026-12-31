@@ -58,6 +58,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -424,6 +425,18 @@ fun BottomToolbar(
                                 else -> Color(0xFFF59E0B)
                             }
                             Icon(modeIcon, contentDescription = "Theme Switcher", tint = iconTint, modifier = Modifier.size(21.dp))
+                        }
+
+                        "close_app" -> BouncyIconButton(
+                            onClick = { onToolAction("close_app") },
+                            modifier = Modifier.size(48.dp).testTag("toolbar_btn_close_app")
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_power_bold),
+                                contentDescription = stringResource(R.string.tool_close_app),
+                                tint = if (hasSiteBarColor) iconColor else Color(0xFFE53935),
+                                modifier = Modifier.size(20.dp)
+                            )
                         }
 
                         else -> {
