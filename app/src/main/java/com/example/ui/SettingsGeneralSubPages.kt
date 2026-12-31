@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -2282,6 +2284,7 @@ private fun ReorderableToolGrid(
                             Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .aspectRatio(3f / 2f)
                                     .clip(RoundedCornerShape(14.dp))
                                     .border(
                                         if (isBeingDragged) 2.dp else 1.dp,
@@ -2309,13 +2312,14 @@ private fun ReorderableToolGrid(
                                     primaryTextColor
                                 }
                                 Column(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 12.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
+                                    modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp, vertical = 4.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .size(38.dp)
-                                            .clip(RoundedCornerShape(11.dp))
+                                            .size(30.dp)
+                                            .clip(RoundedCornerShape(9.dp))
                                             .background(iconBadgeBg),
                                         contentAlignment = Alignment.Center
                                     ) {
@@ -2323,13 +2327,14 @@ private fun ReorderableToolGrid(
                                             imageVector = tool.icon,
                                             contentDescription = null,
                                             tint = iconTint,
-                                            modifier = Modifier.size(20.dp)
+                                            modifier = Modifier.size(17.dp)
                                         )
                                     }
-                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Spacer(modifier = Modifier.height(4.dp))
                                     Text(
                                         tool.label,
-                                        fontSize = 11.sp,
+                                        fontSize = 10.5.sp,
+                                        lineHeight = 12.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         color = primaryTextColor,
                                         maxLines = 1,
@@ -2342,15 +2347,26 @@ private fun ReorderableToolGrid(
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
-                                    .padding(4.dp)
-                                    .size(24.dp)
-                                    .clip(CircleShape)
-                                    .background(badgeColor)
-                                    .bouncyClickable(pressedScale = 0.84f) { onBadgeClick(toolId) }
+                                    .size(48.dp)
+                                    .bouncyClickable(pressedScale = 0.88f) { onBadgeClick(toolId) }
                                     .testTag(if (isTopBox) "remove_badge_${tool.id}" else "add_badge_${tool.id}"),
-                                contentAlignment = Alignment.Center
+                                contentAlignment = Alignment.TopEnd
                             ) {
-                                Icon(badgeIcon, contentDescription = badgeContentDesc, tint = Color.White, modifier = Modifier.size(15.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .padding(3.dp)
+                                        .size(22.dp)
+                                        .clip(CircleShape)
+                                        .background(badgeColor),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        badgeIcon,
+                                        contentDescription = "$badgeContentDesc ${tool.label}",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
                             }
                         }
                     }

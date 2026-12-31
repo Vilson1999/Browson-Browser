@@ -2792,6 +2792,16 @@ class BrowserViewModel(
         persistSettings()
     }
 
+    fun setYoutubeFullWidthSearchPosters(enabled: Boolean) {
+        _uiState.update { it.copy(youtubeFullWidthSearchPosters = enabled) }
+        persistSettings()
+    }
+
+    fun setYoutubeAutoplayNextEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(youtubeAutoplayNextEnabled = enabled) }
+        persistSettings()
+    }
+
     fun setBackgroundMediaPlaybackEnabled(enabled: Boolean) {
         val pausedBgIds = mutableListOf<String>()
         _uiState.update { state ->
@@ -4503,6 +4513,10 @@ class BrowserViewModel(
                     aggressive = level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE ||
                         level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
                 )
+                com.example.data.HomeWallpaperStore.trimMemory(
+                    aggressive = level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE ||
+                        level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
+                )
                 val activeId = _uiState.value.activeTabId
                 tabPreviewPageKeys.keys.retainAll(setOf(activeId))
                 _tabPreviews.update { previews ->
@@ -4515,11 +4529,13 @@ class BrowserViewModel(
                 previewBitmapCache.trimToMaxBytes(MAX_TAB_PREVIEW_CACHE_BYTES / 3)
                 com.example.blocker.ContentBlockerEngine.trimMemory(aggressive = false)
                 com.example.network.WebViewDnsResolver.trimMemory(aggressive = false)
+                com.example.data.HomeWallpaperStore.trimMemory(aggressive = false)
             }
             level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE -> {
                 previewBitmapCache.trimToMaxBytes(MAX_TAB_PREVIEW_CACHE_BYTES / 2)
                 com.example.blocker.ContentBlockerEngine.trimMemory(aggressive = false)
                 com.example.network.WebViewDnsResolver.trimMemory(aggressive = false)
+                com.example.data.HomeWallpaperStore.trimMemory(aggressive = false)
             }
         }
     }

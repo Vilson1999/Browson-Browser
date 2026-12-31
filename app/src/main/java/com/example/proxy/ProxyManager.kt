@@ -1,5 +1,7 @@
 package com.example.proxy
 
+import com.example.debug.BrowsonLog
+
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -825,7 +827,8 @@ object ProxyManager {
                     errorMessage = "${server.name}: Proxy rejected CONNECT ($originalConnectCode) and HTTP GET ($code)"
                 )
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            BrowsonLog.d("ProxyManager") { "HTTP fallback probe failed: ${e::class.java.simpleName}" }
             ProxyConnectionResult(false, errorMessage = "${server.name}: Proxy returned HTTP $originalConnectCode")
         } finally {
             runCatching { fallbackSocket?.close() }

@@ -922,11 +922,12 @@ private fun HomePillBlurBackdrop(
     shape: RoundedCornerShape,
     modifier: Modifier = Modifier
 ) {
+    val allowBlur = LocalAppTheme.current.allowBlur
     Box(
         modifier = modifier
             .graphicsLayer { alpha = HOME_ELEMENT_BLUR_ALPHA }
             .then(
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                if (allowBlur && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     Modifier.blur(
                         radius = HOME_ELEMENT_BLUR_RADIUS_DP.dp,
                         edgeTreatment = BlurredEdgeTreatment.Unbounded

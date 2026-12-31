@@ -817,11 +817,6 @@ object AutoBackupManager {
         list
     }.getOrDefault(emptyList())
 
-    private fun findSafDocument(context: Context, treeUri: Uri, fileName: String): Uri? =
-        listSafDocuments(context, treeUri)
-            .firstOrNull { (_, name) -> name.equals(fileName, ignoreCase = true) }
-            ?.first
-
     private fun createSafDocument(
         context: Context,
         treeUri: Uri,

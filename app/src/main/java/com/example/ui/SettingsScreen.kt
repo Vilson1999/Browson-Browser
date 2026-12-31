@@ -305,6 +305,8 @@ fun SettingsScreen(
     onToggleDetectHlsStreams: (Boolean) -> Unit = {},
     onToggleDetectAudioMedia: (Boolean) -> Unit = {},
     onToggleBackgroundMediaPlayback: (Boolean) -> Unit = {},
+    onToggleYoutubeFullWidthSearchPosters: (Boolean) -> Unit = {},
+    onToggleYoutubeAutoplayNext: (Boolean) -> Unit = {},
     onAddMediaGrabberWishlistSite: (String) -> Result<String> = { Result.failure(IllegalStateException()) },
     onRemoveMediaGrabberWishlistSite: (String) -> Unit = {},
     onClearMediaGrabberWishlist: () -> Unit = {},
@@ -725,6 +727,8 @@ fun SettingsScreen(
                 onToggleDetectHlsStreams = onToggleDetectHlsStreams,
                 onToggleDetectAudioMedia = onToggleDetectAudioMedia,
                 onToggleBackgroundMediaPlayback = onToggleBackgroundMediaPlayback,
+                onToggleYoutubeFullWidthSearchPosters = onToggleYoutubeFullWidthSearchPosters,
+                onToggleYoutubeAutoplayNext = onToggleYoutubeAutoplayNext,
                 onOpenFolderPage = { folderPage -> currentSubPage = folderPage }
             )
             SettingsMenuPage.MEDIA_GRABBER_WISHLIST -> settingsMediaGrabberSiteListSubPage(

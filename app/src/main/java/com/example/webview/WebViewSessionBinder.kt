@@ -1337,6 +1337,7 @@ object WebViewSessionBinder {
                     object {
                         @JavascriptInterface
                         fun onFullscreenChanged(inFullscreen: Boolean) {
+                            if (session.isDestroyed || !isTrustedBridgeOrigin(session.pageUrlRef.get())) return
                             post {
                                 if (!session.isDestroyed && isCurrentTab()) {
                                     ui()?.onDomVideoFullscreenUi(inFullscreen)
@@ -1386,6 +1387,7 @@ object WebViewSessionBinder {
                         ) {
                             val resolvedUrl = pageUrl?.takeIf { it.isNotBlank() }
                                 ?: session.currentDisplayUrl.ifBlank { session.pageUrlRef.get() }
+                            if (session.isDestroyed || !isTrustedBridgeOrigin(resolvedUrl)) return
                             val effectivePlaying = playing && !SystemWebViewEngine.isYouTubeNonWatchPageUrl(resolvedUrl)
                             val cleanMediaTitle = mediaTitle?.trim().orEmpty()
                             val resolvedTitle = cleanMediaTitle.ifBlank { session.pageTitle }
@@ -1438,6 +1440,7 @@ object WebViewSessionBinder {
                     object {
                         @JavascriptInterface
                         fun onElementSelected(selector: String?, label: String?, canExpandParent: Boolean) {
+                            if (session.isDestroyed || !isTrustedBridgeOrigin(session.pageUrlRef.get())) return
                             val cleanSelector = ElementZapper.sanitizeSelector(selector)
                             post {
                                 if (!session.isDestroyed && isCurrentTab()) {
@@ -1453,6 +1456,7 @@ object WebViewSessionBinder {
                     object {
                         @JavascriptInterface
                         fun setNestedScrollActive(active: Boolean) {
+                            if (session.isDestroyed || !isTrustedBridgeOrigin(session.pageUrlRef.get())) return
                             session.isTouchInNestedScroller.set(active)
                             if (active && lastReportedPullOffsetBits.get() != 0) {
                                 post {
@@ -2530,6 +2534,8 @@ object WebViewSessionBinder {
                     if (YouTubeAdBlocker.isYouTubePage(startedTargetUrl)) {
                         SystemWebViewEngine.warmUpYouTubeHosts()
                         val ytBgAllowed = liveCfgAtStart?.youtubeBackgroundPlayAllowed ?: true
+                        val ytFullPosters = liveCfgAtStart?.youtubeFullWidthSearchPosters ?: true
+                        val ytAutoNext = liveCfgAtStart?.youtubeAutoplayNextEnabled ?: true
                         val ytStartJs = buildString {
                             append(flagsJs).append('\n')
                             if (!hasDocStartScript) {
@@ -2538,6 +2544,12 @@ object WebViewSessionBinder {
                             }
                             append(SystemWebViewEngine.buildYouTubeBackgroundPlayHookJs()).append('\n')
                             append(SystemWebViewEngine.buildYouTubeBackgroundPlaySyncJs(ytBgAllowed)).append('\n')
+                            append(
+                                SystemWebViewEngine.buildYouTubePreferencesSyncJs(
+                                    fullWidthSearchPosters = ytFullPosters,
+                                    autoplayNextEnabled = ytAutoNext
+                                )
+                            ).append('\n')
                             YouTubeAdBlocker.buildYouTubeAdBlockJs(startedTargetUrl)?.let { append(it).append('\n') }
                             SystemWebViewEngine.buildYouTubeLayoutFixJs(startedTargetUrl)?.let { append(it).append('\n') }
                             YouTubeAudioModeScript.buildAudioModeJs(startedTargetUrl)?.let { append(it).append('\n') }

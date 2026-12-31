@@ -1,5 +1,7 @@
 package com.example.sync
 
+import com.example.debug.BrowsonLog
+
 import android.content.Context
 import com.example.data.MasterBackupPayload
 import com.example.data.MasterBackupSection
@@ -150,7 +152,8 @@ object DeviceSyncController {
                     sock.accept()
                 } catch (_: SocketTimeoutException) {
                     continue
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    BrowsonLog.d("DeviceSyncController") { "Sync accept loop ended: ${e::class.java.simpleName}" }
                     break
                 }
 

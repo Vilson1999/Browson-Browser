@@ -608,12 +608,14 @@ class SkeletonZoomAndYouTubeTest {
     }
 
     @Test
-    fun `youtube search script shrinks search posters by 35 percent and background play hooks exclude shorts`() {
+    fun `youtube search script defaults to 100 percent with scoped compact mode and background play hooks exclude shorts`() {
         val searchJs = SystemWebViewEngine.buildYouTubeLayoutFixJs("https://m.youtube.com/results?search_query=kotlin").orEmpty()
         assertTrue(searchJs.contains("html.browson-yt-search"))
+        assertTrue(searchJs.contains("width: 100% !important"))
+        assertTrue(searchJs.contains("width: 168px !important"))
+        assertTrue(searchJs.contains("width: 360px !important"))
+        assertTrue(searchJs.contains("html.browson-yt-search.browson-yt-search-compact"))
         assertTrue(searchJs.contains("width: 65% !important"))
-        assertTrue(searchJs.contains("width: 109px !important"))
-        assertTrue(searchJs.contains("width: 234px !important"))
         assertTrue(searchJs.contains("isSearchPage"))
 
         assertTrue(SystemWebViewEngine.isYouTubeShortsUrl("https://m.youtube.com/shorts/abc123"))
@@ -623,13 +625,33 @@ class SkeletonZoomAndYouTubeTest {
 
         val hookJs = SystemWebViewEngine.buildYouTubeBackgroundPlayHookJs()
         assertTrue(hookJs.contains("__browsonYtBgPlayAllowed"))
+        assertTrue(hookJs.contains("__browsonYtAutoplayNext"))
+        assertTrue(hookJs.contains("ad-showing"))
+        assertTrue(hookJs.contains("ad-interrupting"))
         assertTrue(hookJs.contains("visibilitychange"))
         assertTrue(hookJs.contains("HTMLMediaElement.prototype.pause"))
         assertTrue(hookJs.contains("/shorts/"))
         assertTrue(hookJs.contains("page-shorts"))
+        assertTrue(hookJs.contains("yt-navigate-start"))
 
         assertTrue(SystemWebViewEngine.buildYouTubeBackgroundPlaySyncJs(true).contains("true"))
         assertTrue(SystemWebViewEngine.buildYouTubeBackgroundPlaySyncJs(false).contains("false"))
+
+        val prefsFullAutoJs = SystemWebViewEngine.buildYouTubePreferencesSyncJs(
+            fullWidthSearchPosters = true,
+            autoplayNextEnabled = true
+        )
+        assertTrue(prefsFullAutoJs.contains("__browsonYtFullSearchPosters=true"))
+        assertTrue(prefsFullAutoJs.contains("__browsonYtAutoplayNext=true"))
+        assertTrue(prefsFullAutoJs.contains("browson-yt-search-compact',false"))
+
+        val prefsCompactManualJs = SystemWebViewEngine.buildYouTubePreferencesSyncJs(
+            fullWidthSearchPosters = false,
+            autoplayNextEnabled = false
+        )
+        assertTrue(prefsCompactManualJs.contains("__browsonYtFullSearchPosters=false"))
+        assertTrue(prefsCompactManualJs.contains("__browsonYtAutoplayNext=false"))
+        assertTrue(prefsCompactManualJs.contains("browson-yt-search-compact',true"))
     }
 
     @Test

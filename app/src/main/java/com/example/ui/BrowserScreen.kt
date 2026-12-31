@@ -299,6 +299,8 @@ fun BrowserScreen(
     onEnqueueMediaDownload: ((url: String, userAgent: String, contentDisposition: String?, mimeType: String?, contentLength: Long, refererUrl: String?, thumbnailUrl: String?, streamHint: DownloadStreamHint) -> Unit)? = null,
     backgroundMediaPlaybackEnabled: Boolean = true,
     youtubeBackgroundPlayEnabled: Boolean = true,
+    youtubeFullWidthSearchPosters: Boolean = true,
+    youtubeAutoplayNextEnabled: Boolean = true,
     onTabMediaPlaybackChanged: (
         tabId: String,
         playing: Boolean,
@@ -1050,7 +1052,9 @@ fun BrowserScreen(
         hasBlockedSecurityTarget = blockedSecurityTarget != null,
         activeBlockedPopupNoticeId = blockedPopupNotice?.id,
         youtubeBackgroundPlayAllowed = backgroundMediaPlaybackEnabled &&
-            (!SystemWebViewEngine.isYouTubeUrl(currentDisplayUrl) || youtubeBackgroundPlayEnabled)
+            (!SystemWebViewEngine.isYouTubeUrl(currentDisplayUrl) || youtubeBackgroundPlayEnabled),
+        youtubeFullWidthSearchPosters = youtubeFullWidthSearchPosters,
+        youtubeAutoplayNextEnabled = youtubeAutoplayNextEnabled
     )
 
     val density = LocalDensity.current
@@ -1783,6 +1787,25 @@ fun BrowserScreen(
         runCatching {
             wv.evaluateJavascript(
                 SystemWebViewEngine.buildYouTubeBackgroundPlaySyncJs(hostConfig.youtubeBackgroundPlayAllowed),
+                null
+            )
+        }
+    }
+
+    LaunchedEffect(
+        hostConfig.youtubeFullWidthSearchPosters,
+        hostConfig.youtubeAutoplayNextEnabled,
+        webViewInstance,
+        currentDisplayUrl
+    ) {
+        if (!SystemWebViewEngine.isYouTubeUrl(currentDisplayUrl)) return@LaunchedEffect
+        val wv = webViewInstance ?: return@LaunchedEffect
+        runCatching {
+            wv.evaluateJavascript(
+                SystemWebViewEngine.buildYouTubePreferencesSyncJs(
+                    fullWidthSearchPosters = hostConfig.youtubeFullWidthSearchPosters,
+                    autoplayNextEnabled = hostConfig.youtubeAutoplayNextEnabled
+                ),
                 null
             )
         }

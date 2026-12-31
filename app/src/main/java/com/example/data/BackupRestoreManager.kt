@@ -1,5 +1,7 @@
 package com.example.data
 
+import com.example.debug.BrowsonLog
+
 import android.util.Base64
 import com.example.dns.CustomDnsServer
 import com.example.dns.CustomDnsValidator
@@ -169,7 +171,8 @@ object BackupRestoreManager {
         cipher.init(Cipher.DECRYPT_MODE, secretKey, GCMParameterSpec(GCM_TAG_BITS, iv))
         try {
             String(cipher.doFinal(encryptedBytes), Charsets.UTF_8)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            BrowsonLog.d("BackupRestoreManager") { "Encrypted backup decrypt failed: ${e::class.java.simpleName}" }
             throw IllegalArgumentException("Incorrect password or corrupted backup file")
         }
     }

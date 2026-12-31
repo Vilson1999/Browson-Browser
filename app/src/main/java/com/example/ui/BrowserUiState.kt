@@ -302,6 +302,8 @@ data class BrowserUiState(
     val detectHlsStreamsEnabled: Boolean = true,
     val detectAudioMediaEnabled: Boolean = true,
     val backgroundMediaPlaybackEnabled: Boolean = true,
+    val youtubeFullWidthSearchPosters: Boolean = true,
+    val youtubeAutoplayNextEnabled: Boolean = true,
     val isPlayingWebVideo: Boolean = false,
     val playingMediaByTab: Map<String, TabMediaPlaybackState> = emptyMap(),
     val smartTabControlEnabled: Boolean = true,

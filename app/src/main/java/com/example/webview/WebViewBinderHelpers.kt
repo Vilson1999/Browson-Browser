@@ -440,8 +440,31 @@ internal object WebViewBinderHelpers {
                 };
                 var pauseDebounceTimer = null;
                 var onMediaStopEvent = function(e) {
-                    var tag = e && e.target && e.target.tagName;
+                    var targetEl = e && e.target;
+                    var tag = targetEl && targetEl.tagName;
                     if (tag !== 'VIDEO' && tag !== 'AUDIO') return;
+                    var isYtWatchAutoNextWindow = e.type === 'ended' &&
+                        window.__browsonYtAutoplayNext !== false &&
+                        !targetEl.loop &&
+                        isYouTubeWatchLikePage() &&
+                        !isYouTubeNonWatchPage() &&
+                        String(location.pathname || '').toLowerCase().indexOf('/shorts/') !== 0 &&
+                        (window.__browsonKeepMediaPlaying === true || window.__browsonAudioModeEnabled === true);
+                    if (isYtWatchAutoNextWindow) {
+                        if (pauseDebounceTimer) clearTimeout(pauseDebounceTimer);
+                        pauseDebounceTimer = setTimeout(function() {
+                            pauseDebounceTimer = null;
+                            if (lastReportedPlaying) {
+                                var remaining = hasAnyPlaying();
+                                if (!remaining) {
+                                    notify(false, targetEl);
+                                } else if (hasActiveVideoPlaying() !== lastReportedIsVideo) {
+                                    notify(true, remaining);
+                                }
+                            }
+                        }, 2800);
+                        return;
+                    }
                     if (e.type === 'ended' || window.__browsonAllowBgPause === true || !window.__browsonKeepMediaPlaying) {
                         if (pauseDebounceTimer) {
                             clearTimeout(pauseDebounceTimer);
@@ -450,7 +473,7 @@ internal object WebViewBinderHelpers {
                         if (lastReportedPlaying) {
                             var remaining = hasAnyPlaying();
                             if (!remaining) {
-                                notify(false, e.target);
+                                notify(false, targetEl);
                             } else if (hasActiveVideoPlaying() !== lastReportedIsVideo) {
                                 notify(true, remaining);
                             }
@@ -458,7 +481,6 @@ internal object WebViewBinderHelpers {
                         return;
                     }
                     if (pauseDebounceTimer) clearTimeout(pauseDebounceTimer);
-                    var targetEl = e.target;
                     pauseDebounceTimer = setTimeout(function() {
                         pauseDebounceTimer = null;
                         if (lastReportedPlaying) {

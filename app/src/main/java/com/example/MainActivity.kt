@@ -33,8 +33,6 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
@@ -61,7 +59,6 @@ import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -74,10 +71,8 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import android.graphics.Bitmap
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.Image
@@ -128,7 +123,6 @@ import com.example.model.BrowserToolCatalog
 import com.example.model.DownloadItem
 import com.example.model.DownloadStatus
 import com.example.model.DuplicateResolutionMode
-import com.example.model.UiDesignTier
 import com.example.model.WebpageThemeOverride
 import com.example.security.BiometricAuthHelper
 import com.example.ui.BrowserScreen
@@ -152,7 +146,6 @@ import com.example.ui.components.AddSpeedDialDialog
 import com.example.ui.components.AppNotificationBus
 import com.example.ui.components.AskForDownloadSheet
 import com.example.ui.components.BottomToolbar
-import com.example.ui.components.BrowserWindowWidthClass
 import com.example.ui.components.ClearDataDialog
 import com.example.ui.components.ClosedTabUndoPill
 import com.example.ui.components.EditBookmarkDialog
@@ -1230,6 +1223,8 @@ class MainActivity : FragmentActivity() {
                                         pageMediaSniffingEnabled = uiState.pageMediaSniffingEnabled,
                                         detectHlsStreamsEnabled = uiState.detectHlsStreamsEnabled,
                                         detectAudioMediaEnabled = uiState.detectAudioMediaEnabled,
+                                        youtubeFullWidthSearchPosters = uiState.youtubeFullWidthSearchPosters,
+                                        youtubeAutoplayNextEnabled = uiState.youtubeAutoplayNextEnabled,
                                         mediaGrabberWishlist = uiState.mediaGrabberWishlist,
                                         mediaGrabberBlacklist = uiState.mediaGrabberBlacklist,
                                         onAddMediaGrabberWishlistSite = { site ->

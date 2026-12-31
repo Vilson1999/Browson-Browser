@@ -136,7 +136,7 @@ object BuiltInWallpapers {
     fun renderBitmap(id: String, width: Int, height: Int): Bitmap {
         val w = width.coerceIn(64, 1440)
         val h = height.coerceIn(64, 2560)
-        val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.RGB_565)
         val canvas = Canvas(bitmap)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG)
 

@@ -1,5 +1,7 @@
 package com.example.data
 
+import com.example.debug.BrowsonLog
+
 import android.content.Context
 import android.content.SharedPreferences
 import android.net.Uri
@@ -316,7 +318,8 @@ object SavedLoginStore {
         cipher.init(Cipher.DECRYPT_MODE, secretKey, GCMParameterSpec(GCM_TAG_BITS, iv))
         val plainJson = try {
             String(cipher.doFinal(encryptedBytes), Charsets.UTF_8)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            BrowsonLog.d("SavedLoginStore") { "Encrypted logins decrypt failed: ${e::class.java.simpleName}" }
             throw IllegalArgumentException("Incorrect password or corrupted backup file")
         }
 

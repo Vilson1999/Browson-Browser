@@ -1,12 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <full-backup-content>
-    <include domain="sharedpref" path="." />
-    <include domain="database" path="." />
-    <exclude domain="sharedpref" path="WebViewChromiumPrefs.xml" />
-    <exclude domain="sharedpref" path="browson_saved_logins.xml" />
-    <exclude domain="sharedpref" path="browson_site_settings_prefs.xml" />
-    <exclude domain="sharedpref" path="browson_device_sync_prefs.xml" />
-    <exclude domain="database" path="browson_browser.db" />
-    <exclude domain="database" path="browson_browser.db-wal" />
-    <exclude domain="database" path="browson_browser.db-shm" />
+    <!-- Explicit allowlist only: sensitive stores (WebViewChromiumPrefs.xml,
+         browson_saved_logins.xml, browson_site_settings_prefs.xml,
+         browson_device_sync_prefs.xml, browson_proxy_prefs.xml, and
+         browson_browser.db*) are excluded by omission. -->
+    <include domain="sharedpref" path="browson_app_preferences.xml" />
+    <include domain="sharedpref" path="browson_bookmarks_prefs.xml" />
+    <include domain="sharedpref" path="browson_history_prefs.xml" />
+    <include domain="sharedpref" path="browson_dns_prefs.xml" />
+    <include domain="sharedpref" path="browson_blocker_prefs.xml" />
+    <include domain="sharedpref" path="browson_search_prefs.xml" />
+    <include domain="sharedpref" path="browson_download_turtle_prefs.xml" />
+    <include domain="sharedpref" path="browson_auto_backup_prefs.xml" />
 </full-backup-content>

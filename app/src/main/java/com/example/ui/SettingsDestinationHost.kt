@@ -176,6 +176,8 @@ internal fun SettingsDestinationHost(
         onToggleDetectHlsStreams = { viewModel.setDetectHlsStreamsEnabled(it) },
         onToggleDetectAudioMedia = { viewModel.setDetectAudioMediaEnabled(it) },
         onToggleBackgroundMediaPlayback = { viewModel.setBackgroundMediaPlaybackEnabled(it) },
+        onToggleYoutubeFullWidthSearchPosters = { viewModel.setYoutubeFullWidthSearchPosters(it) },
+        onToggleYoutubeAutoplayNext = { viewModel.setYoutubeAutoplayNextEnabled(it) },
         onAddMediaGrabberWishlistSite = { viewModel.addMediaGrabberWishlistSite(it) },
         onRemoveMediaGrabberWishlistSite = { viewModel.removeMediaGrabberWishlistSite(it) },
         onClearMediaGrabberWishlist = { viewModel.clearMediaGrabberWishlist() },

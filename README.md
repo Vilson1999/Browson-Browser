@@ -50,12 +50,12 @@
 
 ## What's New
 
-- **Scroll-Stable Site Color Bars:** Webpage color picking now uses document-relative header detection, semi-transparent background compositing, and CSS 8-digit hex (`#RRGGBBAA`) support so top and bottom bars pick accurate header colors and no longer flicker mid-scroll on SPA URL updates.
+- **YouTube Search Posters & Autoplay-Next:** Search result posters default to **100% full width** with a toggleable compact (65%) option under **Settings → Video/Media Grabber → YouTube Playback & Layout**, alongside smart autoplay-next media on watch pages (with ad, loop, Shorts, and background-transition guards).
+- **3:2 Tool Menu & Toolbar Tiles:** Resized customizable tool grid tiles to a cleaner **3:2 aspect ratio** with accessible `48dp` touch targets and descriptive TalkBack labels for the add/remove badges.
+- **RAM, CPU & GPU Optimizations:** Wallpaper bitmap caches now trim automatically on system memory pressure with accurate byte tracking, opaque built-in gradient wallpapers render in dithered `RGB_565` (50% less bitmap RAM), the Home pill blur backdrop respects the theme blur setting (skipping GPU blur in Lite/low-RAM modes), and unused screenshot/helper code has been removed.
+- **Hardened Backup & WebView Bridge Security:** Switched Android backup and device-transfer rules to strict explicit allowlists (omitting credentials, site settings, sync, proxy, and WebView stores), added consistent trusted-origin checks across fallback WebView JavaScript bridges, and added safe debug-only exception logging.
+- **Scroll-Stable Site Color Bars:** Webpage color picking uses document-relative header detection, semi-transparent background compositing, and CSS 8-digit hex (`#RRGGBBAA`) support so top and bottom bars stay stable during scroll.
 - **Two-Stage Tab Preview Snapshots:** Captures an initial preview near completion (98–99%) and replaces it with a crisp final snapshot 1 second after reaching 100% load.
-- **Refreshed Tool Menu Stat Pills:** The top **Ads**, **Tracker**, **Popups**, and **Privacy** stat pills now render at balanced **50% opacity** across red, orange, blue, and green with automatic contrast text.
-- **YouTube Home & Playback Improvements:** Shows Shorts in a compact 2-row horizontal grid on YouTube Home, fixes stale route detection, hardens ad-skipping bounds/cooldowns, and improves Audio Mode seek handling.
-- **Reliable Settings Persistence:** Ad blocker, search suggestions, custom DNS, and browser preferences commit cleanly on stop/exit so changes survive app restarts.
-- **Auto-Scroll Fixes:** Eliminated unintended scroll jumps on reload, scroll-to-top, view restore, autofill focus, and resize echoes.
 - **Device Sync & Smarter Cache:** Built-in QR-friendly Device Sync alongside **Smart Clean** and **Deep Clean** cache maintenance with a 40 MB global LRU cap, 7-day TTL, and optional clean-on-exit.
 - **Compact & Lean Builds:** Optimized WebP assets, adaptive-only launcher icons (API 28+), and R8 shrinking/obfuscation with separate `armeabi-v7a`, `arm64-v8a`, and `universal` release APKs.
 
@@ -76,7 +76,7 @@
 
 ### Privacy Dashboard & Content Blocking
 - **Diamond Shield:** Built-in Ad, Tracker, Pop-up, Malware, and Adult Content blockers with **Lite**, **Normal**, and **High** tiers plus custom filter list import.
-- **YouTube Ad Filtering:** In-place response and player cleanup with a 2-row Shorts grid and safer mobile YouTube playback.
+- **YouTube Filtering & Controls:** In-place response and player cleanup with a 2-row Shorts grid, configurable 100% full-width or compact search posters, optional autoplay-next media on watch pages, and safer mobile YouTube playback.
 - **Per-Site Shield Controls:** Inspect site TLS/SSL certificate status and override blocking, JavaScript, third-party cookies, or desktop mode per domain.
 
 ### DNS & Security
@@ -103,11 +103,11 @@
 ### Appearance & Customization
 - **Material 3 Expressive UI:** Switch between Default Compose UI and Material 3 Expressive cards, typography, and floating Pill UI bars.
 - **Themes & 20 Distinct Color Palettes:** System, Light, Dark, and AMOLED Pure Black modes with distinct Solid and Dual-Tone accents, Incognito purple mode, and scroll-stable dynamic site-colored top and bottom bars.
-- **Custom Tool Menu & Toolbar:** Customize the Quick Tool Menu (with 50% opacity red/orange/blue/green blocker stat pills), bottom navigation bar, and animation speed/motion mode (Lite / Normal).
+- **Custom Tool Menu & Toolbar:** Customize the Quick Tool Menu (3:2 tiles, accessible add/remove badges, and 50% opacity red/orange/blue/green blocker stat pills), bottom navigation bar, and animation speed/motion mode (Lite / Normal).
 
 ## Downloads & Releases
 
-Signed release APKs are published automatically via GitHub Actions on the [Releases](https://github.com/Vilson1999/Browson-Browser/releases) page:
+Signed release APKs are published automatically via GitHub Actions on the [Releases](https://github.com/vilSONkar/Browson-Browser/releases) page:
 
 - **ARM64 (`arm64-v8a`)** — Recommended for modern Android phones
 - **ARMv7 (`armeabi-v7a`)** — For older 32-bit ARM devices
@@ -132,9 +132,9 @@ Requirements: **JDK 21**, **Android SDK 36.1** (`compileSdk 36.1`, `targetSdk 36
 ./gradlew :app:assembleRelease -PenableAbiSplits=true
 ```
 
-GitHub Actions release builds require these repository secrets: `KEYSTORE_BASE64`, `KEY_STORE_PASSWORD`, `KEY_ALIAS`, and `KEY_PASSWORD`.
+GitHub Actions release builds require these repository secrets: `KEYSTORE_BASE64`, `KEY_STORE_PASSWORD`, `KEY_ALIAS`, and `KEY_PASSWORD`. Version tags (`v*`) trigger signed multi-ABI releases automatically; pushes to `main`/`master` auto-bump the patch version and publish a release with `checksums.txt`.
 
 ## Project
 
-- **Repository:** [Vilson1999/Browson-Browser](https://github.com/Vilson1999/Browson-Browser)
+- **Repository:** [vilSONkar/Browson-Browser](https://github.com/vilSONkar/Browson-Browser)
 - **License:** See [LICENSE](LICENSE)

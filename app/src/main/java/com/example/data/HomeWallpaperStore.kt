@@ -7,7 +7,6 @@ import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
 import android.provider.OpenableColumns
-import android.util.LruCache
 import androidx.annotation.Keep
 import org.json.JSONArray
 import org.json.JSONObject
@@ -55,8 +54,30 @@ object HomeWallpaperStore {
     private var activeWallpaperBitmap: Bitmap? = null
 
     private const val THUMBNAIL_CACHE_MAX_BYTES = 8 * 1024 * 1024
-    private val thumbnailCache = object : LruCache<String, Bitmap>(THUMBNAIL_CACHE_MAX_BYTES) {
-        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount.coerceAtLeast(1)
+    private class CachedThumbnail(val bitmap: Bitmap, val byteSize: Int)
+    private val thumbnailCache = LinkedHashMap<String, CachedThumbnail>(16, 0.75f, true)
+    private var thumbnailCacheBytes: Int = 0
+
+    private fun trimThumbnailCacheLocked(maxBytes: Int) {
+        val target = maxBytes.coerceAtLeast(0)
+        val iterator = thumbnailCache.entries.iterator()
+        while (thumbnailCacheBytes > target && iterator.hasNext()) {
+            val entry = iterator.next()
+            thumbnailCacheBytes = (thumbnailCacheBytes - entry.value.byteSize).coerceAtLeast(0)
+            iterator.remove()
+        }
+    }
+
+    private fun putThumbnailLocked(key: String, bitmap: Bitmap) {
+        val byteSize = bitmap.allocationByteCount.coerceAtLeast(1)
+        thumbnailCache.remove(key)?.let { previous ->
+            thumbnailCacheBytes = (thumbnailCacheBytes - previous.byteSize).coerceAtLeast(0)
+        }
+        if (byteSize <= THUMBNAIL_CACHE_MAX_BYTES) {
+            thumbnailCache[key] = CachedThumbnail(bitmap, byteSize)
+            thumbnailCacheBytes += byteSize
+            trimThumbnailCacheLocked(THUMBNAIL_CACHE_MAX_BYTES)
+        }
     }
 
     private fun wallpaperCacheKey(item: HomeWallpaperItem, maxDimension: Int): String =
@@ -87,10 +108,30 @@ object HomeWallpaperStore {
         }
     }
 
+    fun trimMemory(aggressive: Boolean = false) {
+        synchronized(cacheLock) {
+            if (aggressive) {
+                activeWallpaperCacheKey = null
+                activeWallpaperBitmap = null
+                thumbnailCache.clear()
+                thumbnailCacheBytes = 0
+            } else {
+                trimThumbnailCacheLocked(THUMBNAIL_CACHE_MAX_BYTES / 4)
+            }
+        }
+    }
+
     fun getCachedThumbnail(item: HomeWallpaperItem, maxDimension: Int = 360): Bitmap? {
         val key = wallpaperCacheKey(item, maxDimension)
         return synchronized(cacheLock) {
-            thumbnailCache.get(key)?.takeIf { !it.isRecycled }
+            val entry = thumbnailCache[key] ?: return@synchronized null
+            if (entry.bitmap.isRecycled) {
+                thumbnailCache.remove(key)
+                thumbnailCacheBytes = (thumbnailCacheBytes - entry.byteSize).coerceAtLeast(0)
+                null
+            } else {
+                entry.bitmap
+            }
         }
     }
 
@@ -101,8 +142,14 @@ object HomeWallpaperStore {
                 activeWallpaperCacheKey = null
                 activeWallpaperBitmap = null
             }
-            val keysToRemove = thumbnailCache.snapshot().keys.filter { it.startsWith(prefix) }
-            keysToRemove.forEach { thumbnailCache.remove(it) }
+            val iterator = thumbnailCache.entries.iterator()
+            while (iterator.hasNext()) {
+                val entry = iterator.next()
+                if (entry.key.startsWith(prefix)) {
+                    thumbnailCacheBytes = (thumbnailCacheBytes - entry.value.byteSize).coerceAtLeast(0)
+                    iterator.remove()
+                }
+            }
         }
     }
 
@@ -352,7 +399,7 @@ object HomeWallpaperStore {
         if (loaded != null && !loaded.isRecycled) {
             val key = wallpaperCacheKey(item, maxDimension)
             synchronized(cacheLock) {
-                thumbnailCache.put(key, loaded)
+                putThumbnailLocked(key, loaded)
             }
         }
         return loaded

@@ -63,6 +63,8 @@ data class TabWebViewHostConfig(
     val hasBlockedSecurityTarget: Boolean = false,
     val activeBlockedPopupNoticeId: Long? = null,
     val youtubeBackgroundPlayAllowed: Boolean = true,
+    val youtubeFullWidthSearchPosters: Boolean = true,
+    val youtubeAutoplayNextEnabled: Boolean = true,
     val antiTrackingStrictEnabled: Boolean = false,
     val dataSavingEnabled: Boolean = false
 )
@@ -323,12 +325,6 @@ data class OfflinePageItem(
     val filePath: String,
     val sizeBytes: Long,
     val savedAt: Long
-)
-
-data class ScreenshotResult(
-    val bitmap: Bitmap,
-    val shareUri: Uri?,
-    val displayLocation: String
 )
 
 data class TranslateLanguageOption(

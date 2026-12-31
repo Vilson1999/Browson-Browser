@@ -357,50 +357,6 @@ private fun WallpaperControlsCard(
 }
 
 @Composable
-private fun WallpaperEmptyStateCard() {
-    val appTheme = LocalAppTheme.current
-    SettingsOptionCard {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 20.dp, horizontal = 12.dp)
-                .testTag("wallpaper_empty_state"),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(56.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(appTheme.primary.copy(alpha = 0.12f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Wallpaper,
-                    contentDescription = null,
-                    tint = appTheme.primary,
-                    modifier = Modifier.size(28.dp)
-                )
-            }
-            Spacer(modifier = Modifier.height(12.dp))
-            Text(
-                text = stringResource(R.string.wallpaper_empty_title),
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = appTheme.onSurface,
-                textAlign = TextAlign.Center
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = stringResource(R.string.wallpaper_empty_desc),
-                fontSize = 12.sp,
-                color = appTheme.onSurfaceVariant,
-                textAlign = TextAlign.Center
-            )
-        }
-    }
-}
-
-@Composable
 private fun WallpaperNoneTile(
     selected: Boolean,
     onClick: () -> Unit,

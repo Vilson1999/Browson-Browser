@@ -1393,16 +1393,5 @@ class DashToMp4Downloader(
             return options
         }
 
-        private fun deriveOriginHeader(url: String?): String? {
-            val httpUrl = url?.trim()?.toHttpUrlOrNull() ?: return null
-            val portSuffix = if ((httpUrl.scheme == "http" && httpUrl.port != 80) ||
-                (httpUrl.scheme == "https" && httpUrl.port != 443)
-            ) {
-                ":${httpUrl.port}"
-            } else {
-                ""
-            }
-            return "${httpUrl.scheme}://${httpUrl.host}$portSuffix"
-        }
     }
 }

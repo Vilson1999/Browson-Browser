@@ -112,6 +112,8 @@ object BrowserPreferencesStore {
     private const val KEY_DETECT_HLS_STREAMS_ENABLED = "detect_hls_streams_enabled"
     private const val KEY_DETECT_AUDIO_MEDIA_ENABLED = "detect_audio_media_enabled"
     private const val KEY_BACKGROUND_MEDIA_PLAYBACK_ENABLED = "background_media_playback_enabled"
+    private const val KEY_YOUTUBE_FULL_WIDTH_SEARCH_POSTERS = "youtube_full_width_search_posters"
+    private const val KEY_YOUTUBE_AUTOPLAY_NEXT_ENABLED = "youtube_autoplay_next_enabled"
     private const val KEY_MEDIA_GRABBER_WISHLIST = "media_grabber_wishlist"
     private const val KEY_MEDIA_GRABBER_BLACKLIST = "media_grabber_blacklist"
     private const val KEY_DEVICE_RAM_DEFAULTS_APPLIED = "device_ram_defaults_applied"
@@ -441,6 +443,16 @@ object BrowserPreferencesStore {
                 KEY_BACKGROUND_MEDIA_PLAYBACK_ENABLED,
                 current.backgroundMediaPlaybackEnabled
             ),
+            youtubeFullWidthSearchPosters = safeBoolean(
+                p,
+                KEY_YOUTUBE_FULL_WIDTH_SEARCH_POSTERS,
+                current.youtubeFullWidthSearchPosters
+            ),
+            youtubeAutoplayNextEnabled = safeBoolean(
+                p,
+                KEY_YOUTUBE_AUTOPLAY_NEXT_ENABLED,
+                current.youtubeAutoplayNextEnabled
+            ),
             mediaGrabberWishlist = loadPlainStringList(p, KEY_MEDIA_GRABBER_WISHLIST)
                 ?.mapNotNull { com.example.webview.PageMediaSniffer.normalizeSiteDomain(it).takeIf(String::isNotBlank) }
                 ?.distinct()
@@ -656,6 +668,8 @@ object BrowserPreferencesStore {
             putBoolean(KEY_DETECT_HLS_STREAMS_ENABLED, state.detectHlsStreamsEnabled)
             putBoolean(KEY_DETECT_AUDIO_MEDIA_ENABLED, state.detectAudioMediaEnabled)
             putBoolean(KEY_BACKGROUND_MEDIA_PLAYBACK_ENABLED, state.backgroundMediaPlaybackEnabled)
+            putBoolean(KEY_YOUTUBE_FULL_WIDTH_SEARCH_POSTERS, state.youtubeFullWidthSearchPosters)
+            putBoolean(KEY_YOUTUBE_AUTOPLAY_NEXT_ENABLED, state.youtubeAutoplayNextEnabled)
             putString(KEY_MEDIA_GRABBER_WISHLIST, encodeStringList(state.mediaGrabberWishlist))
             putString(KEY_MEDIA_GRABBER_BLACKLIST, encodeStringList(state.mediaGrabberBlacklist))
             putBoolean(KEY_HOME_BG_WALLPAPER_ENABLED, state.homeWallpaperEnabled)
