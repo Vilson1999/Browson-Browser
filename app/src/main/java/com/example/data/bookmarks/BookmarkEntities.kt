@@ -34,7 +34,8 @@ data class BookmarkFolderEntity(
     val name: String,
     val colorHex: Long = 0xFF10B981,
     val isDefault: Boolean = false,
-    val sortOrder: Int = 0
+    val sortOrder: Int = 0,
+    val parentFolderId: String? = null
 )
 
 fun BookmarkEntity.toModel(): BookmarkItem = BookmarkItem(
@@ -69,7 +70,8 @@ fun BookmarkFolderEntity.toModel(): BookmarkFolder = BookmarkFolder(
     id = id,
     name = name,
     colorHex = colorHex,
-    isDefault = isDefault
+    isDefault = isDefault,
+    parentFolderId = parentFolderId
 )
 
 fun BookmarkFolder.toEntity(sortOrder: Int = 0): BookmarkFolderEntity = BookmarkFolderEntity(
@@ -77,5 +79,6 @@ fun BookmarkFolder.toEntity(sortOrder: Int = 0): BookmarkFolderEntity = Bookmark
     name = name,
     colorHex = colorHex,
     isDefault = isDefault,
-    sortOrder = sortOrder
+    sortOrder = sortOrder,
+    parentFolderId = parentFolderId
 )

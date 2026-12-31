@@ -248,6 +248,23 @@ class SmartCacheManagerTest {
         val orphanPreview = File(previewsDir, "$closedTab.png").apply { writeText("orphan-preview") }
 
         val webViewDataDir = File(context.dataDir, "app_webview/Default").apply { mkdirs() }
+        val blobStorageFile = File(webViewDataDir, "blob_storage/session-blob").apply {
+            parentFile?.mkdirs()
+            writeText("temp-blob")
+        }
+        val metricsFile = File(context.dataDir, "app_webview/BrowserMetrics-123.pma").apply {
+            parentFile?.mkdirs()
+            writeText("telemetry-dump")
+        }
+        val blobDownloadsDir = File(context.cacheDir, "blob_downloads").apply { mkdirs() }
+        val staleBlobDownload = File(blobDownloadsDir, "old.bin").apply {
+            writeText("stale-blob-dl")
+            setLastModified(nowMs - SmartCacheManager.TEMP_FILE_MIN_AGE_MS - 60_000L)
+        }
+        val freshBlobDownload = File(blobDownloadsDir, "new.bin").apply {
+            writeText("fresh-blob-dl")
+            setLastModified(nowMs - 60_000L)
+        }
         val gpuCacheFile = File(webViewDataDir, "GPUCache/shader.bin").apply {
             parentFile?.mkdirs()
             writeText("shader-blob")
@@ -270,8 +287,11 @@ class SmartCacheManagerTest {
         assertEquals(1, statsBefore.cachedTabsCount)
         assertTrue(statsBefore.unnecessaryCacheBytes > 0L)
         assertTrue(statsBefore.deepCleanableBytes > 0L)
+        assertTrue(statsBefore.cleanList.any { it.id == "blob_temp" && it.sizeBytes > 0L && !it.isDeepCleanOnly })
+        assertTrue(statsBefore.cleanList.any { it.id == "crash_metrics" && it.sizeBytes > 0L && !it.isDeepCleanOnly })
+        assertTrue(statsBefore.cleanList.any { it.id == "sw_shared_dict" && it.isDeepCleanOnly })
 
-        // Smart Clean (gentle default): removes closed tab cache, screenshots, stale tmp, orphan preview; spares small shaders, CacheStorage, Shared Dictionary, fresh .part
+        // Smart Clean (gentle default): removes closed tab cache, screenshots, stale tmp, orphan preview, blob_storage, BrowserMetrics, stale blob_downloads; spares small shaders, CacheStorage, Shared Dictionary, fresh files
         val smartReport = SmartCacheManager.cleanUnnecessaryCacheOnExit(
             context = context,
             activeNormalTabIds = setOf(activeTab),
@@ -281,7 +301,7 @@ class SmartCacheManagerTest {
             nowMs = nowMs
         )
 
-        assertTrue(smartReport.deletedFiles >= 4)
+        assertTrue(smartReport.deletedFiles >= 7)
         assertFalse(smartReport.isDeepClean)
         assertEquals(1, smartReport.retainedPages)
         assertNotNull("Active tab smart cache must survive exit", SmartCacheManager.getEntryForUrl(context, activeTab, activeUrl))
@@ -289,6 +309,10 @@ class SmartCacheManagerTest {
         assertFalse(shotFile.exists())
         assertFalse(tmpCache.exists())
         assertFalse(orphanPreview.exists())
+        assertFalse("Session-only blob_storage must be cleared on exit", blobStorageFile.exists())
+        assertFalse("BrowserMetrics telemetry must be cleared on exit", metricsFile.exists())
+        assertFalse("Stale blob download temp file must be cleared on exit", staleBlobDownload.exists())
+        assertTrue("Fresh blob download (< 24h) must survive", freshBlobDownload.exists())
         assertTrue("Active tab preview must survive", activePreview.exists())
         assertTrue("Fresh temp file (< 24h) must survive", freshPart.exists())
         assertTrue("Small GPUCache must survive routine Smart Clean", gpuCacheFile.exists())
@@ -444,14 +468,24 @@ class SmartCacheManagerTest {
         composeRule.onNodeWithTag("toggle_smart_cache").assertIsDisplayed().performClick()
         listNode.performScrollToNode(hasTestTag("toggle_clear_cache_on_exit"))
         composeRule.onNodeWithTag("toggle_clear_cache_on_exit").assertIsDisplayed().performClick()
-        listNode.performScrollToNode(hasTestTag("smart_cache_stats_text"))
-        composeRule.onNodeWithTag("smart_cache_stats_text").assertIsDisplayed()
-        listNode.performScrollToNode(hasTestTag("deep_clean_stats_text"))
-        composeRule.onNodeWithTag("deep_clean_stats_text").assertIsDisplayed()
         listNode.performScrollToNode(hasTestTag("clean_unnecessary_cache_now_btn"))
+        composeRule.onNodeWithTag("smart_cache_stats_text").assertDoesNotExist()
+        composeRule.onNodeWithTag("unnecessary_cache_stats_text").assertDoesNotExist()
+        composeRule.onNodeWithTag("deep_clean_stats_text").assertDoesNotExist()
+        composeRule.onNodeWithTag("smart_cache_cleanup_status").assertDoesNotExist()
+
         composeRule.onNodeWithTag("clean_unnecessary_cache_now_btn").assertIsDisplayed().performClick()
+        assertEquals(0, cleanNowClicks)
+        composeRule.onNodeWithTag("smart_clean_confirm_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("cache_clean_dialog_items_list").assertIsDisplayed()
+        composeRule.onNodeWithTag("smart_clean_confirm_btn").assertIsDisplayed().performClick()
+
         listNode.performScrollToNode(hasTestTag("deep_clean_cache_btn"))
         composeRule.onNodeWithTag("deep_clean_cache_btn").assertIsDisplayed().performClick()
+        assertEquals(0, deepCleanClicks)
+        composeRule.onNodeWithTag("deep_clean_confirm_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("cache_clean_dialog_items_list").assertIsDisplayed()
+        composeRule.onNodeWithTag("deep_clean_confirm_btn").assertIsDisplayed().performClick()
 
         assertEquals(false, smartToggleValue)
         assertEquals(false, exitCleanValue)

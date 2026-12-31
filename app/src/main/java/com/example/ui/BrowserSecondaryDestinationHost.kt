@@ -204,6 +204,11 @@ fun BrowserSecondaryDestinationHost(
             selectedFolderId = uiState.selectedBookmarkFolderId,
             onSelectFolder = { viewModel.selectBookmarkFolder(it) },
             onCreateFolder = { name, color -> viewModel.createBookmarkFolder(name, color) },
+            onCreateSubfolder = { name, color, parentId ->
+                viewModel.createBookmarkFolder(name, color, parentFolderId = parentId, selectAfterCreate = false)
+            },
+            onRenameFolder = { folderId, newName, color -> viewModel.renameBookmarkFolder(folderId, newName, color) },
+            onMoveFolder = { folderId, newParentId -> viewModel.moveBookmarkFolder(folderId, newParentId) },
             onDeleteFolder = { viewModel.deleteBookmarkFolder(it) },
             onDeleteFolders = { viewModel.deleteBookmarkFolders(it) },
             onNavigateToUrl = { url, title -> viewModel.navigateToUrl(url, title, skipAddressBarTransition = true) },

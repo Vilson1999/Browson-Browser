@@ -70,6 +70,14 @@
     <string name="bookmark_select_folders">Select Folders</string>
     <string name="bookmark_delete_folders_confirm">Delete selected folders?</string>
     <string name="bookmark_delete_folders_hint">Bookmarks inside will be moved to %1$s.</string>
+    <string name="bookmark_new_subfolder">New Subfolder</string>
+    <string name="bookmark_rename_folder">Rename Folder</string>
+    <string name="bookmark_move_folder">Move Folder</string>
+    <string name="bookmark_root_level">Root (Top Level)</string>
+    <string name="bookmark_no_folders">No folders yet</string>
+    <string name="bookmark_expand_folder">Expand folder</string>
+    <string name="bookmark_collapse_folder">Collapse folder</string>
+    <string name="bookmark_folder_options">Folder options</string>
     <string name="folder_add_to_speed_dial">Add to Speed Dial</string>
     <string name="folder_add_to_bookmarks">Add to Bookmarks</string>
     <string name="history_search_hint">Search history or website…</string>
@@ -125,6 +133,11 @@
     <string name="smart_cache_exit_clean_desc">Gentle cleanup of temp bloat; keeps logins &amp; offline data</string>
     <string name="smart_cache_clean_now">Smart Clean</string>
     <string name="smart_cache_deep_clean">Deep Clean</string>
+    <string name="smart_cache_confirm_clean_btn">Confirm</string>
+    <string name="smart_cache_confirm_cancel_btn">Cancel</string>
+    <string name="smart_cache_smart_clean_dialog_desc">This will clear the following temporary data:</string>
+    <string name="smart_cache_deep_clean_dialog_desc">This will clear all temporary data plus shaders and site caches:</string>
+    <string name="smart_cache_keeps_safe_note">Keeps logins, cookies, history, bookmarks, downloads, and offline pages.</string>
     <string name="recent_searches_clear_all">Clear All</string>
     <string name="action_paste_into_address_bar">Paste URL into address bar</string>
     <string name="tabs_close_all">Close All Tabs</string>

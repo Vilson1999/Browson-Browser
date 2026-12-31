@@ -2706,22 +2706,39 @@ fun BrowserScreen(
             } else {
                 androidx.compose.ui.graphics.lerp(appTheme.background, targetStatusBarBg, morphStatus)
             }
+            val useStatusGradient = !hasSiteBarColor && appTheme.hasExplicitUiGradient && morphStatus >= 0.999f
+            val statusGradientBrush = if (useStatusGradient) appTheme.uiGradientBarBrush else null
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .windowInsetsTopHeight(WindowInsets.statusBars)
                     .clipToBounds()
                     .then(
-                        if (!appTheme.allowBlur) Modifier.background(statusBarSpacerBg) else Modifier
+                        when {
+                            appTheme.allowBlur -> Modifier
+                            statusGradientBrush != null -> Modifier.background(statusGradientBrush)
+                            else -> Modifier.background(statusBarSpacerBg)
+                        }
                     )
                     .testTag("browser_status_bar_spacer")
             ) {
                 if (appTheme.allowBlur) {
+                    val frostedStatusBrush = if (useStatusGradient) {
+                        appTheme.uiGradientFrostedBarBrush(enabled = true, alphaFactor = 0.80f)
+                    } else {
+                        null
+                    }
                     Box(
                         modifier = Modifier
                             .matchParentSize()
                             .browsonBackdropBlur(enabled = true, radius = 14.dp)
-                            .background(statusBarSpacerBg.frostedSurface(enabled = true, alphaFactor = 0.80f))
+                            .then(
+                                if (frostedStatusBrush != null) {
+                                    Modifier.background(frostedStatusBrush)
+                                } else {
+                                    Modifier.background(statusBarSpacerBg.frostedSurface(enabled = true, alphaFactor = 0.80f))
+                                }
+                            )
                     )
                 }
             }

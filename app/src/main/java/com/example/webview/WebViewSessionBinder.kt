@@ -3111,32 +3111,50 @@ object WebViewSessionBinder {
                         extractAndApplySiteThemeColor(view)
                     }
                     scanAndApplyWebpageTheme(view, applyCss = false)
+                    val adultFinishNavGen = session.navigationGeneration.get()
                     if (!inYouTube &&
                         !isPureBenchmark &&
                         session.blockedSecurityTarget == null &&
                         ContentBlockerEngine.state.value.adultBlockerEnabled
                     ) {
-                        runCatching {
-                            view?.evaluateJavascript(AdultContentBlocker.buildMetadataProbeJs()) { rawMeta ->
-                                if (session.isDestroyed || session.blockedSecurityTarget != null) {
-                                    return@evaluateJavascript
-                                }
-                                ContentBlockerEngine.inspectPageMetadataAndBlockIfAdult(targetUrl, rawMeta)?.let { adultDecision ->
-                                    persistent()?.onAdBlocked()
-                                    view.post {
-                                        if (session.isDestroyed) return@post
-                                        runCatching { view.stopLoading() }
-                                        view.visibility = View.INVISIBLE
-                                        session.blockedSecurityTarget = targetUrl to adultDecision
-                                        session.isLoading = false
-                                        session.hasPageCommitted = true
-                                        if (isCurrentTab()) {
-                                            ui()?.onSecurityBlockedUi(targetUrl, adultDecision, adultDecision.matchedHost)
+                        val runAdultContentScan = {
+                            if (!session.isDestroyed &&
+                                session.blockedSecurityTarget == null &&
+                                session.navigationGeneration.get() == adultFinishNavGen &&
+                                ContentBlockerEngine.state.value.adultBlockerEnabled
+                            ) {
+                                runCatching {
+                                    view?.evaluateJavascript(AdultContentBlocker.buildMetadataProbeJs()) { rawMeta ->
+                                        if (session.isDestroyed ||
+                                            session.blockedSecurityTarget != null ||
+                                            session.navigationGeneration.get() != adultFinishNavGen
+                                        ) {
+                                            return@evaluateJavascript
+                                        }
+                                        ContentBlockerEngine.inspectPageMetadataAndBlockIfAdult(targetUrl, rawMeta)?.let { adultDecision ->
+                                            persistent()?.onAdBlocked()
+                                            view.post {
+                                                if (session.isDestroyed ||
+                                                    session.navigationGeneration.get() != adultFinishNavGen
+                                                ) {
+                                                    return@post
+                                                }
+                                                runCatching { view.stopLoading() }
+                                                view.visibility = View.INVISIBLE
+                                                session.blockedSecurityTarget = targetUrl to adultDecision
+                                                session.isLoading = false
+                                                session.hasPageCommitted = true
+                                                if (isCurrentTab()) {
+                                                    ui()?.onSecurityBlockedUi(targetUrl, adultDecision, adultDecision.matchedHost)
+                                                }
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
+                        runAdultContentScan()
+                        view?.postDelayed({ runAdultContentScan() }, 1200L)
                     }
                     val finishNavGen = session.navigationGeneration.get()
                     if (liveCfg?.pageMediaSniffingEnabled == true &&

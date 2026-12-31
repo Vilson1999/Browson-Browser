@@ -82,7 +82,8 @@ object AutoBackupManager {
     private const val GCM_IV_BYTES = 12
     private const val GCM_TAG_BITS = 128
 
-    const val DEFAULT_FOLDER_LABEL = "Browson/backup"
+    const val AUTO_BACKUP_SUBFOLDER_NAME = "Auto Backup"
+    const val DEFAULT_FOLDER_LABEL = "Downloads/Browson/$AUTO_BACKUP_SUBFOLDER_NAME"
     const val DEFAULT_RELATIVE_MEDIASTORE_PATH = "Downloads/Browson/backup"
     const val DEFAULT_KEEP_COPIES = 1
     const val LATEST_PLAIN_FILE_NAME = "browson-auto-backup-latest.json"
@@ -279,12 +280,32 @@ object AutoBackupManager {
             .ifBlank { DEFAULT_FOLDER_LABEL }
     }
 
+    fun resolveEffectiveBackupFolderLabel(
+        backupTreeUri: String?,
+        backupLabel: String,
+        downloadLocationLabel: String = "Downloads/Browson"
+    ): String {
+        if (!backupTreeUri.isNullOrBlank()) {
+            return backupLabel.trim().ifBlank { DEFAULT_FOLDER_LABEL }
+        }
+        val base = downloadLocationLabel.trim().trimEnd('/').ifBlank { "Downloads/Browson" }
+        return "$base/$AUTO_BACKUP_SUBFOLDER_NAME"
+    }
+
     fun resolveFolderLocationDisplay(
         treeUriString: String?,
-        fallbackLabel: String = DEFAULT_FOLDER_LABEL
+        fallbackLabel: String = DEFAULT_FOLDER_LABEL,
+        downloadDirectoryType: String = android.os.Environment.DIRECTORY_DOWNLOADS,
+        downloadTreeUri: String? = null,
+        downloadLocationLabel: String = "Downloads/Browson"
     ): String {
         if (treeUriString.isNullOrBlank()) {
-            return "Internal/$DEFAULT_RELATIVE_MEDIASTORE_PATH"
+            val baseDownloadPath = BrowserDownloadManager.formatStorageLocationPreview(
+                directoryType = downloadDirectoryType,
+                treeUri = downloadTreeUri,
+                locationLabel = downloadLocationLabel
+            )
+            return "$baseDownloadPath/${AUTO_BACKUP_SUBFOLDER_NAME.lowercase(java.util.Locale.US)}"
         }
         val decoded = runCatching {
             java.net.URLDecoder.decode(treeUriString, Charsets.UTF_8.name())
@@ -373,8 +394,11 @@ object AutoBackupManager {
                 payloadBytes = payloadBytes
             )
         } else {
-            writeToDefaultBrowsonBackupFolder(
+            writeToSelectedDownloadAutoBackupFolder(
                 context = context,
+                downloadTreeUriString = uiState.downloadTreeUri,
+                downloadDirectoryType = uiState.downloadDirectoryType,
+                downloadLocationLabel = uiState.downloadLocationLabel,
                 latestFileName = latestFileName,
                 payloadBytes = payloadBytes
             )
@@ -424,15 +448,29 @@ object AutoBackupManager {
 
     fun readLatestBackupFromFolder(
         context: Context,
-        config: AutoBackupConfig = loadConfig()
+        config: AutoBackupConfig = loadConfig(),
+        downloadTreeUri: String? = null,
+        downloadDirectoryType: String? = null,
+        downloadLocationLabel: String = "Downloads/Browson"
     ): Result<Pair<String, String>> = runCatching {
         if (!config.folderTreeUri.isNullOrBlank()) {
             val found = readLatestFromSafFolder(context, config.folderTreeUri)
             if (found != null) return@runCatching found
         }
+        val downloadSubfolderFound = readLatestFromSelectedDownloadAutoBackupFolder(
+            context = context,
+            downloadTreeUriString = downloadTreeUri,
+            downloadDirectoryType = downloadDirectoryType
+        )
+        if (downloadSubfolderFound != null) return@runCatching downloadSubfolderFound
         val defaultFound = readLatestFromDefaultFolder(context)
         if (defaultFound != null) return@runCatching defaultFound
-        error("No auto backup file found in ${config.folderLabel}")
+        val effectiveLabel = resolveEffectiveBackupFolderLabel(
+            backupTreeUri = config.folderTreeUri,
+            backupLabel = config.folderLabel,
+            downloadLocationLabel = downloadLocationLabel
+        )
+        error("No auto backup file found in $effectiveLabel")
     }
 
     private fun writeToSafFolder(
@@ -442,9 +480,26 @@ object AutoBackupManager {
         payloadBytes: ByteArray
     ): Result<String> = runCatching {
         val treeUri = Uri.parse(treeUriString)
+        val parentDocId = DocumentsContract.getTreeDocumentId(treeUri)
         val label = resolveFolderDisplayLabel(context, treeUriString)
+        writeToSafParent(
+            context = context,
+            treeUri = treeUri,
+            parentDocId = parentDocId,
+            latestFileName = latestFileName,
+            payloadBytes = payloadBytes
+        )
+        label
+    }
 
-        val existingDocs = listSafDocuments(context, treeUri)
+    private fun writeToSafParent(
+        context: Context,
+        treeUri: Uri,
+        parentDocId: String,
+        latestFileName: String,
+        payloadBytes: ByteArray
+    ) {
+        val existingDocs = listSafDocumentsForParent(context, treeUri, parentDocId)
         val priorLatestDoc = findPreferredBackupEntry(existingDocs, includePrevious = false)
         if (priorLatestDoc != null) {
             val priorBytes = readBytesFromContentUri(context, priorLatestDoc.first)
@@ -459,7 +514,7 @@ object AutoBackupManager {
                 val previousUri = existingDocs
                     .firstOrNull { (_, name) -> name.equals(previousFileName, ignoreCase = true) }
                     ?.first
-                    ?: createSafDocument(context, treeUri, previousFileName, "application/json")
+                    ?: createSafDocumentInParent(context, treeUri, parentDocId, previousFileName, "application/json")
                 if (previousUri != null) {
                     writeBytesToContentUri(context, previousUri, priorBytes)
                 }
@@ -470,7 +525,7 @@ object AutoBackupManager {
         val latestUri = existingDocs
             .firstOrNull { (_, name) -> name.equals(latestFileName, ignoreCase = true) }
             ?.first
-            ?: createSafDocument(context, treeUri, latestFileName, "application/json")
+            ?: createSafDocumentInParent(context, treeUri, parentDocId, latestFileName, "application/json")
             ?: error("Permission lost or cannot write to selected folder")
         writeBytesToContentUri(context, latestUri, payloadBytes)
 
@@ -480,17 +535,50 @@ object AutoBackupManager {
                 runCatching { DocumentsContract.deleteDocument(context.contentResolver, uri) }
             }
         pruneLegacySafSnapshots(context, existingDocs)
-        label
     }
 
-    private fun writeToDefaultBrowsonBackupFolder(
+    private fun writeToSelectedDownloadAutoBackupFolder(
         context: Context,
+        downloadTreeUriString: String?,
+        downloadDirectoryType: String?,
+        downloadLocationLabel: String,
         latestFileName: String,
         payloadBytes: ByteArray
     ): Result<String> = runCatching {
+        val label = resolveEffectiveBackupFolderLabel(
+            backupTreeUri = null,
+            backupLabel = DEFAULT_FOLDER_LABEL,
+            downloadLocationLabel = downloadLocationLabel
+        )
+        if (!downloadTreeUriString.isNullOrBlank()) {
+            val safAttempt = runCatching {
+                val treeUri = Uri.parse(downloadTreeUriString)
+                val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
+                val subfolderDocId = findOrCreateSafSubfolderDocId(
+                    context = context,
+                    treeUri = treeUri,
+                    parentDocId = rootDocId,
+                    folderName = AUTO_BACKUP_SUBFOLDER_NAME
+                ) ?: error("Could not create '$AUTO_BACKUP_SUBFOLDER_NAME' folder inside selected download folder")
+                writeToSafParent(
+                    context = context,
+                    treeUri = treeUri,
+                    parentDocId = subfolderDocId,
+                    latestFileName = latestFileName,
+                    payloadBytes = payloadBytes
+                )
+            }
+            if (safAttempt.isSuccess) {
+                return@runCatching label
+            }
+        }
+
+        val cleanDirType = downloadDirectoryType?.takeIf { it.isNotBlank() }
+            ?: android.os.Environment.DIRECTORY_DOWNLOADS
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val (collection, relPath) = resolveMediaStoreCollectionAndPath(cleanDirType)
             val mediaResult = runCatching {
-                val existingEntries = listMediaStoreBackups(context)
+                val existingEntries = listMediaStoreBackupsFor(context, collection, relPath)
                 val priorLatestEntry = findPreferredBackupEntry(existingEntries, includePrevious = false)
                 if (priorLatestEntry != null) {
                     val priorBytes = readBytesFromContentUri(context, priorLatestEntry.first)
@@ -500,6 +588,8 @@ object AutoBackupManager {
                         deleteMediaStoreByName(context, existingEntries, otherPreviousName)
                         writeMediaStoreBackup(
                             context = context,
+                            collection = collection,
+                            relativePath = relPath,
                             fileName = previousFileName,
                             payloadBytes = priorBytes,
                             existingEntries = existingEntries,
@@ -510,6 +600,8 @@ object AutoBackupManager {
                 val otherLatestName = oppositeLatestFileName(latestFileName)
                 writeMediaStoreBackup(
                     context = context,
+                    collection = collection,
+                    relativePath = relPath,
                     fileName = latestFileName,
                     payloadBytes = payloadBytes,
                     existingEntries = existingEntries,
@@ -519,13 +611,54 @@ object AutoBackupManager {
                 pruneLegacyMediaStoreSnapshots(context, existingEntries)
             }
             if (mediaResult.isSuccess) {
-                return@runCatching DEFAULT_FOLDER_LABEL
+                return@runCatching label
             }
         }
-        val backupDir = resolveAppFallbackBackupDir(context)
+
+        val downloadDir = BrowserDownloadManager.getDownloadsDirectoryForType(context, cleanDirType)
+        val backupDir = File(downloadDir, AUTO_BACKUP_SUBFOLDER_NAME)
         if (!backupDir.exists() && !backupDir.mkdirs()) {
             error("Cannot create backup folder ${backupDir.name}")
         }
+        writeBackupToDirectory(backupDir, latestFileName, payloadBytes)
+        label
+    }
+
+    internal fun resolveDownloadAutoBackupDir(
+        context: Context,
+        downloadDirectoryType: String?
+    ): File {
+        val cleanDirType = downloadDirectoryType?.takeIf { it.isNotBlank() }
+            ?: android.os.Environment.DIRECTORY_DOWNLOADS
+        val downloadDir = BrowserDownloadManager.getDownloadsDirectoryForType(context, cleanDirType)
+        return File(downloadDir, AUTO_BACKUP_SUBFOLDER_NAME).apply { mkdirs() }
+    }
+
+    private fun resolveMediaStoreCollectionAndPath(directoryType: String): Pair<Uri, String> {
+        return when (directoryType) {
+            android.os.Environment.DIRECTORY_DOCUMENTS ->
+                MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY) to
+                    "${android.os.Environment.DIRECTORY_DOCUMENTS}/$AUTO_BACKUP_SUBFOLDER_NAME"
+            android.os.Environment.DIRECTORY_PICTURES ->
+                MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY) to
+                    "${android.os.Environment.DIRECTORY_PICTURES}/$AUTO_BACKUP_SUBFOLDER_NAME"
+            android.os.Environment.DIRECTORY_MOVIES ->
+                MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY) to
+                    "${android.os.Environment.DIRECTORY_MOVIES}/$AUTO_BACKUP_SUBFOLDER_NAME"
+            android.os.Environment.DIRECTORY_MUSIC ->
+                MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY) to
+                    "${android.os.Environment.DIRECTORY_MUSIC}/$AUTO_BACKUP_SUBFOLDER_NAME"
+            else ->
+                MediaStore.Downloads.EXTERNAL_CONTENT_URI to
+                    "${android.os.Environment.DIRECTORY_DOWNLOADS}/${BrowserDownloadManager.BROWSON_FOLDER_NAME}/$AUTO_BACKUP_SUBFOLDER_NAME"
+        }
+    }
+
+    private fun writeBackupToDirectory(
+        backupDir: File,
+        latestFileName: String,
+        payloadBytes: ByteArray
+    ) {
         val baseCanonical = backupDir.canonicalPath + File.separator
         val existingFiles = backupDir.listFiles()?.filter { it.isFile }.orEmpty()
         val priorLatestFile = findPreferredBackupFile(existingFiles, includePrevious = false)
@@ -560,7 +693,6 @@ object AutoBackupManager {
             }
             .forEach { old -> runCatching { old.delete() } }
         pruneLegacyFileSnapshots(existingFiles)
-        DEFAULT_FOLDER_LABEL
     }
 
     private fun resolveAppFallbackBackupDir(context: Context): File {
@@ -570,6 +702,8 @@ object AutoBackupManager {
 
     private fun writeMediaStoreBackup(
         context: Context,
+        collection: Uri,
+        relativePath: String,
         fileName: String,
         payloadBytes: ByteArray,
         existingEntries: List<Pair<Uri, String>>,
@@ -584,7 +718,6 @@ object AutoBackupManager {
         } else {
             emptyList()
         }
-        // Fast path: overwrite existing owned MediaStore URI in-place via "wt" (avoids delete+insert+update IPC round trips)
         if (matchingUris.isNotEmpty()) {
             val primaryUri = matchingUris.first()
             val overwrote = runCatching {
@@ -599,16 +732,15 @@ object AutoBackupManager {
             }
             matchingUris.forEach { uri -> runCatching { resolver.delete(uri, null, null) } }
         }
-        val collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI
-        val relPath = "$DEFAULT_RELATIVE_MEDIASTORE_PATH/"
+        val cleanRelPath = "${relativePath.trimEnd('/')}/"
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, sanitizeBackupFileName(fileName))
             put(MediaStore.MediaColumns.MIME_TYPE, "application/json")
-            put(MediaStore.MediaColumns.RELATIVE_PATH, relPath)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, cleanRelPath)
             put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
         val uri = resolver.insert(collection, values)
-            ?: error("Could not create backup file in $DEFAULT_FOLDER_LABEL")
+            ?: error("Could not create backup file in $relativePath")
         try {
             writeBytesToContentUri(context, uri, payloadBytes)
             val publishValues = ContentValues().apply {
@@ -621,10 +753,24 @@ object AutoBackupManager {
         }
     }
 
-    private fun listMediaStoreBackups(context: Context): List<Pair<Uri, String>> {
+    private fun listMediaStoreBackups(context: Context): List<Pair<Uri, String>> =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            listMediaStoreBackupsFor(
+                context = context,
+                collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                relativePath = DEFAULT_RELATIVE_MEDIASTORE_PATH
+            )
+        } else {
+            emptyList()
+        }
+
+    private fun listMediaStoreBackupsFor(
+        context: Context,
+        collection: Uri,
+        relativePath: String
+    ): List<Pair<Uri, String>> {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return emptyList()
         val resolver = context.contentResolver
-        val collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI
         val projection = arrayOf(
             MediaStore.MediaColumns._ID,
             MediaStore.MediaColumns.DISPLAY_NAME,
@@ -632,7 +778,7 @@ object AutoBackupManager {
             MediaStore.MediaColumns.DATE_MODIFIED
         )
         val selection = "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?"
-        val selectionArgs = arrayOf("$DEFAULT_RELATIVE_MEDIASTORE_PATH%")
+        val selectionArgs = arrayOf("${relativePath.trimEnd('/')}%")
         val results = mutableListOf<Triple<Uri, String, Long>>()
         runCatching {
             resolver.query(
@@ -750,11 +896,64 @@ object AutoBackupManager {
 
     private fun readLatestFromSafFolder(context: Context, treeUriString: String): Pair<String, String>? {
         val treeUri = Uri.parse(treeUriString)
-        val candidates = listSafDocuments(context, treeUri)
+        val parentDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull() ?: return null
+        return readLatestFromSafParent(context, treeUri, parentDocId)
+    }
+
+    private fun readLatestFromSafParent(
+        context: Context,
+        treeUri: Uri,
+        parentDocId: String
+    ): Pair<String, String>? {
+        val candidates = listSafDocumentsForParent(context, treeUri, parentDocId)
         val chosen = findPreferredBackupEntry(candidates, includePrevious = true) ?: return null
         val text = context.contentResolver.openInputStream(chosen.first)?.bufferedReader()?.use { it.readText() }
             ?.takeIf { it.isNotBlank() } ?: return null
         return chosen.second to text
+    }
+
+    private fun readLatestFromSelectedDownloadAutoBackupFolder(
+        context: Context,
+        downloadTreeUriString: String?,
+        downloadDirectoryType: String?
+    ): Pair<String, String>? {
+        if (!downloadTreeUriString.isNullOrBlank()) {
+            val safFound = runCatching {
+                val treeUri = Uri.parse(downloadTreeUriString)
+                val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
+                val subfolderDocId = findSafSubfolderDocId(
+                    context = context,
+                    treeUri = treeUri,
+                    parentDocId = rootDocId,
+                    folderName = AUTO_BACKUP_SUBFOLDER_NAME
+                ) ?: return@runCatching null
+                readLatestFromSafParent(context, treeUri, subfolderDocId)
+            }.getOrNull()
+            if (safFound != null) return safFound
+        }
+        val cleanDirType = downloadDirectoryType?.takeIf { it.isNotBlank() }
+            ?: android.os.Environment.DIRECTORY_DOWNLOADS
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val (collection, relPath) = resolveMediaStoreCollectionAndPath(cleanDirType)
+            val entries = listMediaStoreBackupsFor(context, collection, relPath)
+            val chosen = findPreferredBackupEntry(entries, includePrevious = true)
+            if (chosen != null) {
+                val text = runCatching {
+                    context.contentResolver.openInputStream(chosen.first)?.bufferedReader()?.use { it.readText() }
+                }.getOrNull()
+                if (!text.isNullOrBlank()) return chosen.second to text
+            }
+        }
+        val backupDir = File(
+            BrowserDownloadManager.getDownloadsDirectoryForType(context, cleanDirType),
+            AUTO_BACKUP_SUBFOLDER_NAME
+        )
+        if (!backupDir.exists()) return null
+        val files = backupDir.listFiles()?.filter { it.isFile }.orEmpty()
+        val chosen = findPreferredBackupFile(files, includePrevious = true) ?: return null
+        val text = runCatching { chosen.readText(Charsets.UTF_8) }.getOrNull()?.takeIf { it.isNotBlank() }
+            ?: return null
+        return chosen.name to text
     }
 
     private fun readLatestFromDefaultFolder(context: Context): Pair<String, String>? {
@@ -791,8 +990,11 @@ object AutoBackupManager {
         }
     }
 
-    private fun listSafDocuments(context: Context, treeUri: Uri): List<Pair<Uri, String>> = runCatching {
-        val parentDocId = DocumentsContract.getTreeDocumentId(treeUri)
+    private fun listSafDocumentsForParent(
+        context: Context,
+        treeUri: Uri,
+        parentDocId: String
+    ): List<Pair<Uri, String>> = runCatching {
         val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
         val list = mutableListOf<Pair<Uri, String>>()
         context.contentResolver.query(
@@ -817,13 +1019,68 @@ object AutoBackupManager {
         list
     }.getOrDefault(emptyList())
 
-    private fun createSafDocument(
+    private fun findSafSubfolderDocId(
         context: Context,
         treeUri: Uri,
+        parentDocId: String,
+        folderName: String
+    ): String? = runCatching {
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
+        context.contentResolver.query(
+            childrenUri,
+            arrayOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE
+            ),
+            null,
+            null,
+            null
+        )?.use { cursor ->
+            val idCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+            val nameCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+            val mimeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+            while (cursor.moveToNext()) {
+                if (idCol < 0 || nameCol < 0) continue
+                val docId = cursor.getString(idCol) ?: continue
+                val name = cursor.getString(nameCol) ?: continue
+                val mime = if (mimeCol >= 0) cursor.getString(mimeCol).orEmpty() else ""
+                if (name.equals(folderName, ignoreCase = true) &&
+                    mime == DocumentsContract.Document.MIME_TYPE_DIR
+                ) {
+                    return@use docId
+                }
+            }
+            null
+        }
+    }.getOrNull()
+
+    private fun findOrCreateSafSubfolderDocId(
+        context: Context,
+        treeUri: Uri,
+        parentDocId: String,
+        folderName: String
+    ): String? {
+        findSafSubfolderDocId(context, treeUri, parentDocId, folderName)?.let { return it }
+        return runCatching {
+            val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentDocId)
+            val createdUri = DocumentsContract.createDocument(
+                context.contentResolver,
+                parentDocUri,
+                DocumentsContract.Document.MIME_TYPE_DIR,
+                folderName
+            ) ?: return@runCatching null
+            DocumentsContract.getDocumentId(createdUri)
+        }.getOrNull()
+    }
+
+    private fun createSafDocumentInParent(
+        context: Context,
+        treeUri: Uri,
+        parentDocId: String,
         fileName: String,
         mimeType: String
     ): Uri? = runCatching {
-        val parentDocId = DocumentsContract.getTreeDocumentId(treeUri)
         val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentDocId)
         DocumentsContract.createDocument(
             context.contentResolver,

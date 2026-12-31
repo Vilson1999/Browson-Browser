@@ -529,6 +529,8 @@ fun TabsBottomSheet(
         )
 
         val panelShape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+        val gradientMenuBrush = appTheme.uiGradientMenuBrush
+        val useTransparentPanel = appTheme.allowBlur || gradientMenuBrush != null
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
@@ -539,7 +541,7 @@ fun TabsBottomSheet(
                     detectVerticalDragGestures { _, dragAmount -> if (dragAmount > 20) onDismiss() }
                 }
                 .testTag("tabs_menu_panel"),
-            color = if (appTheme.allowBlur) Color.Transparent else panelBgColor,
+            color = if (useTransparentPanel) Color.Transparent else panelBgColor,
             shape = panelShape,
             border = BorderStroke(1.dp, panelBorderColor),
             tonalElevation = 0.dp,
@@ -547,12 +549,26 @@ fun TabsBottomSheet(
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 if (appTheme.allowBlur) {
+                    val frostedMenuBrush = appTheme.uiGradientFrostedMenuBrush(enabled = true, alphaFactor = 0.84f)
                     Box(
                         modifier = Modifier
                             .matchParentSize()
                             .clip(panelShape)
                             .browsonBackdropBlur(enabled = true, radius = 18.dp)
-                            .background(panelBgColor.frostedSurface(enabled = true, alphaFactor = 0.84f))
+                            .then(
+                                if (frostedMenuBrush != null) {
+                                    Modifier.background(frostedMenuBrush)
+                                } else {
+                                    Modifier.background(panelBgColor.frostedSurface(enabled = true, alphaFactor = 0.84f))
+                                }
+                            )
+                    )
+                } else if (gradientMenuBrush != null) {
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .clip(panelShape)
+                            .background(gradientMenuBrush)
                     )
                 }
                 if (isIncognitoMode) {
@@ -1070,11 +1086,9 @@ fun TabsBottomSheet(
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
-                            DropdownMenu(
+                            BrowsonDropdownMenu(
                                 expanded = showTabMenu,
-                                onDismissRequest = { showTabMenu = false },
-                                containerColor = appTheme.surface.frostedSurface(appTheme.allowBlur, 0.86f),
-                                border = if (appTheme.allowBlur) BorderStroke(1.dp, appTheme.cardBorder) else null
+                                onDismissRequest = { showTabMenu = false }
                             ) {
                                 BouncyDropdownMenuItem(
                                     text = { Text(stringResource(R.string.tabs_new_normal)) },
@@ -1162,13 +1176,16 @@ fun TabsBottomSheet(
                 .padding(horizontal = 14.dp)
                 .padding(top = 12.dp, bottom = 64.dp)
         ) {
+            val closedTabsShape = RoundedCornerShape(16.dp)
+            val closedTabsBrush = appTheme.uiGradientMenuBrush
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = ((maxHeight - 88.dp) * 0.7f).coerceAtLeast(154.dp))
+                    .then(if (closedTabsBrush != null) Modifier.clip(closedTabsShape).background(closedTabsBrush) else Modifier)
                     .testTag("closed_tabs_list_panel"),
-                shape = RoundedCornerShape(16.dp),
-                color = panelBgColor,
+                shape = closedTabsShape,
+                color = if (closedTabsBrush != null) Color.Transparent else panelBgColor,
                 border = BorderStroke(1.dp, panelBorderColor),
                 tonalElevation = 0.dp,
                 shadowElevation = 0.dp
@@ -1501,11 +1518,9 @@ private fun TabGroupFolderCard(
                                     )
                                 }
 
-                                DropdownMenu(
+                                BrowsonDropdownMenu(
                                     expanded = showFolderMenu,
-                                    onDismissRequest = { showFolderMenu = false },
-                                    containerColor = appTheme.surface.frostedSurface(appTheme.allowBlur, 0.86f),
-                                    border = if (appTheme.allowBlur) BorderStroke(1.dp, appTheme.cardBorder) else null
+                                    onDismissRequest = { showFolderMenu = false }
                                 ) {
                                     BouncyDropdownMenuItem(
                                         text = { Text(stringResource(R.string.tab_group_open_folder)) },
@@ -2149,11 +2164,9 @@ private fun TabPosterView(
                                     )
                                 }
 
-                                DropdownMenu(
+                                BrowsonDropdownMenu(
                                     expanded = showPosterMenu,
-                                    onDismissRequest = { showPosterMenu = false },
-                                    containerColor = appTheme.surface.frostedSurface(appTheme.allowBlur, 0.86f),
-                                    border = if (appTheme.allowBlur) BorderStroke(1.dp, appTheme.cardBorder) else null
+                                    onDismissRequest = { showPosterMenu = false }
                                 ) {
                                     BouncyDropdownMenuItem(
                                         text = {

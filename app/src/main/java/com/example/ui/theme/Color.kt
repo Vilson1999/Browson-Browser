@@ -333,19 +333,87 @@ val HighDarkPalette = UiTierPalette(
     bookmarkAddBg = Color(0xFF361414)
 )
 
-data class UiGradientPreset(val id: String, val name: String, val colors: List<Color>)
+data class UiGradientPreset(
+    val id: String,
+    val name: String,
+    val colors: List<Color>,
+    val lightColors: List<Color>,
+    val darkColors: List<Color>
+) {
+    fun colorsFor(isDark: Boolean): List<Color> = if (isDark) darkColors else lightColors
+}
 
 val UiGradientPresets = listOf(
-    UiGradientPreset("sunset_glow", "Sunset Glow", listOf(Color(0xFFFF512F), Color(0xFFDD2476))),
-    UiGradientPreset("ocean_breeze", "Ocean Breeze", listOf(Color(0xFF2E3192), Color(0xFF1BFFFF))),
-    UiGradientPreset("aurora_sky", "Aurora Sky", listOf(Color(0xFF00C9FF), Color(0xFF92FE9D))),
-    UiGradientPreset("cosmic_violet", "Cosmic Violet", listOf(Color(0xFF654EA3), Color(0xFFEAAFC8))),
-    UiGradientPreset("emerald_mint", "Emerald Mint", listOf(Color(0xFF11998E), Color(0xFF38EF7D))),
-    UiGradientPreset("midnight_neon", "Midnight Neon", listOf(Color(0xFF0F2027), Color(0xFF203A43), Color(0xFF2C5364))),
-    UiGradientPreset("amber_sunrise", "Amber Sunrise", listOf(Color(0xFFFF8008), Color(0xFFFFC837))),
-    UiGradientPreset("rose_quartz", "Rose Quartz", listOf(Color(0xFFFC5C7D), Color(0xFF6A82FB))),
-    UiGradientPreset("cyberpunk_blaze", "Cyberpunk", listOf(Color(0xFF8A2387), Color(0xFFE94057), Color(0xFFF27121))),
-    UiGradientPreset("slate_mystic", "Slate Mystic", listOf(Color(0xFF243B55), Color(0xFF141E30)))
+    UiGradientPreset(
+        id = "sunset_glow",
+        name = "Sunset",
+        colors = listOf(Color(0xFFFF7E5F), Color(0xFFDD2476)),
+        lightColors = listOf(Color(0xFFFFE2DA), Color(0xFFFFD4E1), Color(0xFFFFEFE6)),
+        darkColors = listOf(Color(0xFF331814), Color(0xFF361322), Color(0xFF241219))
+    ),
+    UiGradientPreset(
+        id = "ocean_breeze",
+        name = "Ocean",
+        colors = listOf(Color(0xFF2563EB), Color(0xFF06B6D4)),
+        lightColors = listOf(Color(0xFFD6E9FF), Color(0xFFCBF2FC), Color(0xFFE5F1FF)),
+        darkColors = listOf(Color(0xFF0F1E3A), Color(0xFF0C2B3A), Color(0xFF0A1A2D))
+    ),
+    UiGradientPreset(
+        id = "aurora_sky",
+        name = "Aurora",
+        colors = listOf(Color(0xFF00B4DB), Color(0xFF38EF7D)),
+        lightColors = listOf(Color(0xFFD3F4FF), Color(0xFFD5F9E7), Color(0xFFE6FAFF)),
+        darkColors = listOf(Color(0xFF0C2933), Color(0xFF0E2F23), Color(0xFF092029))
+    ),
+    UiGradientPreset(
+        id = "cosmic_violet",
+        name = "Violet",
+        colors = listOf(Color(0xFF7C3AED), Color(0xFFEC4899)),
+        lightColors = listOf(Color(0xFFEADFFF), Color(0xFFF6DDF0), Color(0xFFF1E7FF)),
+        darkColors = listOf(Color(0xFF22153B), Color(0xFF32162F), Color(0xFF1A112D))
+    ),
+    UiGradientPreset(
+        id = "emerald_mint",
+        name = "Emerald",
+        colors = listOf(Color(0xFF0D9488), Color(0xFF22C55E)),
+        lightColors = listOf(Color(0xFFCFF3E6), Color(0xFFDFFAE7), Color(0xFFD8F5EE)),
+        darkColors = listOf(Color(0xFF0B2B25), Color(0xFF132F1E), Color(0xFF09211D))
+    ),
+    UiGradientPreset(
+        id = "midnight_neon",
+        name = "Teal",
+        colors = listOf(Color(0xFF0F4C5C), Color(0xFF2C7DA0)),
+        lightColors = listOf(Color(0xFFCFE2EC), Color(0xFFD9ECF2), Color(0xFFE6F1F5)),
+        darkColors = listOf(Color(0xFF0D1E26), Color(0xFF142E38), Color(0xFF0F2129))
+    ),
+    UiGradientPreset(
+        id = "amber_sunrise",
+        name = "Amber",
+        colors = listOf(Color(0xFFF97316), Color(0xFFFACC15)),
+        lightColors = listOf(Color(0xFFFFE6C7), Color(0xFFFEF1B8), Color(0xFFFFF5DF)),
+        darkColors = listOf(Color(0xFF331F0C), Color(0xFF2F230D), Color(0xFF23180A))
+    ),
+    UiGradientPreset(
+        id = "rose_quartz",
+        name = "Rose",
+        colors = listOf(Color(0xFFFC5C7D), Color(0xFF6A82FB)),
+        lightColors = listOf(Color(0xFFFFDCE6), Color(0xFFE1E2FF), Color(0xFFF8E3F2)),
+        darkColors = listOf(Color(0xFF341422), Color(0xFF1B1A3C), Color(0xFF271225))
+    ),
+    UiGradientPreset(
+        id = "cyberpunk_blaze",
+        name = "Berry",
+        colors = listOf(Color(0xFF9333EA), Color(0xFFE94057), Color(0xFFF27121)),
+        lightColors = listOf(Color(0xFFF2DAF7), Color(0xFFFFDCE4), Color(0xFFFFE9DB)),
+        darkColors = listOf(Color(0xFF2E1233), Color(0xFF35131F), Color(0xFF301B11))
+    ),
+    UiGradientPreset(
+        id = "slate_mystic",
+        name = "Slate",
+        colors = listOf(Color(0xFF334155), Color(0xFF64748B)),
+        lightColors = listOf(Color(0xFFD6E0EC), Color(0xFFE2E9F3), Color(0xFFECF1F7)),
+        darkColors = listOf(Color(0xFF172130), Color(0xFF1E293B), Color(0xFF111824))
+    )
 )
 
 data class NormalColorPreset(val id: String, val name: String, val color: Color, val colorHex: Long)

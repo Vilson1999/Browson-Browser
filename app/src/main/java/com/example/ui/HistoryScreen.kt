@@ -81,6 +81,8 @@ import com.example.model.HistoryItem
 import com.example.ui.components.AppNotificationBus
 import com.example.ui.components.BouncyButton
 import com.example.ui.components.BouncyDropdownMenuItem
+import com.example.ui.components.BrowsonDropdownMenu
+import com.example.ui.components.BrowsonDropdownMenu
 import com.example.ui.components.BouncyIconButton
 import com.example.ui.components.BouncyTextButton
 import com.example.ui.components.FaviconImage
@@ -622,11 +624,9 @@ private fun HistoryItemRow(
                             }
                         }
                     }
-                    DropdownMenu(
+                    BrowsonDropdownMenu(
                         expanded = showRowMenu,
-                        onDismissRequest = { showRowMenu = false },
-                        containerColor = appTheme.surface.frostedSurface(appTheme.allowBlur, 0.86f),
-                        border = if (appTheme.allowBlur) BorderStroke(1.dp, appTheme.cardBorder) else null
+                        onDismissRequest = { showRowMenu = false }
                     ) {
                         BouncyDropdownMenuItem(
                             text = { Text(stringResource(R.string.history_copy_link)) },

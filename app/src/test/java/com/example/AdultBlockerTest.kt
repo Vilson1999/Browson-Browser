@@ -171,4 +171,63 @@ class AdultBlockerTest {
         assertEquals(SettingsMenuPage.ADS_BLOCKER, BrowserToolCatalog.settingsPageForTool("adult_block"))
         assertFalse("adult_block" in BrowserToolCatalog.ALLOWED_TOOLBAR_TOOL_IDS)
     }
+
+    @Test
+    fun adultBlocker_detectsMultilingualUrlsAndExplicitWebpageBodyText() {
+        // Upgraded multilingual/Hinglish/Desi URL detection
+        assertNotNull(AdultContentBlocker.matchUrl("https://desi-chudai-videos.example.net/watch"))
+        assertNotNull(AdultContentBlocker.matchUrl("https://example.org/videos/chudai/latest"))
+        assertNotNull(AdultContentBlocker.matchUrl("https://bhabhisex.example.com/"))
+        assertNotNull(AdultContentBlocker.matchUrl("https://hub.porno/"))
+
+        // Safe word lookalikes must stay unblocked
+        assertNull(AdultContentBlocker.matchUrl("https://gandhi-memorial.example.org/history"))
+        assertNull(AdultContentBlocker.matchUrl("https://chutney-recipes.example.com/mango"))
+        assertNull(AdultContentBlocker.matchUrl("https://lunduniversity.example.se/programs"))
+
+        // Disguised domain with benign title but explicit body text (chudai)
+        val chudaiJson = """"{\"title\":\"Welcome Home\",\"rating\":\"\",\"keywords\":\"\",\"description\":\"\",\"ogText\":\"\",\"headings\":\"Latest Clips\",\"bodyText\":\"Watch free desi chudai videos right now\",\"hasAgeGate\":\"0\",\"explicitSignalCount\":\"0\"}" """.trim()
+        val chudaiDecision = ContentBlockerEngine.inspectPageMetadataAndBlockIfAdult(
+            targetUrl = "https://plain-blog-123.example.com/",
+            rawJsResult = chudaiJson
+        )
+        assertNotNull(chudaiDecision)
+        assertEquals("adult:page-text:chudai", chudaiDecision!!.matchedRule)
+
+        // Devanagari / Hindi explicit webpage text
+        val hindiJson = """"{\"title\":\"नयी कहानी\",\"rating\":\"\",\"keywords\":\"\",\"description\":\"\",\"ogText\":\"\",\"headings\":\"\",\"bodyText\":\"आज की गर्म चुदाई और अश्लील वीडियो\",\"hasAgeGate\":\"0\",\"explicitSignalCount\":\"0\"}" """.trim()
+        val hindiDecision = ContentBlockerEngine.inspectPageMetadataAndBlockIfAdult(
+            targetUrl = "https://plain-story.example.com/",
+            rawJsResult = hindiJson
+        )
+        assertNotNull(hindiDecision)
+        assertTrue(hindiDecision!!.matchedRule.startsWith("adult:page-text:"))
+
+        // Age-gate + 18+ / adult warning
+        val ageGateJson = """"{\"title\":\"Portal\",\"rating\":\"\",\"keywords\":\"\",\"description\":\"\",\"ogText\":\"\",\"headings\":\"Confirm your age\",\"bodyText\":\"I am over 18. This website contains adult 18+ material. Enter site.\",\"hasAgeGate\":\"1\",\"explicitSignalCount\":\"0\"}" """.trim()
+        val ageGateDecision = ContentBlockerEngine.inspectPageMetadataAndBlockIfAdult(
+            targetUrl = "https://gate-site.example.com/",
+            rawJsResult = ageGateJson
+        )
+        assertNotNull(ageGateDecision)
+        assertTrue(ageGateDecision!!.matchedRule.startsWith("adult:age-gate:"))
+
+        // Weighted explicit content score (adult + sex + 18+) without explicit porn brand
+        val comboJson = """"{\"title\":\"Hot Videos\",\"rating\":\"\",\"keywords\":\"\",\"description\":\"\",\"ogText\":\"\",\"headings\":\"18+ Zone\",\"bodyText\":\"Exclusive adult content and sex videos for mature visitors\",\"hasAgeGate\":\"0\",\"explicitSignalCount\":\"2\"}" """.trim()
+        val comboDecision = ContentBlockerEngine.inspectPageMetadataAndBlockIfAdult(
+            targetUrl = "https://mystery-hub.example.com/",
+            rawJsResult = comboJson
+        )
+        assertNotNull(comboDecision)
+        assertTrue(comboDecision!!.matchedRule.startsWith("adult:page-text:"))
+
+        // Benign educational / medical / single-word pages must NOT trigger warning
+        val benignEduJson = """"{\"title\":\"Adult Learning Courses\",\"rating\":\"\",\"keywords\":\"adult education\",\"description\":\"Community university programs\",\"ogText\":\"\",\"headings\":\"Sexual Health Education\",\"bodyText\":\"Our university offers adult learning programs, sexual health workshops, and a biography of Mahatma Gandhi.\",\"hasAgeGate\":\"0\",\"explicitSignalCount\":\"0\"}" """.trim()
+        assertNull(
+            ContentBlockerEngine.inspectPageMetadataAndBlockIfAdult(
+                targetUrl = "https://community-college.example.edu/",
+                rawJsResult = benignEduJson
+            )
+        )
+    }
 }

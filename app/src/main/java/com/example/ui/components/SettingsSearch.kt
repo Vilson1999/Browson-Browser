@@ -109,12 +109,12 @@ private val SETTINGS_SEARCH_INDEX: List<SettingsSearchEntry> = listOf(
     SettingsSearchEntry(
         id = "home_screen",
         title = "Home Screen",
-        subtitle = "Startup, speed dial, bookmarks & scroll hide",
+        subtitle = "Startup, sections, scroll hide & web display",
         categoryLabel = "Home",
         icon = Icons.Filled.Home,
         iconTint = Color(0xFF10B981),
         targetPage = SettingsMenuPage.HOME_SCREEN,
-        keywords = "startup restore clean home new tab speed dials recent sites hide address bar hide toolbar scroll"
+        keywords = "startup restore clean home new tab speed dials recent sites hide address bar hide toolbar scroll web display color topbar bottombar force dark web pages show tab preview logo"
     ),
     SettingsSearchEntry(
         id = "wallpaper",
@@ -129,31 +129,31 @@ private val SETTINGS_SEARCH_INDEX: List<SettingsSearchEntry> = listOf(
     SettingsSearchEntry(
         id = "ui_and_design",
         title = "UI and Design",
-        subtitle = "Material Design UI, design tier, blur & animations",
+        subtitle = "Material Design UI, tier, blur, gradient & animations",
         categoryLabel = "Design",
         icon = Icons.Filled.Style,
         iconTint = Color(0xFF8B5CF6),
         targetPage = SettingsMenuPage.UI_AND_DESIGN,
-        keywords = "material design ui expressive tier smooth lite normal balance high blur ui frosted glass backdrop transparency animation scale tab switching animation type speed"
+        keywords = "material design ui expressive tier smooth lite normal balance high blur ui frosted glass gradient ui color light dark theme tool menu tab menu popup address bar toolbar animation scale tab switching animation type speed"
     ),
     SettingsSearchEntry(
         id = "appearance",
         title = "Appearance",
-        subtitle = "Theme mode, AMOLED, colours, bars & tab preview",
+        subtitle = "Theme mode, AMOLED, colours & bars",
         categoryLabel = "Appearance",
         icon = Icons.Filled.Palette,
         iconTint = Color(0xFF7C3AED),
         targetPage = SettingsMenuPage.APPEARANCE,
-        keywords = "light dark auto system theme amoled pure black pure color solid colors pill toolbar/address bar pill toolbar pill address bar floating address bar floating color topbar bottombar force dark web pages show tab preview logo"
+        keywords = "light dark auto system theme amoled pure black pure color solid colors pill toolbar/address bar pill toolbar pill address bar floating address bar floating"
     ),
     SettingsSearchEntry(
         id = "show_tab_preview",
         title = "Show Tab Preview",
         subtitle = "Toggle tab screenshots vs website logo or first letter",
-        categoryLabel = "Appearance",
+        categoryLabel = "Home",
         icon = Icons.Filled.Palette,
         iconTint = Color(0xFF10B981),
-        targetPage = SettingsMenuPage.APPEARANCE,
+        targetPage = SettingsMenuPage.HOME_SCREEN,
         keywords = "tab preview screenshot poster icon logo letter"
     ),
     SettingsSearchEntry(
@@ -420,18 +420,32 @@ internal fun SettingsSearchTopBar(
         runCatching { focusRequester.requestFocus() }
     }
 
+    val gradientBarBrush = appTheme.uiGradientBarBrush
     Box(
         modifier = modifier
             .fillMaxWidth()
             .clipToBounds()
-            .then(if (!appTheme.allowBlur) Modifier.background(appTheme.topBarBg) else Modifier)
+            .then(
+                when {
+                    appTheme.allowBlur -> Modifier
+                    gradientBarBrush != null -> Modifier.background(gradientBarBrush)
+                    else -> Modifier.background(appTheme.topBarBg)
+                }
+            )
     ) {
     if (appTheme.allowBlur) {
+        val frostedBrush = appTheme.uiGradientFrostedBarBrush(enabled = true, alphaFactor = 0.80f)
         Box(
             modifier = Modifier
                 .matchParentSize()
                 .browsonBackdropBlur(enabled = true, radius = 16.dp)
-                .background(appTheme.topBarBg.frostedSurface(enabled = true, alphaFactor = 0.80f))
+                .then(
+                    if (frostedBrush != null) {
+                        Modifier.background(frostedBrush)
+                    } else {
+                        Modifier.background(appTheme.topBarBg.frostedSurface(enabled = true, alphaFactor = 0.80f))
+                    }
+                )
         )
     }
     Column(

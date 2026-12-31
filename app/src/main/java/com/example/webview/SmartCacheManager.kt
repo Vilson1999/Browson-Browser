@@ -55,12 +55,21 @@ data class SmartCacheEntry(
     val slot: SmartCacheSlot = SmartCacheSlot.CURRENT
 )
 
+data class SmartCleanCategoryItem(
+    val id: String,
+    val title: String,
+    val detail: String,
+    val sizeBytes: Long = 0L,
+    val isDeepCleanOnly: Boolean = false
+)
+
 data class SmartCacheStats(
     val cachedTabsCount: Int = 0,
     val cachedPagesCount: Int = 0,
     val smartCacheBytes: Long = 0L,
     val unnecessaryCacheBytes: Long = 0L,
-    val deepCleanableBytes: Long = 0L
+    val deepCleanableBytes: Long = 0L,
+    val cleanList: List<SmartCleanCategoryItem> = emptyList()
 )
 
 data class CacheCleanupReport(
@@ -614,15 +623,80 @@ object SmartCacheManager {
             val deepOnlyBytes = measureTargetBytes(buckets.deepOnlyTargets)
             val shaderIsOversized = shaderBytes > shaderThresholdBytes
 
+            val smartCacheOrphanBytes = unnecessaryBytes
             unnecessaryBytes += gentleBytes + if (shaderIsOversized) shaderBytes else 0L
             val deepExtraBytes = deepOnlyBytes + if (shaderIsOversized) 0L else shaderBytes
+
+            val cleanList = listOf(
+                SmartCleanCategoryItem(
+                    id = "orphan_smart_cache",
+                    title = "Closed-tab & expired page snapshots",
+                    detail = "Smart cache for closed tabs, >7-day old or over-cap pages",
+                    sizeBytes = smartCacheOrphanBytes
+                ),
+                SmartCleanCategoryItem(
+                    id = "orphan_previews",
+                    title = "Closed-tab preview thumbnails",
+                    detail = "Saved tab images for tabs that are no longer open",
+                    sizeBytes = measureTargetBytes(buckets.orphanPreviewTargets)
+                ),
+                SmartCleanCategoryItem(
+                    id = "share_screenshots",
+                    title = "Temp share screenshots",
+                    detail = "One-time PNG files created for sharing (keeps gallery saves)",
+                    sizeBytes = measureTargetBytes(buckets.screenshotTargets)
+                ),
+                SmartCleanCategoryItem(
+                    id = "blob_temp",
+                    title = "Temp blob data & old blob files",
+                    detail = "Session-only WebView blob storage and blob downloads older than 24h",
+                    sizeBytes = measureTargetBytes(buckets.blobTempTargets)
+                ),
+                SmartCleanCategoryItem(
+                    id = "crash_metrics",
+                    title = "Crash logs, metrics & Chromium temp",
+                    detail = "Crashpad dumps, BrowserMetrics files, and empty variations seeds",
+                    sizeBytes = measureTargetBytes(buckets.crashAndMetricsTargets)
+                ),
+                SmartCleanCategoryItem(
+                    id = "http_temp",
+                    title = "WebView HTTP temp cache",
+                    detail = "Incomplete or temporary HTTP cache staging files",
+                    sizeBytes = measureTargetBytes(buckets.httpTempTargets)
+                ),
+                SmartCleanCategoryItem(
+                    id = "old_root_temp",
+                    title = "Old temp cache files (24h+)",
+                    detail = "Loose temporary files older than 24 hours (keeps fresh files)",
+                    sizeBytes = measureTargetBytes(buckets.oldRootTempTargets)
+                ),
+                SmartCleanCategoryItem(
+                    id = "shader_code_cache",
+                    title = "GPU, Shader & Code cache",
+                    detail = if (shaderIsOversized) {
+                        "Exceeds 24 MB — included in Smart Clean & exit cleanup"
+                    } else {
+                        "Auto-cleaned on exit when over 24 MB (always in Deep Clean)"
+                    },
+                    sizeBytes = shaderBytes,
+                    isDeepCleanOnly = !shaderIsOversized
+                ),
+                SmartCleanCategoryItem(
+                    id = "sw_shared_dict",
+                    title = "Service Worker cache & Shared Dictionary",
+                    detail = "Manual Deep Clean only to keep offline web apps fast",
+                    sizeBytes = deepOnlyBytes,
+                    isDeepCleanOnly = true
+                )
+            )
 
             return SmartCacheStats(
                 cachedTabsCount = tabsCount,
                 cachedPagesCount = pagesCount,
                 smartCacheBytes = smartBytes,
                 unnecessaryCacheBytes = unnecessaryBytes,
-                deepCleanableBytes = deepExtraBytes
+                deepCleanableBytes = deepExtraBytes,
+                cleanList = cleanList
             )
         }
     }
@@ -929,7 +1003,13 @@ object SmartCacheManager {
     private data class CacheTargetBuckets(
         val gentleTargets: List<File>,
         val shaderAndCodeTargets: List<File>,
-        val deepOnlyTargets: List<File>
+        val deepOnlyTargets: List<File>,
+        val orphanPreviewTargets: List<File>,
+        val screenshotTargets: List<File>,
+        val blobTempTargets: List<File>,
+        val crashAndMetricsTargets: List<File>,
+        val httpTempTargets: List<File>,
+        val oldRootTempTargets: List<File>
     )
 
     private fun measureTargetBytes(targets: List<File>): Long {
@@ -950,6 +1030,12 @@ object SmartCacheManager {
         val gentleTargets = mutableListOf<File>()
         val shaderAndCodeTargets = mutableListOf<File>()
         val deepOnlyTargets = mutableListOf<File>()
+        val orphanPreviewTargets = mutableListOf<File>()
+        val screenshotTargets = mutableListOf<File>()
+        val blobTempTargets = mutableListOf<File>()
+        val crashAndMetricsTargets = mutableListOf<File>()
+        val httpTempTargets = mutableListOf<File>()
+        val oldRootTempTargets = mutableListOf<File>()
         val allowedTabPreviewNames = activeNormalTabIds.map(::sanitizeTabDirName).toSet()
 
         val cacheDir = context.cacheDir
@@ -957,13 +1043,30 @@ object SmartCacheManager {
             cacheDir.listFiles()?.forEach { child ->
                 when (child.name) {
                     SMART_CACHE_DIR -> Unit // managed strictly by smart cache window logic
-                    "screenshots" -> gentleTargets.add(child) // share temp PNGs; saved gallery screenshots live in Pictures/Browson
+                    "screenshots" -> {
+                        screenshotTargets.add(child) // share temp PNGs; saved gallery screenshots live in Pictures/Browson
+                        gentleTargets.add(child)
+                    }
+                    "blob_downloads" -> {
+                        if (child.isDirectory) {
+                            child.listFiles()?.forEach { blobFile ->
+                                if (blobFile.isFile) {
+                                    val ageMs = (nowMs - blobFile.lastModified()).coerceAtLeast(0L)
+                                    if (ageMs >= TEMP_FILE_MIN_AGE_MS) {
+                                        blobTempTargets.add(blobFile)
+                                        gentleTargets.add(blobFile)
+                                    }
+                                }
+                            }
+                        }
+                    }
                     TAB_PREVIEWS_DIR -> {
                         if (child.isDirectory) {
                             child.listFiles()?.forEach { preview ->
                                 val baseName = preview.nameWithoutExtension
                                 val sanitized = sanitizeTabDirName(baseName)
                                 if (sanitized !in allowedTabPreviewNames && baseName !in activeNormalTabIds) {
+                                    orphanPreviewTargets.add(preview)
                                     gentleTargets.add(preview)
                                 }
                             }
@@ -977,12 +1080,15 @@ object SmartCacheManager {
                                 shaderAndCodeTargets.add(child)
                             }
                             child.name.contains("Crash", ignoreCase = true) ||
+                                child.name.startsWith("BrowserMetrics", ignoreCase = true) ||
                                 child.name.startsWith("org.chromium.", ignoreCase = true) -> {
+                                crashAndMetricsTargets.add(child)
                                 gentleTargets.add(child)
                             }
                             child.isFile -> {
                                 val ageMs = (nowMs - child.lastModified()).coerceAtLeast(0L)
                                 if (ageMs >= TEMP_FILE_MIN_AGE_MS) {
+                                    oldRootTempTargets.add(child)
                                     gentleTargets.add(child)
                                 }
                             }
@@ -998,7 +1104,10 @@ object SmartCacheManager {
                         if (f.exists()) shaderAndCodeTargets.add(f)
                     }
                 val httpTemp = File(webViewSub, "Default/Cache/Cache_Data/temp")
-                if (httpTemp.exists()) gentleTargets.add(httpTemp)
+                if (httpTemp.exists()) {
+                    httpTempTargets.add(httpTemp)
+                    gentleTargets.add(httpTemp)
+                }
             }
         }
 
@@ -1038,11 +1147,33 @@ object SmartCacheManager {
                 val f = File(appWebViewDir, rel)
                 if (f.exists()) deepOnlyTargets.add(f)
             }
+            listOf("Default/blob_storage", "Default/blob_temp").forEach { rel ->
+                val f = File(appWebViewDir, rel)
+                if (f.exists()) {
+                    blobTempTargets.add(f)
+                    gentleTargets.add(f)
+                }
+            }
+            val appHttpTemp = File(appWebViewDir, "Default/Cache/Cache_Data/temp")
+            if (appHttpTemp.exists()) {
+                httpTempTargets.add(appHttpTemp)
+                gentleTargets.add(appHttpTemp)
+            }
             val crashpad = File(appWebViewDir, "Crashpad")
-            if (crashpad.exists()) gentleTargets.add(crashpad)
+            if (crashpad.exists()) {
+                crashAndMetricsTargets.add(crashpad)
+                gentleTargets.add(crashpad)
+            }
+            appWebViewDir.listFiles()?.forEach { child ->
+                if (child.name.startsWith("BrowserMetrics", ignoreCase = true)) {
+                    crashAndMetricsTargets.add(child)
+                    gentleTargets.add(child)
+                }
+            }
             listOf("variations_seed", "variations_seed_new").forEach { seedName ->
                 val seedFile = File(appWebViewDir, seedName)
                 if (seedFile.isFile && seedFile.length() == 0L) {
+                    crashAndMetricsTargets.add(seedFile)
                     gentleTargets.add(seedFile)
                 }
             }
@@ -1051,7 +1182,13 @@ object SmartCacheManager {
         return CacheTargetBuckets(
             gentleTargets = gentleTargets.distinctBy { it.absolutePath },
             shaderAndCodeTargets = shaderAndCodeTargets.distinctBy { it.absolutePath },
-            deepOnlyTargets = deepOnlyTargets.distinctBy { it.absolutePath }
+            deepOnlyTargets = deepOnlyTargets.distinctBy { it.absolutePath },
+            orphanPreviewTargets = orphanPreviewTargets.distinctBy { it.absolutePath },
+            screenshotTargets = screenshotTargets.distinctBy { it.absolutePath },
+            blobTempTargets = blobTempTargets.distinctBy { it.absolutePath },
+            crashAndMetricsTargets = crashAndMetricsTargets.distinctBy { it.absolutePath },
+            httpTempTargets = httpTempTargets.distinctBy { it.absolutePath },
+            oldRootTempTargets = oldRootTempTargets.distinctBy { it.absolutePath }
         )
     }
 

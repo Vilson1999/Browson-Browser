@@ -463,7 +463,8 @@ object BackupRestoreManager {
                         id = id,
                         name = name,
                         colorHex = o.optLong("colorHex", 0xFF10B981),
-                        isDefault = o.optBoolean("isDefault", false)
+                        isDefault = o.optBoolean("isDefault", false),
+                        parentFolderId = o.optString("parentFolderId").takeIf { it.isNotBlank() }
                     )
                 )
             }
@@ -723,6 +724,11 @@ object BackupRestoreManager {
                     .put("name", f.name)
                     .put("colorHex", f.colorHex)
                     .put("isDefault", f.isDefault)
+                    .apply {
+                        if (!f.parentFolderId.isNullOrBlank()) {
+                            put("parentFolderId", f.parentFolderId)
+                        }
+                    }
             )
         }
     }
@@ -740,7 +746,8 @@ object BackupRestoreManager {
                             id = id,
                             name = name,
                             colorHex = o.optLong("colorHex", 0xFF10B981),
-                            isDefault = o.optBoolean("isDefault", false)
+                            isDefault = o.optBoolean("isDefault", false),
+                            parentFolderId = o.optString("parentFolderId").takeIf { it.isNotBlank() }
                         )
                     )
                 }

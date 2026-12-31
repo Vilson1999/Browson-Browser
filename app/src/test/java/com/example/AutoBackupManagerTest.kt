@@ -173,4 +173,60 @@ class AutoBackupManagerTest {
         val longName = "a".repeat(200) + ".json"
         assertEquals(120, AutoBackupManager.sanitizeBackupFileName(longName).length)
     }
+
+    @Test
+    fun resolveFolderLocation_defaultsToAutoBackupSubfolderInsideSelectedDownloadFolder() {
+        assertEquals(
+            "Downloads/Browson/Auto Backup",
+            AutoBackupManager.resolveEffectiveBackupFolderLabel(
+                backupTreeUri = null,
+                backupLabel = AutoBackupManager.DEFAULT_FOLDER_LABEL,
+                downloadLocationLabel = "Downloads/Browson"
+            )
+        )
+        assertEquals(
+            "Documents/Auto Backup",
+            AutoBackupManager.resolveEffectiveBackupFolderLabel(
+                backupTreeUri = null,
+                backupLabel = AutoBackupManager.DEFAULT_FOLDER_LABEL,
+                downloadLocationLabel = "Documents"
+            )
+        )
+        assertEquals(
+            "MyCustomFolder",
+            AutoBackupManager.resolveEffectiveBackupFolderLabel(
+                backupTreeUri = "content://com.android.externalstorage.documents/tree/primary%3AMyCustomFolder",
+                backupLabel = "MyCustomFolder",
+                downloadLocationLabel = "Documents"
+            )
+        )
+        assertEquals(
+            "internal/download/browson/auto backup",
+            AutoBackupManager.resolveFolderLocationDisplay(
+                treeUriString = null,
+                downloadDirectoryType = "Download",
+                downloadTreeUri = null,
+                downloadLocationLabel = "Downloads/Browson"
+            )
+        )
+        assertEquals(
+            "internal/documents/auto backup",
+            AutoBackupManager.resolveFolderLocationDisplay(
+                treeUriString = null,
+                downloadDirectoryType = "Documents",
+                downloadTreeUri = null,
+                downloadLocationLabel = "Documents"
+            )
+        )
+        assertEquals(
+            "Internal/MyCustomFolder",
+            AutoBackupManager.resolveFolderLocationDisplay(
+                treeUriString = "content://com.android.externalstorage.documents/tree/primary%3AMyCustomFolder",
+                fallbackLabel = "MyCustomFolder",
+                downloadDirectoryType = "Documents",
+                downloadTreeUri = null,
+                downloadLocationLabel = "Documents"
+            )
+        )
+    }
 }

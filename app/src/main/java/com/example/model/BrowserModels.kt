@@ -16,7 +16,8 @@ data class BookmarkFolder(
     val id: String,
     val name: String,
     val colorHex: Long = 0xFF10B981,
-    val isDefault: Boolean = false
+    val isDefault: Boolean = false,
+    val parentFolderId: String? = null
 )
 
 data class BookmarkItem(

@@ -834,7 +834,7 @@ internal fun HomeFolderTile(
                     }
                 }
 
-                DropdownMenu(
+                BrowsonDropdownMenu(
                     expanded = showFolderMenu,
                     onDismissRequest = { showFolderMenu = false },
                     modifier = HomeContextMenuModifier.testTag("home_folder_context_menu")
@@ -1146,7 +1146,7 @@ fun HomeFolderPopupDialog(
                                             )
                                         }
 
-                                        DropdownMenu(
+                                        BrowsonDropdownMenu(
                                             expanded = activeItemMenuId == item.id,
                                             onDismissRequest = { activeItemMenuId = null },
                                             modifier = HomeContextMenuModifier.testTag("folder_item_context_menu")

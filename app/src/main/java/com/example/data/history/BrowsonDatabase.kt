@@ -19,7 +19,7 @@ import com.example.data.downloads.DownloadEntity
         BookmarkFolderEntity::class,
         DownloadEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = true
 )
 abstract class BrowsonDatabase : RoomDatabase() {
@@ -112,6 +112,12 @@ abstract class BrowsonDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `bookmark_folders` ADD COLUMN `parentFolderId` TEXT DEFAULT NULL")
+            }
+        }
+
         fun getInstance(context: Context): BrowsonDatabase {
             val appCtx = context.applicationContext ?: context
             val dbPath = appCtx.getDatabasePath("browson_browser.db").absolutePath
@@ -132,7 +138,7 @@ abstract class BrowsonDatabase : RoomDatabase() {
                         BrowsonDatabase::class.java,
                         "browson_browser.db"
                     )
-                        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                         .build()
                         .also {
                             INSTANCE = it

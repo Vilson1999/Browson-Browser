@@ -279,6 +279,8 @@ fun BottomToolbar(
             label = "bottom_toolbar_border_color",
             snapImmediately = forceSolidJustToggled
         )
+        val useGradientToolbar = !hasSiteBarColor && !hasWallpaperTint && overrideBarBgColor == null && appTheme.hasExplicitUiGradient
+        val gradientBarBrush = if (useGradientToolbar) appTheme.uiGradientBarBrush else null
         Box(modifier = Modifier.fillMaxWidth()) {
             val renderFullBackdrop = !isFloating || forceSolidThemeBar || (appTheme.allowBlur && floatingBackdropColor != null)
             if (renderFullBackdrop || includeNavigationBarsPadding) {
@@ -287,6 +289,7 @@ fun BottomToolbar(
                 } else {
                     solidBarBg
                 }
+                val useGradientBackdrop = gradientBarBrush != null && (!isFloating || forceSolidThemeBar)
                 Box(
                     modifier = Modifier
                         .then(
@@ -301,17 +304,33 @@ fun BottomToolbar(
                         )
                         .clipToBounds()
                 ) {
+                    val frostedBarBrush = if (useGradientBackdrop) {
+                        appTheme.uiGradientFrostedBarBrush(enabled = appTheme.allowBlur, alphaFactor = 0.80f)
+                    } else {
+                        null
+                    }
                     Box(
                         modifier = Modifier
                             .matchParentSize()
                             .browsonBackdropBlur(enabled = appTheme.allowBlur, radius = 14.dp)
-                            .background(backdropColor.frostedSurface(enabled = appTheme.allowBlur, alphaFactor = 0.80f))
+                            .then(
+                                if (frostedBarBrush != null) {
+                                    Modifier.background(frostedBarBrush)
+                                } else {
+                                    Modifier.background(backdropColor.frostedSurface(enabled = appTheme.allowBlur, alphaFactor = 0.80f))
+                                }
+                            )
                     )
                 }
             }
+            val floatingPillUsesGradient = isFloating && gradientBarBrush != null
             Surface(
                 shape = toolbarShape,
-                color = if (isFloating) solidBarBg else Color.Transparent,
+                color = when {
+                    floatingPillUsesGradient -> Color.Transparent
+                    isFloating -> solidBarBg
+                    else -> Color.Transparent
+                },
                 border = BorderStroke(animatedBorderWidth.coerceAtLeast(0.dp), effectiveBorderColor),
                 tonalElevation = if (isFloating && !hasSiteBarColor && !hasWallpaperTint && !appTheme.isAmoled && appTheme.allowTransparency) 2.dp else 0.dp,
                 shadowElevation = animatedShadowElevation.coerceAtLeast(0.dp),
@@ -331,7 +350,17 @@ fun BottomToolbar(
                     .then(swipeModifier)
                     .testTag("bottom_toolbar")
             ) {
-                Box(modifier = Modifier.fillMaxWidth()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(
+                            if (floatingPillUsesGradient) {
+                                Modifier.background(gradientBarBrush)
+                            } else {
+                                Modifier
+                            }
+                        )
+                ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Box(
                         modifier = Modifier

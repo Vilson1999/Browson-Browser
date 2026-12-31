@@ -1960,6 +1960,8 @@ class BrowserDownloadManager(
                 includeCookies = true,
                 useBrowserNavigationHeaders = false
             )
+            var preferHttp1OnFallback = false
+            var probeBackoffMs = 0L
             if (existingBytes == 0L && targetThreads > 1) {
                 debugStage = "multiThreadProbe"
                 val (probeResp, probeProfile) = openHttpCallWith403Fallback(
@@ -2130,6 +2132,7 @@ class BrowserDownloadManager(
                                 return
                             }
 
+                            val gatewayFallbackSignal = AtomicBoolean(false)
                             val multiSucceeded = channelSession.use { session ->
                                 val ok = executeMultiThreadSegments(
                                     handle = handle,
@@ -2142,7 +2145,8 @@ class BrowserDownloadManager(
                                     totalBytes = resolvedTotalBytes,
                                     segments = segments,
                                     initialSegmentProgress = initProgress.toList(),
-                                    headerProfile = winningHeaderProfile
+                                    headerProfile = winningHeaderProfile,
+                                    gatewayFallbackSignal = gatewayFallbackSignal
                                 )
                                 if (!ok && isHandleStillValid(handle)) {
                                     runCatching { session.channel.truncate(0L) }
@@ -2163,6 +2167,9 @@ class BrowserDownloadManager(
                                 )
                                 return
                             } else {
+                                if (gatewayFallbackSignal.get()) {
+                                    preferHttp1OnFallback = true
+                                }
                                 cleanupMultiThreadTempFiles(appContext, currentItem.id, downloadsDir, resolvedFileName)
                                 existingBytes = 0L
                                 currentItem = currentItem.copy(localUri = directDest.localUriString)
@@ -2188,6 +2195,12 @@ class BrowserDownloadManager(
                     DownloadHttpCompat.isRetryableHttpCode(probeResp.code)
                 ) {
                     // Server rejected Range probe or hit a gateway error (e.g. 403/502 on Range: bytes=0-0); retry plain GET without Range
+                    if (probeResp.code == 502 || probeResp.code == 504 || probeResp.code in 520..526) {
+                        preferHttp1OnFallback = true
+                    }
+                    if (DownloadHttpCompat.isRetryableHttpCode(probeResp.code)) {
+                        probeBackoffMs = DownloadHttpCompat.parseRetryAfterMillis(probeResp.header("Retry-After")) ?: 350L
+                    }
                     probeResp.close()
                     handle.unregisterResponse(probeResp)
                     response = null
@@ -2197,6 +2210,10 @@ class BrowserDownloadManager(
 
             if (response == null) {
                 debugStage = "openHttpCall"
+                if (probeBackoffMs > 0L) {
+                    delay(probeBackoffMs)
+                    if (!isHandleStillValid(handle)) return
+                }
                 val resumeValidator = if (existingBytes > 0L) {
                     currentItem.etag ?: currentItem.lastModified
                 } else null
@@ -2206,7 +2223,9 @@ class BrowserDownloadManager(
                     userAgent = userAgent,
                     referer = referer,
                     rangeStart = existingBytes,
-                    ifRange = resumeValidator
+                    ifRange = resumeValidator,
+                    initialForceHttp1 = preferHttp1OnFallback,
+                    initialForceNewConnection = preferHttp1OnFallback
                 )
                 winningHeaderProfile = getProfile
                 response = getResp
@@ -3065,7 +3084,8 @@ class BrowserDownloadManager(
             includeOrigin = false,
             includeCookies = true,
             useBrowserNavigationHeaders = false
-        )
+        ),
+        gatewayFallbackSignal: AtomicBoolean? = null
     ): Boolean {
         val progressArray = AtomicLongArray(segments.size)
         var initialSum = 0L
@@ -3104,7 +3124,8 @@ class BrowserDownloadManager(
                             lastReportTimeMs = lastReportTimeMs,
                             lastReportedBytes = lastReportedBytes,
                             lastMetaPersistTimeMs = lastMetaPersistTimeMs,
-                            headerProfile = headerProfile
+                            headerProfile = headerProfile,
+                            gatewayFallbackSignal = gatewayFallbackSignal
                         )
                     }
                 }.awaitAll()
@@ -3150,12 +3171,14 @@ class BrowserDownloadManager(
         lastReportTimeMs: AtomicLong,
         lastReportedBytes: AtomicLong,
         lastMetaPersistTimeMs: AtomicLong,
-        headerProfile: DownloadHeaderProfile
+        headerProfile: DownloadHeaderProfile,
+        gatewayFallbackSignal: AtomicBoolean? = null
     ) {
         val expectedLen = segment.expectedLength
         val segmentValidator = item.etag ?: item.lastModified
         val maxAttempts = MULTI_THREAD_MAX_SEGMENT_RETRIES
         var forceHttp1ForRetry = headerProfile.forceHttp1
+        var forceNewConnectionForRetry = headerProfile.forceNewConnection
         for (attempt in 0 until maxAttempts) {
             val existingSegLen = progressArray.get(segment.index).coerceIn(0L, expectedLen)
             if (existingSegLen >= expectedLen) return
@@ -3172,8 +3195,14 @@ class BrowserDownloadManager(
                     rangeStart = reqStart,
                     rangeEnd = reqEnd,
                     ifRange = if (reqStart > segment.start || segment.index > 0) segmentValidator else null,
-                    headerProfile = if (forceHttp1ForRetry && !headerProfile.forceHttp1) {
-                        headerProfile.copy(forceHttp1 = true)
+                    headerProfile = if (
+                        (forceHttp1ForRetry && !headerProfile.forceHttp1) ||
+                            (forceNewConnectionForRetry && !headerProfile.forceNewConnection)
+                    ) {
+                        headerProfile.copy(
+                            forceHttp1 = forceHttp1ForRetry,
+                            forceNewConnection = forceNewConnectionForRetry
+                        )
                     } else {
                         headerProfile
                     }
@@ -3184,11 +3213,14 @@ class BrowserDownloadManager(
                 }
                 val code = segResp.code
                 if (DownloadHttpCompat.isRetryableHttpCode(code)) {
-                    if (attempt >= maxAttempts - 1) {
-                        throw IOException("Server returned HTTP $code for segment ${segment.index}")
-                    }
                     if (code == 502 || code == 504 || code in 520..526) {
                         forceHttp1ForRetry = true
+                        forceNewConnectionForRetry = true
+                        gatewayFallbackSignal?.set(true)
+                    }
+                    if (attempt >= maxAttempts - 1) {
+                        // Fall back to a single-threaded GET if the server rejects parallel Range requests
+                        throw FallbackToSingleThreadException()
                     }
                     val retryAfterMs = DownloadHttpCompat.parseRetryAfterMillis(segResp.header("Retry-After"))
                     val backoffMs = retryAfterMs ?: (400L * (1 shl attempt.coerceAtMost(4)))
@@ -3393,20 +3425,29 @@ class BrowserDownloadManager(
         rangeStart: Long,
         rangeEnd: Long? = null,
         ifRange: String? = null,
-        stopAfterFirst403: Boolean = false
+        stopAfterFirst403: Boolean = false,
+        initialForceHttp1: Boolean = false,
+        initialForceNewConnection: Boolean = false
     ): Pair<Response, DownloadHeaderProfile> {
         val cookies = runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull()
         val profiles = buildDownloadHeaderFallbackOrder(
             referer = referer,
             hasCookies = !cookies.isNullOrBlank()
         )
-        val maxTransientRetries = 3
+        val maxTransientRetries = 4
         var transientRetries = 0
-        var seenGatewayError = false
+        var seenGatewayError = initialForceHttp1
         var lastResp: Response? = null
-        var lastProfile = profiles.first()
+        var lastProfile = profiles.first().let { base ->
+            if (initialForceHttp1 || initialForceNewConnection) {
+                base.copy(
+                    forceHttp1 = initialForceHttp1 || base.forceHttp1,
+                    forceNewConnection = initialForceNewConnection || base.forceNewConnection
+                )
+            } else base
+        }
         var index = 0
-        var currentProfile = profiles[0]
+        var currentProfile = lastProfile
         while (index < profiles.size) {
             val resp = openHttpCall(
                 handle = handle,
@@ -3432,7 +3473,12 @@ class BrowserDownloadManager(
                 }
                 runCatching { resp.close() }
                 index++
-                currentProfile = if (seenGatewayError) profiles[index].copy(forceHttp1 = true) else profiles[index]
+                val next = profiles[index]
+                currentProfile = if (seenGatewayError) {
+                    next.copy(forceHttp1 = true, forceNewConnection = true)
+                } else {
+                    next
+                }
                 continue
             }
             if (isRetryable) {
@@ -3445,8 +3491,9 @@ class BrowserDownloadManager(
                 val retryAfterMs = DownloadHttpCompat.parseRetryAfterMillis(resp.header("Retry-After"))
                 val backoffMs = retryAfterMs ?: when (transientRetries) {
                     0 -> 450L
-                    1 -> 1_100L
-                    else -> 2_200L
+                    1 -> 1_000L
+                    2 -> 1_800L
+                    else -> 2_800L
                 }
                 runCatching { resp.close() }
                 transientRetries++
@@ -3454,21 +3501,38 @@ class BrowserDownloadManager(
                 if (!isHandleStillValid(handle) || !currentCoroutineContext().isActive) {
                     throw CancellationException("Download paused or cancelled")
                 }
-                // Rotate to HTTP/1.1 and cleaner headers on gateway/proxy errors (e.g. 502/504)
+                // Rotate to HTTP/1.1 with a fresh socket and progressively cleaner headers on gateway/proxy errors (e.g. 502/504)
                 currentProfile = when (transientRetries) {
-                    1 -> currentProfile.copy(forceHttp1 = true, includeOrigin = false)
+                    1 -> currentProfile.copy(
+                        forceHttp1 = true,
+                        forceNewConnection = true,
+                        includeOrigin = false
+                    )
                     2 -> currentProfile.copy(
                         forceHttp1 = true,
+                        forceNewConnection = true,
                         includeOrigin = false,
                         crossHostRedirectRefererMode = CrossHostRedirectRefererMode.STRIP,
                         useBrowserNavigationHeaders = !currentProfile.useBrowserNavigationHeaders
+                    )
+                    3 -> currentProfile.copy(
+                        includeReferer = false,
+                        includeOrigin = false,
+                        useOriginOnlyReferer = false,
+                        useTargetOriginReferer = false,
+                        useBrowserNavigationHeaders = true,
+                        forceHttp1 = true,
+                        forceNewConnection = true,
+                        crossHostRedirectRefererMode = CrossHostRedirectRefererMode.STRIP
                     )
                     else -> DownloadHeaderProfile(
                         includeReferer = false,
                         includeOrigin = false,
                         includeCookies = false,
+                        allowRedirectCookies = false,
                         useBrowserNavigationHeaders = false,
                         forceHttp1 = true,
+                        forceNewConnection = true,
                         crossHostRedirectRefererMode = CrossHostRedirectRefererMode.STRIP
                     )
                 }
@@ -4873,12 +4937,13 @@ class BrowserDownloadManager(
 
         private fun formatPresetLocationPath(directoryType: String, root: String): String {
             val cleanType = directoryType.ifBlank { Environment.DIRECTORY_DOWNLOADS }
-            val subFolder = when (cleanType) {
-                Environment.DIRECTORY_DOWNLOADS -> "download/${BROWSON_FOLDER_NAME.lowercase(Locale.US)}"
-                Environment.DIRECTORY_DOCUMENTS -> "documents"
-                Environment.DIRECTORY_PICTURES -> "pictures"
-                Environment.DIRECTORY_MUSIC -> "music"
-                Environment.DIRECTORY_MOVIES -> "movies"
+            val subFolder = when {
+                cleanType == Environment.DIRECTORY_DOWNLOADS || cleanType.equals("Download", ignoreCase = true) ->
+                    "download/${BROWSON_FOLDER_NAME.lowercase(Locale.US)}"
+                cleanType == Environment.DIRECTORY_DOCUMENTS || cleanType.equals("Documents", ignoreCase = true) -> "documents"
+                cleanType == Environment.DIRECTORY_PICTURES || cleanType.equals("Pictures", ignoreCase = true) -> "pictures"
+                cleanType == Environment.DIRECTORY_MUSIC || cleanType.equals("Music", ignoreCase = true) -> "music"
+                cleanType == Environment.DIRECTORY_MOVIES || cleanType.equals("Movies", ignoreCase = true) -> "movies"
                 else -> cleanType.trim().lowercase(Locale.US)
             }
             return "$root/$subFolder"
@@ -5432,7 +5497,9 @@ class BrowserDownloadManager(
             val useOriginOnlyReferer: Boolean = false,
             val useTargetOriginReferer: Boolean = false,
             val forceHttp1: Boolean = false,
-            val crossHostRedirectRefererMode: CrossHostRedirectRefererMode = CrossHostRedirectRefererMode.KEEP
+            val crossHostRedirectRefererMode: CrossHostRedirectRefererMode = CrossHostRedirectRefererMode.KEEP,
+            val allowRedirectCookies: Boolean = true,
+            val forceNewConnection: Boolean = false
         )
 
         internal fun buildDownloadHeaderFallbackOrder(
@@ -5491,18 +5558,19 @@ class BrowserDownloadManager(
                 }
                 // 7. Drop cookies in case unrelated/stale cookies cause 403 on signed CDN URLs
                 if (hasCookies) {
-                    add(DownloadHeaderProfile(includeReferer = hasReferer, includeOrigin = false, includeCookies = false, useBrowserNavigationHeaders = false))
+                    add(DownloadHeaderProfile(includeReferer = hasReferer, includeOrigin = false, includeCookies = false, allowRedirectCookies = false, useBrowserNavigationHeaders = false))
                     if (hasReferer) {
                         add(
                             DownloadHeaderProfile(
                                 includeReferer = true,
                                 includeOrigin = false,
                                 includeCookies = false,
+                                allowRedirectCookies = false,
                                 useBrowserNavigationHeaders = true,
                                 crossHostRedirectRefererMode = CrossHostRedirectRefererMode.STRIP
                             )
                         )
-                        add(DownloadHeaderProfile(includeReferer = false, includeOrigin = false, includeCookies = false, useBrowserNavigationHeaders = true))
+                        add(DownloadHeaderProfile(includeReferer = false, includeOrigin = false, includeCookies = false, allowRedirectCookies = false, useBrowserNavigationHeaders = true))
                     }
                 }
                 // 8. Final HTTP/1.1 fallbacks (avoids HTTP/2 WAF fingerprint 403s & gateway 502s)
@@ -5520,9 +5588,7 @@ class BrowserDownloadManager(
                     )
                     add(DownloadHeaderProfile(includeReferer = false, includeOrigin = false, includeCookies = hasCookies, useBrowserNavigationHeaders = true, forceHttp1 = true))
                 }
-                if (hasCookies) {
-                    add(DownloadHeaderProfile(includeReferer = false, includeOrigin = false, includeCookies = false, useBrowserNavigationHeaders = false, forceHttp1 = true))
-                }
+                add(DownloadHeaderProfile(includeReferer = false, includeOrigin = false, includeCookies = false, allowRedirectCookies = false, useBrowserNavigationHeaders = false, forceHttp1 = true, forceNewConnection = true))
             }
             return candidates.distinct()
         }
@@ -5588,6 +5654,9 @@ class BrowserDownloadManager(
             if (headerProfile.includeCookies && !cookies.isNullOrBlank()) {
                 builder.header("Cookie", cookies)
             }
+            if (headerProfile.forceHttp1 && headerProfile.forceNewConnection) {
+                builder.header("Connection", "close")
+            }
             val initialHost = runCatching { java.net.URI(url).host.orEmpty() }.getOrDefault("")
             if (initialHost.isNotBlank()) {
                 builder.tag(
@@ -5595,7 +5664,8 @@ class BrowserDownloadManager(
                     DownloadRedirectState(
                         initialHost = initialHost,
                         includeCookies = headerProfile.includeCookies,
-                        crossHostRedirectRefererMode = headerProfile.crossHostRedirectRefererMode
+                        crossHostRedirectRefererMode = headerProfile.crossHostRedirectRefererMode,
+                        allowRedirectCookies = headerProfile.allowRedirectCookies
                     )
                 )
             }

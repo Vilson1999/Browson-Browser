@@ -97,10 +97,37 @@ data class AppThemeColors(
     val animationType: AnimationType = AnimationType.NORMAL,
     val uiGradientId: String? = null,
     val uiGradientColors: List<Color>? = null,
+    val explicitUiGradientColors: List<Color>? = null,
     val customPrimaryColor: Color? = null
 ) {
+    val hasExplicitUiGradient: Boolean
+        get() = explicitUiGradientColors != null && explicitUiGradientColors.size >= 2
+
     val uiGradientBrush: Brush?
-        get() = uiGradientColors?.let { Brush.verticalGradient(it) }
+        get() = uiGradientColors?.takeIf { it.size >= 2 }?.let { Brush.verticalGradient(it) }
+
+    val uiGradientBarBrush: Brush?
+        get() = explicitUiGradientColors?.takeIf { it.size >= 2 }?.let { Brush.horizontalGradient(it) }
+
+    val uiGradientMenuBrush: Brush?
+        get() = explicitUiGradientColors?.takeIf { it.size >= 2 }?.let {
+            Brush.linearGradient(it)
+        }
+
+    fun uiGradientFrostedBarBrush(enabled: Boolean, alphaFactor: Float = 0.80f): Brush? =
+        explicitUiGradientColors?.takeIf { it.size >= 2 }?.let { cols ->
+            Brush.horizontalGradient(cols.map { it.frostedSurface(enabled, alphaFactor) })
+        }
+
+    fun uiGradientFrostedMenuBrush(enabled: Boolean, alphaFactor: Float = 0.86f): Brush? =
+        explicitUiGradientColors?.takeIf { it.size >= 2 }?.let { cols ->
+            Brush.linearGradient(cols.map { it.frostedSurface(enabled, alphaFactor) })
+        }
+
+    fun uiGradientFrostedVerticalBrush(enabled: Boolean, alphaFactor: Float = 0.86f): Brush? =
+        explicitUiGradientColors?.takeIf { it.size >= 2 }?.let { cols ->
+            Brush.verticalGradient(cols.map { it.frostedSurface(enabled, alphaFactor) })
+        }
 
     val usesFloatingToolbar: Boolean
         get() = floatingToolbarEnabled
@@ -447,7 +474,11 @@ fun BrowsonTheme(
     val isDark = resolvedMode == ThemeMode.DARK
     val isAmoled = isDark && amoledMode
     val tierPalette = paletteForUiDesignTier(uiDesignTier, isDark)
-    val explicitGradient = UiGradientPresets.find { it.id == uiGradientId }?.colors
+    val explicitGradient = if (!isIncognito) {
+        UiGradientPresets.find { it.id == uiGradientId }?.colorsFor(isDark)
+    } else {
+        null
+    }
     val tierAtmosphereGradient = if (!isAmoled && !materialDesignUi && explicitGradient == null && tierPalette.backgroundEnd != null) {
         listOf(tierPalette.background, tierPalette.backgroundEnd)
     } else {
@@ -559,8 +590,9 @@ fun BrowsonTheme(
             reduceAnimations = reduceAnimations,
             animationScale = animationScale.coerceIn(0f, 1f),
             animationType = animationType,
-            uiGradientId = uiGradientId,
+            uiGradientId = if (explicitGradient != null) uiGradientId else null,
             uiGradientColors = resolvedGradient,
+            explicitUiGradientColors = explicitGradient,
             customPrimaryColor = accentOverride
         )
     } else {
@@ -638,8 +670,9 @@ fun BrowsonTheme(
             reduceAnimations = reduceAnimations,
             animationScale = animationScale.coerceIn(0f, 1f),
             animationType = animationType,
-            uiGradientId = uiGradientId,
+            uiGradientId = if (explicitGradient != null) uiGradientId else null,
             uiGradientColors = resolvedGradient,
+            explicitUiGradientColors = explicitGradient,
             customPrimaryColor = accentOverride
         )
 
@@ -689,8 +722,10 @@ fun BrowsonTheme(
             val window = (view.context as? Activity)?.window
             if (window != null) {
                 val activeStatusColor = statusBarColorOverride
+                    ?: finalAppThemeColors.explicitUiGradientColors?.first()
                     ?: if (useTopBarForStatusBar) finalAppThemeColors.topBarBg else finalAppThemeColors.searchBarBg
                 val activeNavColor = navigationBarColorOverride
+                    ?: finalAppThemeColors.explicitUiGradientColors?.last()
                     ?: if (useToolbarForNavigationBar) finalAppThemeColors.toolbarBg else finalAppThemeColors.background
                 val windowBgArgb = finalAppThemeColors.background.toArgb()
                 if ((window.decorView.background as? ColorDrawable)?.color != windowBgArgb) {

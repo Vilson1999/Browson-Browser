@@ -78,7 +78,10 @@ internal fun LazyListScope.settingsAutoBackupSection(
     onSetPassphrase: () -> Unit,
     onClearPassphrase: () -> Unit = {},
     onBackupNow: () -> Unit,
-    onRestoreLatest: () -> Unit
+    onRestoreLatest: () -> Unit,
+    downloadDirectoryType: String = android.os.Environment.DIRECTORY_DOWNLOADS,
+    downloadTreeUri: String? = null,
+    downloadLocationLabel: String = "Downloads/Browson"
 ) {
     val statusAccent = Color(0xFF0EA5E9)
     val hasAnyCategory = config.includeSettings ||
@@ -148,11 +151,18 @@ internal fun LazyListScope.settingsAutoBackupSection(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        val effectiveFolderLabel = remember(config.folderTreeUri, config.folderLabel, downloadLocationLabel) {
+                            AutoBackupManager.resolveEffectiveBackupFolderLabel(
+                                backupTreeUri = config.folderTreeUri,
+                                backupLabel = config.folderLabel,
+                                downloadLocationLabel = downloadLocationLabel
+                            )
+                        }
                         Text(
                             text = if (config.enabled) {
-                                "On Exit · ${config.folderLabel}"
+                                "On Exit · $effectiveFolderLabel"
                             } else {
-                                "Saves to ${config.folderLabel}"
+                                "Saves to $effectiveFolderLabel"
                             },
                             fontSize = 12.sp,
                             color = appTheme.onSurfaceVariant,
@@ -351,10 +361,26 @@ internal fun LazyListScope.settingsAutoBackupSection(
     // Folder selection card (no heading)
     item {
         val appTheme = LocalAppTheme.current
-        val folderLocationText = remember(config.folderTreeUri, config.folderLabel) {
+        val effectiveFolderLabel = remember(config.folderTreeUri, config.folderLabel, downloadLocationLabel) {
+            AutoBackupManager.resolveEffectiveBackupFolderLabel(
+                backupTreeUri = config.folderTreeUri,
+                backupLabel = config.folderLabel,
+                downloadLocationLabel = downloadLocationLabel
+            )
+        }
+        val folderLocationText = remember(
+            config.folderTreeUri,
+            config.folderLabel,
+            downloadDirectoryType,
+            downloadTreeUri,
+            downloadLocationLabel
+        ) {
             AutoBackupManager.resolveFolderLocationDisplay(
                 treeUriString = config.folderTreeUri,
-                fallbackLabel = config.folderLabel
+                fallbackLabel = config.folderLabel,
+                downloadDirectoryType = downloadDirectoryType,
+                downloadTreeUri = downloadTreeUri,
+                downloadLocationLabel = downloadLocationLabel
             )
         }
         SettingsOptionCard {
@@ -375,7 +401,7 @@ internal fun LazyListScope.settingsAutoBackupSection(
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = config.folderLabel,
+                        text = effectiveFolderLabel,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = appTheme.onSurface,

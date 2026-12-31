@@ -385,7 +385,7 @@ fun LazyListScope.proxySettingsItems(
                                                 modifier = Modifier.size(18.dp)
                                             )
                                         }
-                                        DropdownMenu(
+                                        BrowsonDropdownMenu(
                                             expanded = showRowMenu,
                                             onDismissRequest = { showRowMenu = false }
                                         ) {

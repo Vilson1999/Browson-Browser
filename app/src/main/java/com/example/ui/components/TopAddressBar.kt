@@ -64,16 +64,31 @@ fun TopAddressBar(
     val focusRequester = remember { FocusRequester() }
     val resolvedBgAlpha = backgroundAlpha.coerceIn(0f, 1f)
 
+    val gradientBarBrush = appTheme.uiGradientFrostedBarBrush(
+        enabled = resolvedBgAlpha < 0.999f,
+        alphaFactor = resolvedBgAlpha
+    )
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .height(50.dp)
             .clip(barShape)
+            .then(
+                if (gradientBarBrush != null) {
+                    Modifier.background(gradientBarBrush)
+                } else {
+                    Modifier
+                }
+            )
             .clickable {
                 runCatching { focusRequester.requestFocus() }
                 onFocusChange(true)
             },
-        color = appTheme.searchBarBg.copy(alpha = appTheme.searchBarBg.alpha * resolvedBgAlpha),
+        color = if (gradientBarBrush != null) {
+            Color.Transparent
+        } else {
+            appTheme.searchBarBg.copy(alpha = appTheme.searchBarBg.alpha * resolvedBgAlpha)
+        },
         shape = barShape,
         border = BorderStroke(
             width = 0.5.dp,

@@ -235,7 +235,7 @@ fun ProxyServerEditorDialog(
                                         }
                                     }
 
-                                    DropdownMenu(
+                                    BrowsonDropdownMenu(
                                         expanded = typeMenuExpanded,
                                         onDismissRequest = { typeMenuExpanded = false }
                                     ) {

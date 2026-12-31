@@ -76,6 +76,7 @@ import com.example.R
 import com.example.model.UiDesignTier
 import com.example.ui.components.BouncyDropdownMenuItem
 import com.example.ui.components.BouncyIconButton
+import com.example.ui.components.BrowsonDropdownMenu
 import com.example.ui.components.bouncyClickable
 import com.example.ui.theme.LocalAppTheme
 import com.example.webview.SiteThemeColorExtractor
@@ -198,14 +199,17 @@ internal fun BrowserHeaderBar(
     val floatingTonalElevation = if (isPill && !hasSiteBarColor && !appTheme.isAmoled && appTheme.allowTransparency) 2.dp * morph else 0.dp
     val floatingShadowElevation = if (floatingOverWeb) 6.dp else if (isPill) appTheme.floatingBarShadowElevation * morph else 0.dp
     val innerContentAlpha = if (morph >= 0.999f) 1f else (0.35f + morph * 0.65f).coerceIn(0f, 1f)
+    val useGradientAddressBar = !hasSiteBarColor && appTheme.hasExplicitUiGradient
+    val gradientBarBrush = if (useGradientAddressBar) appTheme.uiGradientBarBrush else null
+    val frostedBarBrush = if (useGradientAddressBar) appTheme.uiGradientFrostedBarBrush(enabled = appTheme.allowBlur, alphaFactor = 0.80f) else null
     Box(
         modifier = modifier
             .fillMaxWidth()
             .then(
-                if (isPill && !floatingOverWeb && !appTheme.allowBlur) {
-                    Modifier.background(outerPillBg)
-                } else {
-                    Modifier
+                when {
+                    isPill && !floatingOverWeb && !appTheme.allowBlur && gradientBarBrush != null -> Modifier.background(gradientBarBrush)
+                    isPill && !floatingOverWeb && !appTheme.allowBlur -> Modifier.background(outerPillBg)
+                    else -> Modifier
                 }
             )
     ) {
@@ -219,7 +223,13 @@ internal fun BrowserHeaderBar(
                     modifier = Modifier
                         .matchParentSize()
                         .browsonBackdropBlur(enabled = true, radius = 14.dp)
-                        .background(outerPillBg.frostedSurface(enabled = true, alphaFactor = 0.80f))
+                        .then(
+                            if (frostedBarBrush != null) {
+                                Modifier.background(frostedBarBrush)
+                            } else {
+                                Modifier.background(outerPillBg.frostedSurface(enabled = true, alphaFactor = 0.80f))
+                            }
+                        )
                 )
             }
         }
@@ -257,25 +267,48 @@ internal fun BrowserHeaderBar(
                 )
         ) {
             val useDockedBlur = !isPill && !floatingOverWeb && appTheme.allowBlur
+            val useSurfaceGradient = gradientBarBrush != null && !useDockedBlur
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(barHeight)
                     .testTag("classic_top_address_bar"),
                 shape = barShape,
-                color = if (useDockedBlur) Color.Transparent else morphedSurfaceColor,
+                color = if (useDockedBlur || useSurfaceGradient) Color.Transparent else morphedSurfaceColor,
                 border = morphedBorder,
                 tonalElevation = floatingTonalElevation,
                 shadowElevation = floatingShadowElevation
             ) {
-            Box(modifier = Modifier.fillMaxSize()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(
+                        if (useSurfaceGradient) {
+                            Modifier.background(
+                                brush = appTheme.uiGradientFrostedBarBrush(
+                                    enabled = appTheme.allowTransparency && (floatingOverWeb || isPill),
+                                    alphaFactor = if (floatingOverWeb) 0.94f else 0.90f
+                                ) ?: gradientBarBrush,
+                                shape = barShape
+                            )
+                        } else {
+                            Modifier
+                        }
+                    )
+            ) {
             if (useDockedBlur) {
                 Box(
                     modifier = Modifier
                         .matchParentSize()
                         .clip(barShape)
                         .browsonBackdropBlur(enabled = true, radius = 14.dp)
-                        .background(morphedSurfaceColor.frostedSurface(enabled = true, alphaFactor = 0.80f))
+                        .then(
+                            if (frostedBarBrush != null) {
+                                Modifier.background(frostedBarBrush)
+                            } else {
+                                Modifier.background(morphedSurfaceColor.frostedSurface(enabled = true, alphaFactor = 0.80f))
+                            }
+                        )
                 )
             }
             Row(
@@ -439,11 +472,9 @@ internal fun BrowserHeaderBar(
                         )
                     }
 
-                    DropdownMenu(
+                    BrowsonDropdownMenu(
                         expanded = showMenu,
                         onDismissRequest = { onMenuExpandedChange(false) },
-                        containerColor = appTheme.surface.frostedSurface(appTheme.allowBlur, 0.86f),
-                        border = if (appTheme.allowBlur) BorderStroke(1.dp, appTheme.cardBorder) else null,
                         modifier = Modifier.testTag("browser_options_dropdown")
                     ) {
                         BouncyDropdownMenuItem(

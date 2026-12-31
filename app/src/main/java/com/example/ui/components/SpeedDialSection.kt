@@ -223,11 +223,9 @@ internal fun SquareRoundedSpeedDialItem(
                     )
                 }
 
-                DropdownMenu(
+                BrowsonDropdownMenu(
                     expanded = showContextMenu,
                     onDismissRequest = { showContextMenu = false },
-                    containerColor = appTheme.surface.frostedSurface(appTheme.allowBlur, 0.86f),
-                    border = if (appTheme.allowBlur) androidx.compose.foundation.BorderStroke(1.dp, appTheme.cardBorder) else null,
                     modifier = HomeContextMenuModifier.testTag("speed_dial_context_menu")
                 ) {
                     if (onAddToBookmark != null) {

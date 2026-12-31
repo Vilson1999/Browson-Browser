@@ -66,6 +66,8 @@ import com.example.ui.components.AppNotificationBus
 import com.example.ui.components.BouncyButton
 import com.example.ui.components.BouncyDropdownMenuItem
 import com.example.ui.components.BouncyIconButton
+import com.example.ui.components.BrowsonDropdownMenu
+import com.example.ui.components.BrowsonDropdownMenu
 import com.example.ui.components.SettingsIconToggleRow
 import com.example.ui.components.SettingsOptionCard
 import com.example.ui.components.bouncyClickable
@@ -550,7 +552,7 @@ private fun WallpaperSavedTile(
                         }
                     }
 
-                    DropdownMenu(
+                    BrowsonDropdownMenu(
                         expanded = showMenu,
                         onDismissRequest = { showMenu = false },
                         modifier = Modifier.testTag("wallpaper_menu_popup_${item.id}")

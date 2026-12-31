@@ -72,15 +72,24 @@ class BookmarkRepository(
         bookmarkDao.insertFolder(folder.toEntity(sortOrder = 100))
     }
 
-    suspend fun createFolder(name: String, colorHex: Long): BookmarkFolder {
+    suspend fun createFolder(name: String, colorHex: Long, parentFolderId: String? = null): BookmarkFolder {
         val folder = BookmarkFolder(
             id = "folder-" + UUID.randomUUID().toString().take(8),
             name = name.trim(),
             colorHex = colorHex,
-            isDefault = false
+            isDefault = false,
+            parentFolderId = parentFolderId
         )
         bookmarkDao.insertFolder(folder.toEntity(sortOrder = 100))
         return folder
+    }
+
+    suspend fun renameFolder(folderId: String, newName: String, newColorHex: Long) {
+        bookmarkDao.renameFolderAndBookmarks(folderId, newName.trim(), newColorHex)
+    }
+
+    suspend fun moveFolder(folderId: String, parentFolderId: String?) {
+        bookmarkDao.moveFolderToParent(folderId, parentFolderId)
     }
 
     suspend fun deleteFolder(

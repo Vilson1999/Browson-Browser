@@ -525,7 +525,13 @@ fun rememberBrowserActivityLaunchers(
             },
             launchRestoreLatestAutoBackup = {
                 coroutineScope.launch(Dispatchers.IO) {
-                    val readResult = com.example.data.AutoBackupManager.readLatestBackupFromFolder(context)
+                    val stateSnapshot = viewModel.uiState.value
+                    val readResult = com.example.data.AutoBackupManager.readLatestBackupFromFolder(
+                        context = context,
+                        downloadTreeUri = stateSnapshot.downloadTreeUri,
+                        downloadDirectoryType = stateSnapshot.downloadDirectoryType,
+                        downloadLocationLabel = stateSnapshot.downloadLocationLabel
+                    )
                     readResult.onFailure { err ->
                         withContext(Dispatchers.Main) {
                             AppNotificationBus.show(err.message ?: "No auto backup found", isError = true)

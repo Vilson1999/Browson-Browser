@@ -25,8 +25,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AcUnit
 import androidx.compose.material.icons.filled.Add
@@ -39,6 +41,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.CreateNewFolder
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.DesktopWindows
@@ -46,6 +49,7 @@ import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.FormatColorFill
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.History
@@ -63,8 +67,11 @@ import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Tab
 import androidx.compose.material.icons.filled.TabletAndroid
 import androidx.compose.material.icons.filled.ViewStream
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.WebAsset
 import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -127,6 +134,9 @@ import com.example.ui.components.BouncyButton
 import com.example.ui.components.BouncyDropdownMenuItem
 import com.example.ui.components.BouncyIconButton
 import com.example.ui.components.BouncyOutlinedButton
+import com.example.ui.components.BouncyTextButton
+import com.example.ui.components.BrowsonDropdownMenu
+import com.example.ui.components.BrowsonDropdownMenu
 import com.example.ui.components.SettingsIconBadge
 import com.example.ui.components.SettingsIconToggleRow
 import com.example.ui.components.SettingsOptionCard
@@ -328,6 +338,9 @@ internal fun LazyListScope.settingsHomeScreenSubPage(
     onToggleRecentOnHome: (Boolean) -> Unit,
     onToggleHideAddressBarOnScroll: (Boolean) -> Unit,
     onToggleHideToolbarOnScroll: (Boolean) -> Unit,
+    onToggleSiteThemeColorBar: (Boolean) -> Unit = {},
+    onToggleForceDarkWeb: (Boolean) -> Unit = {},
+    onToggleShowTabPreviews: (Boolean) -> Unit = {},
     onOpenWallpaperFolder: () -> Unit = {}
 ) {
     item(key = "home_wallpaper_folder") {
@@ -424,6 +437,37 @@ internal fun LazyListScope.settingsHomeScreenSubPage(
                 icon = Icons.Filled.ViewStream,
                 iconTint = Color(0xFF0D9488),
                 modifier = Modifier.testTag("toggle_hide_toolbar_on_scroll")
+            )
+        }
+    }
+    item {
+        val appTheme = LocalAppTheme.current
+        SettingsOptionCard(title = "Web Display") {
+            SettingsIconToggleRow(
+                title = "Color Topbar and Bottombar",
+                checked = uiState.siteThemeColorBarEnabled,
+                onCheckedChange = onToggleSiteThemeColorBar,
+                icon = Icons.Filled.FormatColorFill,
+                iconTint = Color(0xFF0EA5E9),
+                modifier = Modifier.testTag("toggle_site_theme_color_bar")
+            )
+            HorizontalDivider(color = appTheme.cardBorder)
+            SettingsIconToggleRow(
+                title = "Force Dark Mode on Web Pages",
+                checked = uiState.forceDarkWeb,
+                onCheckedChange = onToggleForceDarkWeb,
+                icon = Icons.Filled.DarkMode,
+                iconTint = Color(0xFF6366F1)
+            )
+            HorizontalDivider(color = appTheme.cardBorder)
+            SettingsIconToggleRow(
+                title = stringResource(R.string.settings_show_tab_preview),
+                subtitle = stringResource(R.string.settings_show_tab_preview_desc),
+                checked = uiState.showTabPreviews,
+                onCheckedChange = onToggleShowTabPreviews,
+                icon = Icons.Filled.Visibility,
+                iconTint = Color(0xFF10B981),
+                modifier = Modifier.testTag("toggle_show_tab_previews")
             )
         }
     }
@@ -808,7 +852,7 @@ internal fun LazyListScope.settingsTabsSubPage(
                             modifier = Modifier.size(18.dp)
                         )
                     }
-                    DropdownMenu(
+                    BrowsonDropdownMenu(
                         expanded = showRunningTabsDropdown,
                         onDismissRequest = { showRunningTabsDropdown = false }
                     ) {
@@ -987,7 +1031,7 @@ internal fun LazyListScope.settingsDownloadManagerSubPage(
                             modifier = Modifier.size(18.dp)
                         )
                     }
-                    DropdownMenu(
+                    BrowsonDropdownMenu(
                         expanded = showConcurrentDropdown,
                         onDismissRequest = { showConcurrentDropdown = false }
                     ) {
@@ -1117,7 +1161,7 @@ internal fun LazyListScope.settingsDownloadManagerSubPage(
                                 modifier = Modifier.size(18.dp)
                             )
                         }
-                        DropdownMenu(
+                        BrowsonDropdownMenu(
                             expanded = showSpeedLimitDropdown,
                             onDismissRequest = { showSpeedLimitDropdown = false }
                         ) {
@@ -1584,6 +1628,7 @@ internal fun LazyListScope.settingsSmartFeaturesSubPage(
                 else -> "$b B"
             }
         }
+        var pendingCleanIsDeep by remember { mutableStateOf<Boolean?>(null) }
         SettingsOptionCard {
             SettingsIconToggleRow(
                 title = stringResource(R.string.smart_cache_enabled_title),
@@ -1604,44 +1649,78 @@ internal fun LazyListScope.settingsSmartFeaturesSubPage(
                 iconTint = Color(0xFF2563EB),
                 modifier = Modifier.testTag("toggle_clear_cache_on_exit")
             )
-            Spacer(modifier = Modifier.height(8.dp))
-            val cacheModeLabel = if (uiState.smartCacheEnabled) "Smart Window" else "Basic Cache (1 previous page)"
-            Text(
-                text = "$cacheModeLabel: ${stats.cachedPagesCount} pages across ${stats.cachedTabsCount} tabs (${formatCacheSize(stats.smartCacheBytes)} / 40.0 MB cap)",
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
-                color = appTheme.onSurface,
-                modifier = Modifier.testTag("smart_cache_stats_text")
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = "Smart Clean reclaimable: ${formatCacheSize(stats.unnecessaryCacheBytes)}",
-                fontSize = 11.5.sp,
-                color = appTheme.onSurfaceVariant,
-                modifier = Modifier.testTag("unnecessary_cache_stats_text")
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = "Deep Clean extra (shaders & site cache): ${formatCacheSize(stats.deepCleanableBytes)}",
-                fontSize = 11.5.sp,
-                color = appTheme.onSurfaceVariant,
-                modifier = Modifier.testTag("deep_clean_stats_text")
-            )
-            Spacer(modifier = Modifier.height(3.dp))
-            Text(
-                text = "Auto-cleans temp cache daily (24h) and every 7 days removes cache older than 3 days only. Skips private no-store pages and never deletes logins, cookies, history, bookmarks, downloads, or offline pages.",
-                fontSize = 11.sp,
-                color = appTheme.onSurfaceVariant.copy(alpha = 0.85f)
-            )
-            uiState.lastCacheCleanupMessage?.let { cleanupMsg ->
-                Spacer(modifier = Modifier.height(6.dp))
+            if (stats.cleanList.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(10.dp))
                 Text(
-                    text = cleanupMsg,
-                    fontSize = 11.5.sp,
+                    text = "Smart Cache Clean List",
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = appTheme.primary,
-                    modifier = Modifier.testTag("smart_cache_cleanup_status")
+                    color = appTheme.onSurface,
+                    modifier = Modifier.testTag("smart_cache_clean_list_header")
                 )
+                Spacer(modifier = Modifier.height(6.dp))
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = appTheme.surfaceVariant.copy(alpha = 0.45f),
+                    border = BorderStroke(0.8.dp, appTheme.cardBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("smart_cache_clean_list")
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        stats.cleanList.forEachIndexed { index, item ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 7.dp)
+                                    .testTag("smart_cache_clean_item_${item.id}"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (item.isDeepCleanOnly) Icons.Filled.CleaningServices else Icons.Filled.DeleteSweep,
+                                    contentDescription = null,
+                                    tint = if (item.isDeepCleanOnly) appTheme.onSurfaceVariant else appTheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = item.title,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = appTheme.onSurface
+                                    )
+                                    Text(
+                                        text = item.detail,
+                                        fontSize = 10.5.sp,
+                                        lineHeight = 13.sp,
+                                        color = appTheme.onSurfaceVariant
+                                    )
+                                }
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(
+                                        text = formatCacheSize(item.sizeBytes),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (item.sizeBytes > 0L) appTheme.onSurface else appTheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = if (item.isDeepCleanOnly) "Deep only" else "On exit",
+                                        fontSize = 9.5.sp,
+                                        color = if (item.isDeepCleanOnly) appTheme.onSurfaceVariant else appTheme.primary
+                                    )
+                                }
+                            }
+                            if (index < stats.cleanList.lastIndex) {
+                                HorizontalDivider(
+                                    thickness = 0.5.dp,
+                                    color = appTheme.cardBorder.copy(alpha = 0.7f),
+                                    modifier = Modifier.padding(horizontal = 10.dp)
+                                )
+                            }
+                        }
+                    }
+                }
             }
             Spacer(modifier = Modifier.height(10.dp))
             Row(
@@ -1649,7 +1728,7 @@ internal fun LazyListScope.settingsSmartFeaturesSubPage(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 BouncyOutlinedButton(
-                    onClick = { onCleanUnnecessaryCacheNow() },
+                    onClick = { pendingCleanIsDeep = false },
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier
                         .weight(1f)
@@ -1666,7 +1745,7 @@ internal fun LazyListScope.settingsSmartFeaturesSubPage(
                     )
                 }
                 BouncyOutlinedButton(
-                    onClick = { onDeepCleanCacheNow() },
+                    onClick = { pendingCleanIsDeep = true },
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier
                         .weight(1f)
@@ -1683,6 +1762,227 @@ internal fun LazyListScope.settingsSmartFeaturesSubPage(
                     )
                 }
             }
+        }
+
+        pendingCleanIsDeep?.let { isDeep ->
+            val itemsToClear = remember(stats.cleanList, isDeep) {
+                val filtered = if (isDeep) {
+                    stats.cleanList
+                } else {
+                    stats.cleanList.filter { !it.isDeepCleanOnly }
+                }
+                filtered.ifEmpty {
+                    val base = listOf(
+                        com.example.webview.SmartCleanCategoryItem(
+                            id = "orphan_smart_cache",
+                            title = "Closed-tab & expired page snapshots",
+                            detail = "Smart cache for closed tabs, >7-day old or over-cap pages"
+                        ),
+                        com.example.webview.SmartCleanCategoryItem(
+                            id = "orphan_previews",
+                            title = "Closed-tab preview thumbnails",
+                            detail = "Saved tab images for tabs that are no longer open"
+                        ),
+                        com.example.webview.SmartCleanCategoryItem(
+                            id = "share_screenshots",
+                            title = "Temp share screenshots",
+                            detail = "One-time PNG files created for sharing"
+                        ),
+                        com.example.webview.SmartCleanCategoryItem(
+                            id = "blob_temp",
+                            title = "Temp blob data & old blob files",
+                            detail = "Session-only blob storage and blob downloads older than 24h"
+                        ),
+                        com.example.webview.SmartCleanCategoryItem(
+                            id = "crash_metrics",
+                            title = "Crash logs, metrics & Chromium temp",
+                            detail = "Crashpad dumps, BrowserMetrics, and empty variations seeds"
+                        ),
+                        com.example.webview.SmartCleanCategoryItem(
+                            id = "http_temp",
+                            title = "WebView HTTP temp cache",
+                            detail = "Incomplete or temporary HTTP cache staging files"
+                        ),
+                        com.example.webview.SmartCleanCategoryItem(
+                            id = "old_root_temp",
+                            title = "Old temp cache files (24h+)",
+                            detail = "Loose temporary files older than 24 hours"
+                        )
+                    )
+                    if (isDeep) {
+                        base + listOf(
+                            com.example.webview.SmartCleanCategoryItem(
+                                id = "shader_code_cache",
+                                title = "GPU, Shader & Code cache",
+                                detail = "Compiled graphics shaders and JS/WASM code cache",
+                                sizeBytes = stats.deepCleanableBytes,
+                                isDeepCleanOnly = true
+                            ),
+                            com.example.webview.SmartCleanCategoryItem(
+                                id = "sw_shared_dict",
+                                title = "Service Worker cache & Shared Dictionary",
+                                detail = "Cached web app assets and shared compression dictionaries",
+                                isDeepCleanOnly = true
+                            )
+                        )
+                    } else {
+                        base
+                    }
+                }
+            }
+            val totalClearBytes = if (isDeep) {
+                stats.unnecessaryCacheBytes + stats.deepCleanableBytes
+            } else {
+                stats.unnecessaryCacheBytes
+            }
+            AlertDialog(
+                onDismissRequest = { pendingCleanIsDeep = null },
+                containerColor = appTheme.surface,
+                titleContentColor = appTheme.onSurface,
+                textContentColor = appTheme.onSurfaceVariant,
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier.testTag(if (isDeep) "deep_clean_confirm_dialog" else "smart_clean_confirm_dialog"),
+                icon = {
+                    Icon(
+                        imageVector = if (isDeep) Icons.Filled.CleaningServices else Icons.Filled.DeleteSweep,
+                        contentDescription = null,
+                        tint = appTheme.primary,
+                        modifier = Modifier.size(26.dp)
+                    )
+                },
+                title = {
+                    Text(
+                        text = stringResource(
+                            if (isDeep) R.string.smart_cache_deep_clean else R.string.smart_cache_clean_now
+                        ),
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                },
+                text = {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 320.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = stringResource(
+                                if (isDeep) {
+                                    R.string.smart_cache_deep_clean_dialog_desc
+                                } else {
+                                    R.string.smart_cache_smart_clean_dialog_desc
+                                }
+                            ) + " (${formatCacheSize(totalClearBytes)})",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = appTheme.onSurface
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = appTheme.surfaceVariant.copy(alpha = 0.45f),
+                            border = BorderStroke(0.8.dp, appTheme.cardBorder),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("cache_clean_dialog_items_list")
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                itemsToClear.forEachIndexed { index, item ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.CheckCircle,
+                                            contentDescription = null,
+                                            tint = if (item.isDeepCleanOnly) appTheme.onSurfaceVariant else appTheme.primary,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = item.title,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = appTheme.onSurface
+                                            )
+                                            Text(
+                                                text = item.detail,
+                                                fontSize = 10.5.sp,
+                                                lineHeight = 13.sp,
+                                                color = appTheme.onSurfaceVariant
+                                            )
+                                        }
+                                        if (stats.cleanList.isNotEmpty()) {
+                                            Text(
+                                                text = formatCacheSize(item.sizeBytes),
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (item.sizeBytes > 0L) appTheme.onSurface else appTheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                    if (index < itemsToClear.lastIndex) {
+                                        HorizontalDivider(
+                                            thickness = 0.5.dp,
+                                            color = appTheme.cardBorder.copy(alpha = 0.7f),
+                                            modifier = Modifier.padding(horizontal = 10.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        Text(
+                            text = stringResource(R.string.smart_cache_keeps_safe_note),
+                            fontSize = 11.sp,
+                            lineHeight = 14.sp,
+                            color = appTheme.onSurfaceVariant
+                        )
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            val deep = isDeep
+                            pendingCleanIsDeep = null
+                            if (deep) {
+                                onDeepCleanCacheNow()
+                            } else {
+                                onCleanUnnecessaryCacheNow()
+                            }
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = appTheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        ),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(if (isDeep) "deep_clean_confirm_btn" else "smart_clean_confirm_btn")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.smart_cache_confirm_clean_btn),
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                },
+                dismissButton = {
+                    BouncyTextButton(
+                        onClick = { pendingCleanIsDeep = null },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("cache_clean_cancel_btn")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.smart_cache_confirm_cancel_btn),
+                            color = appTheme.onSurfaceVariant
+                        )
+                    }
+                }
+            )
         }
     }
 }

@@ -422,7 +422,7 @@ fun LazyListScope.dnsSettingsItems(
                                                 modifier = Modifier.size(18.dp)
                                             )
                                         }
-                                        DropdownMenu(
+                                        BrowsonDropdownMenu(
                                             expanded = showRowMenu,
                                             onDismissRequest = { showRowMenu = false }
                                         ) {

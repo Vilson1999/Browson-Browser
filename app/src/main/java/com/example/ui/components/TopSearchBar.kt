@@ -116,7 +116,8 @@ fun TopSearchBar(
     }
 
     val isError = validationError != null
-    val containerColor = appTheme.searchBarBg
+    val gradientBarBrush = appTheme.uiGradientBarBrush
+    val containerColor = if (gradientBarBrush != null) Color.Transparent else appTheme.searchBarBg
     val borderColor = when {
         isError -> MaterialTheme.colorScheme.error
         isFocused -> appTheme.primary
@@ -136,6 +137,13 @@ fun TopSearchBar(
             },
             modifier = Modifier
                 .fillMaxWidth()
+                .then(
+                    if (gradientBarBrush != null) {
+                        Modifier.background(gradientBarBrush, barShape)
+                    } else {
+                        Modifier
+                    }
+                )
                 .border(
                     width = if (isError || isFocused) 1.5.dp else 1.dp,
                     color = borderColor,

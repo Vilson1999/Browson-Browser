@@ -39,6 +39,8 @@ object BrowserPreferencesStore {
     private const val KEY_ANIMATION_TYPE = "animation_type"
     private const val KEY_DEFAULT_SEARCH_ENGINE = "default_search_engine"
     private const val KEY_SEARCH_SUGGESTIONS_ENABLED = "search_suggestions_enabled"
+    private const val KEY_UI_GRADIENT_ENABLED = "ui_gradient_enabled"
+    private const val KEY_UI_GRADIENT_ENABLED = "ui_gradient_enabled"
     private const val KEY_UI_GRADIENT_ID = "ui_gradient_id"
     private const val KEY_CUSTOM_PRIMARY_HEX = "custom_primary_hex"
     private const val KEY_SHOW_SPEED_DIALS = "show_speed_dials_on_home"
@@ -332,6 +334,8 @@ object BrowserPreferencesStore {
             recentSearches = recentSearches,
             bookmarks = resolvedBookmarks,
             bookmarkFolders = resolvedBookmarkFolders,
+            uiGradientEnabled = safeBoolean(p, KEY_UI_GRADIENT_ENABLED, current.uiGradientEnabled),
+            uiGradientEnabled = safeBoolean(p, KEY_UI_GRADIENT_ENABLED, current.uiGradientEnabled),
             uiGradientId = safeString(p, KEY_UI_GRADIENT_ID, current.uiGradientId),
             customPrimaryHex = customPrimary,
             showSpeedDialsOnHome = safeBoolean(p, KEY_SHOW_SPEED_DIALS, current.showSpeedDialsOnHome),
@@ -585,6 +589,8 @@ object BrowserPreferencesStore {
             putString(KEY_ANIMATION_TYPE, state.animationType.name)
             putString(KEY_DEFAULT_SEARCH_ENGINE, state.defaultSearchEngine)
             putBoolean(KEY_SEARCH_SUGGESTIONS_ENABLED, state.searchSuggestionsEnabled)
+            putBoolean(KEY_UI_GRADIENT_ENABLED, state.uiGradientEnabled)
+            putBoolean(KEY_UI_GRADIENT_ENABLED, state.uiGradientEnabled)
             if (state.uiGradientId == null) remove(KEY_UI_GRADIENT_ID) else putString(KEY_UI_GRADIENT_ID, state.uiGradientId)
             if (state.customPrimaryHex == null) remove(KEY_CUSTOM_PRIMARY_HEX) else putLong(KEY_CUSTOM_PRIMARY_HEX, state.customPrimaryHex)
             putBoolean(KEY_SHOW_SPEED_DIALS, state.showSpeedDialsOnHome)
@@ -1124,6 +1130,11 @@ object BrowserPreferencesStore {
                         .put("name", folder.name)
                         .put("colorHex", folder.colorHex)
                         .put("isDefault", folder.isDefault)
+                        .apply {
+                            if (!folder.parentFolderId.isNullOrBlank()) {
+                                put("parentFolderId", folder.parentFolderId)
+                            }
+                        }
                 )
             }
             putString(KEY_BOOKMARK_FOLDERS_CACHE_JSON, arr.toString())
@@ -1145,7 +1156,8 @@ object BrowserPreferencesStore {
                             id = id,
                             name = name,
                             colorHex = obj.optLong("colorHex", 0xFF10B981),
-                            isDefault = obj.optBoolean("isDefault", false)
+                            isDefault = obj.optBoolean("isDefault", false),
+                            parentFolderId = obj.optString("parentFolderId").takeIf { it.isNotBlank() }
                         )
                     )
                 }

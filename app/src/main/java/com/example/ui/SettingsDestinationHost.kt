@@ -74,6 +74,8 @@ internal fun SettingsDestinationHost(
         onOpenDownloads = viewModel::openDownloadScreen,
         onClearCompletedDownloads = viewModel::clearCompletedDownloads,
         onClearAllDownloads = viewModel::clearAllDownloads,
+        onToggleUiGradient = viewModel::setUiGradientEnabled,
+        onToggleUiGradient = viewModel::setUiGradientEnabled,
         onSelectUiGradient = viewModel::setUiGradient,
         onSelectNormalColor = viewModel::setSingleAppColor,
         onResetColor = viewModel::resetAppColor,

@@ -1286,13 +1286,28 @@ class BrowserViewModel(
     }
     fun selectBookmarkFolder(folderId: String) = _uiState.update { it.copy(selectedBookmarkFolderId = folderId) }
 
-    fun createBookmarkFolder(name: String, colorHex: Long) {
+    fun createBookmarkFolder(
+        name: String,
+        colorHex: Long,
+        parentFolderId: String? = null,
+        selectAfterCreate: Boolean = true
+    ) {
         if (name.isBlank()) return
-        val newFolder = BookmarkFolder("folder-${UUID.randomUUID().toString().take(8)}", name.trim(), colorHex)
+        val normalizedParent = parentFolderId?.takeIf { it.isNotBlank() && it != "folder-all" }
+        val newFolder = BookmarkFolder(
+            id = "folder-${UUID.randomUUID().toString().take(8)}",
+            name = name.trim(),
+            colorHex = colorHex,
+            isDefault = false,
+            parentFolderId = normalizedParent
+        )
         var updatedFolders: List<BookmarkFolder> = emptyList()
         _uiState.update { state ->
             updatedFolders = state.bookmarkFolders + newFolder
-            state.copy(bookmarkFolders = updatedFolders, selectedBookmarkFolderId = newFolder.id)
+            state.copy(
+                bookmarkFolders = updatedFolders,
+                selectedBookmarkFolderId = if (selectAfterCreate) newFolder.id else state.selectedBookmarkFolderId
+            )
         }
         BrowserPreferencesStore.saveBookmarkFoldersCache(updatedFolders, sync = false)
         viewModelScope.launch(Dispatchers.IO) {
@@ -1300,6 +1315,74 @@ class BrowserViewModel(
                 BookmarkRepository(BrowsonDatabase.getInstance(it).bookmarkDao())
             }
             repo?.saveFolder(newFolder)
+        }
+    }
+
+    fun renameBookmarkFolder(folderId: String, newName: String, newColorHex: Long) {
+        val cleanName = newName.trim()
+        if (cleanName.isBlank() || folderId == "folder-all") return
+        var updatedFolders: List<BookmarkFolder> = emptyList()
+        var updatedBookmarks: List<BookmarkItem> = emptyList()
+        var updatedHomeFolders: List<HomeIconFolder> = emptyList()
+        _uiState.update { state ->
+            if (state.bookmarkFolders.none { it.id == folderId }) return@update state
+            updatedFolders = state.bookmarkFolders.map { folder ->
+                if (folder.id == folderId) folder.copy(name = cleanName, colorHex = newColorHex) else folder
+            }
+            updatedBookmarks = state.bookmarks.map { bm ->
+                if (bm.folderId == folderId) bm.copy(folderName = cleanName) else bm
+            }
+            updatedHomeFolders = syncHomeBookmarkFoldersForFolderIds(
+                existingFolders = state.homeBookmarkFolders,
+                bookmarkFolders = updatedFolders,
+                bookmarks = updatedBookmarks,
+                affectedFolderIds = setOf(folderId)
+            )
+            state.copy(
+                bookmarkFolders = updatedFolders,
+                bookmarks = updatedBookmarks,
+                homeBookmarkFolders = updatedHomeFolders
+            )
+        }
+        if (updatedFolders.isNotEmpty()) {
+            BrowserPreferencesStore.saveBookmarkFoldersCache(updatedFolders, sync = false)
+            BrowserPreferencesStore.saveBookmarksCache(updatedBookmarks, sync = false)
+            BrowserPreferencesStore.saveHomeBookmarkFolders(updatedHomeFolders)
+            viewModelScope.launch(Dispatchers.IO) {
+                bookmarkRepository?.renameFolder(folderId, cleanName, newColorHex)
+            }
+        }
+    }
+
+    fun moveBookmarkFolder(folderId: String, newParentFolderId: String?) {
+        if (folderId.isBlank() || folderId == "folder-all" || folderId == "folder-mobile") return
+        val normalizedTarget = newParentFolderId?.takeIf { it.isNotBlank() && it != "folder-all" }
+        var updatedFolders: List<BookmarkFolder> = emptyList()
+        var didMove = false
+        _uiState.update { state ->
+            val targetExists = normalizedTarget == null || state.bookmarkFolders.any { it.id == normalizedTarget }
+            if (!targetExists || normalizedTarget == folderId) return@update state
+            // Guard against moving a folder inside one of its own descendants
+            if (normalizedTarget != null) {
+                val parentMap = state.bookmarkFolders.associate { it.id to it.parentFolderId }
+                var cursor: String? = normalizedTarget
+                val visited = mutableSetOf<String>()
+                while (cursor != null && visited.add(cursor)) {
+                    if (cursor == folderId) return@update state
+                    cursor = parentMap[cursor]
+                }
+            }
+            didMove = true
+            updatedFolders = state.bookmarkFolders.map { folder ->
+                if (folder.id == folderId) folder.copy(parentFolderId = normalizedTarget) else folder
+            }
+            state.copy(bookmarkFolders = updatedFolders)
+        }
+        if (didMove && updatedFolders.isNotEmpty()) {
+            BrowserPreferencesStore.saveBookmarkFoldersCache(updatedFolders, sync = false)
+            viewModelScope.launch(Dispatchers.IO) {
+                bookmarkRepository?.moveFolder(folderId, normalizedTarget)
+            }
         }
     }
 
@@ -1321,7 +1404,11 @@ class BrowserViewModel(
             fallbackId = fallback?.id ?: "folder-mobile"
             fallbackName = fallback?.name ?: "Mobile Bookmarks"
             val effectiveDeleteIds = deletableIds - fallbackId
-            updatedFolders = state.bookmarkFolders.filterNot { it.id in effectiveDeleteIds }
+            updatedFolders = state.bookmarkFolders
+                .filterNot { it.id in effectiveDeleteIds }
+                .map { folder ->
+                    if (folder.parentFolderId in effectiveDeleteIds) folder.copy(parentFolderId = null) else folder
+                }
             updatedBookmarks = state.bookmarks.map {
                 if (it.folderId in effectiveDeleteIds) it.copy(folderId = fallbackId, folderName = fallbackName) else it
             }
@@ -4675,8 +4762,27 @@ class BrowserViewModel(
         persistSettings()
     }
 
+    fun setUiGradientEnabled(enabled: Boolean) {
+        _uiState.update { state ->
+            state.copy(
+                uiGradientEnabled = enabled,
+                uiGradientId = if (enabled) {
+                    state.uiGradientId ?: com.example.ui.theme.UiGradientPresets.first().id
+                } else {
+                    state.uiGradientId
+                }
+            )
+        }
+        persistSettings()
+    }
+
     fun setUiGradient(gradientId: String?) {
-        _uiState.update { it.copy(uiGradientId = gradientId) }
+        _uiState.update {
+            it.copy(
+                uiGradientEnabled = gradientId != null,
+                uiGradientId = gradientId ?: it.uiGradientId
+            )
+        }
         persistSettings()
     }
 
@@ -6112,6 +6218,8 @@ class BrowserViewModel(
                 searchSuggestionsEnabled = true,
                 searchSuggestions = emptyList(),
                 isLoadingSuggestions = false,
+                uiGradientEnabled = false,
+                uiGradientEnabled = false,
                 uiGradientId = null,
                 customPrimaryHex = null,
                 homeWallpaperEnabled = false,

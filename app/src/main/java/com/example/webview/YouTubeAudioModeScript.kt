@@ -117,77 +117,67 @@ object YouTubeAudioModeScript {
                         '#' + OVERLAY_ID + ' {',
                         '  position: absolute; inset: 0; top: 0; left: 0; right: 0; bottom: 0;',
                         '  z-index: 32; overflow: hidden; display: none;',
-                        '  flex-direction: column; justify-content: space-between;',
-                        '  background: linear-gradient(160deg, #18181b 0%, #09090b 100%);',
+                        '  flex-direction: column; justify-content: flex-end; align-items: center;',
+                        '  background: #000000;',
                         '  color: #ffffff; font-family: Roboto, Arial, sans-serif;',
-                        '  box-sizing: border-box; padding: 10px 12px 10px 12px;',
+                        '  box-sizing: border-box; padding: 0;',
                         '  user-select: none; -webkit-user-select: none;',
                         '}',
                         'html.browson-yt-audio-mode #' + OVERLAY_ID + ' { display: flex !important; }',
                         '#' + OVERLAY_ID + ' .browson-am-backdrop {',
-                        '  position: absolute; inset: -16px; background-size: cover; background-position: center;',
-                        '  filter: blur(18px) saturate(1.2) brightness(0.42); transform: scale(1.06);',
-                        '  pointer-events: none; will-change: auto;',
-                        '}',
-                        '#' + OVERLAY_ID + ' .browson-am-scrim {',
-                        '  position: absolute; inset: 0;',
-                        '  background: linear-gradient(180deg, rgba(0,0,0,0.45) 0%, rgba(0,0,0,0.28) 45%, rgba(0,0,0,0.82) 100%);',
+                        '  position: absolute; inset: 0; width: 100%; height: 100%;',
+                        '  overflow: hidden; background: #000000; opacity: 1; filter: none; transform: none;',
                         '  pointer-events: none;',
                         '}',
-                        '#' + OVERLAY_ID + ' .browson-am-center {',
-                        '  position: relative; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 16px;',
-                        '  min-height: 0; flex: 1 1 auto; padding: 6px 2px;',
-                        '}',
-                        '#' + OVERLAY_ID + ' .browson-am-poster-wrap {',
-                        '  flex: 0 0 46%; max-width: 210px; aspect-ratio: 16 / 9; border-radius: 10px;',
-                        '  overflow: hidden; background: #1f1f23; box-shadow: 0 10px 26px rgba(0,0,0,0.55);',
-                        '  border: 1px solid rgba(255,255,255,0.18); position: relative;',
-                        '}',
                         '#' + OVERLAY_ID + ' .browson-am-poster {',
-                        '  width: 100%; height: 100%; object-fit: cover; display: block;',
-                        '}',
-                        '#' + OVERLAY_ID + ' .browson-am-side-controls {',
-                        '  flex: 1 1 0%; min-width: 0; display: flex; align-items: center; justify-content: center;',
+                        '  width: 100%; height: 100%; object-fit: cover; object-position: center;',
+                        '  display: block; opacity: 1; filter: none; transform: none; pointer-events: none;',
                         '}',
                         '#' + OVERLAY_ID + ' .browson-am-controls {',
-                        '  position: relative; z-index: 2; flex: 0 0 auto; display: flex; flex-direction: column; padding-top: 4px;',
+                        '  position: relative; z-index: 2; flex: 0 0 auto; width: 100%;',
+                        '  box-sizing: border-box; display: flex; flex-direction: column;',
+                        '  align-items: center; justify-content: center; gap: 12px;',
+                        '  padding: 0 14px 12px 14px;',
                         '}',
                         '#' + OVERLAY_ID + ' .browson-am-seek-row {',
-                        '  display: flex; align-items: center; gap: 8px;',
+                        '  width: 100%; display: flex; align-items: center; gap: 8px;',
                         '}',
                         '#' + OVERLAY_ID + ' .browson-am-time {',
-                        '  font-size: 10px; font-weight: 600; font-variant-numeric: tabular-nums;',
-                        '  color: rgba(255,255,255,0.86); min-width: 34px;',
+                        '  font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums;',
+                        '  color: #ffffff; min-width: 34px;',
+                        '  text-shadow: 0 1px 4px rgba(0,0,0,0.92), 0 0 2px rgba(0,0,0,0.95);',
                         '}',
                         '#' + OVERLAY_ID + ' .browson-am-time-end { text-align: right; }',
                         '#' + OVERLAY_ID + ' .browson-am-range {',
                         '  flex: 1 1 auto; -webkit-appearance: none; appearance: none; height: 4px;',
-                        '  border-radius: 9999px; background: rgba(255,255,255,0.28); outline: none; margin: 0;',
-                        '  accent-color: #ff0000;',
+                        '  border-radius: 9999px; background: rgba(255,255,255,0.68); outline: none; margin: 0;',
+                        '  accent-color: #ff0000; box-shadow: 0 1px 4px rgba(0,0,0,0.65);',
                         '}',
                         '#' + OVERLAY_ID + ' .browson-am-range::-webkit-slider-thumb {',
-                        '  -webkit-appearance: none; appearance: none; width: 12px; height: 12px;',
-                        '  border-radius: 50%; background: #ff0000; border: 2px solid #ffffff; cursor: pointer;',
+                        '  -webkit-appearance: none; appearance: none; width: 14px; height: 14px;',
+                        '  border-radius: 50%; background: #ff0000; border: 2px solid #ffffff;',
+                        '  cursor: pointer; box-shadow: 0 1px 5px rgba(0,0,0,0.75);',
                         '}',
                         '#' + OVERLAY_ID + ' .browson-am-btns {',
-                        '  display: flex; align-items: center; justify-content: center; gap: 14px;',
+                        '  display: flex; align-items: center; justify-content: center; gap: 18px;',
                         '}',
                         '#' + OVERLAY_ID + ' .browson-am-icon-btn {',
                         '  display: inline-flex; align-items: center; justify-content: center;',
-                        '  width: 40px; height: 40px; border-radius: 9999px;',
-                        '  border: 1px solid rgba(255,255,255,0.22); background: rgba(255,255,255,0.14);',
+                        '  width: 44px; height: 44px; border-radius: 9999px;',
+                        '  border: 1.5px solid rgba(255,255,255,0.75); background: #111111;',
                         '  color: #ffffff; cursor: pointer; padding: 0;',
+                        '  box-shadow: 0 4px 14px rgba(0,0,0,0.55);',
                         '}',
                         '#' + OVERLAY_ID + ' .browson-am-icon-btn svg { width: 22px; height: 22px; fill: currentColor; }',
                         '#' + OVERLAY_ID + ' .browson-am-icon-btn:active { transform: scale(0.94); }',
                         '#' + OVERLAY_ID + ' .browson-am-play-btn {',
-                        '  width: 52px; height: 52px; border-radius: 9999px; border: none;',
+                        '  width: 54px; height: 54px; border-radius: 9999px; border: none;',
                         '  background: #ffffff; color: #0f0f0f; display: inline-flex;',
                         '  align-items: center; justify-content: center; cursor: pointer; padding: 0;',
-                        '  box-shadow: 0 4px 16px rgba(0,0,0,0.45);',
+                        '  box-shadow: 0 5px 18px rgba(0,0,0,0.6);',
                         '}',
                         '#' + OVERLAY_ID + ' .browson-am-play-btn:active { transform: scale(0.94); }',
-                        '#' + OVERLAY_ID + ' .browson-am-play-btn svg { width: 26px; height: 26px; fill: currentColor; }'
+                        '#' + OVERLAY_ID + ' .browson-am-play-btn svg { width: 28px; height: 28px; fill: currentColor; }'
                     ].join('\n');
                     (document.head || document.documentElement).appendChild(styleEl);
                 }
@@ -537,7 +527,7 @@ object YouTubeAudioModeScript {
 
                 function collectAudioMeta() {
                     var vidId = extractVideoId();
-                    var poster = vidId ? ('https://i.ytimg.com/vi/' + vidId + '/hqdefault.jpg') : '';
+                    var poster = vidId ? ('https://i.ytimg.com/vi/' + vidId + '/maxresdefault.jpg') : '';
                     var ms = (navigator && navigator.mediaSession && navigator.mediaSession.metadata)
                         ? navigator.mediaSession.metadata : null;
                     if (!poster && ms && ms.artwork && ms.artwork.length) {
@@ -795,11 +785,32 @@ object YouTubeAudioModeScript {
 
                         var backdrop = document.createElement('div');
                         backdrop.className = 'browson-am-backdrop';
+                        var posterImg = document.createElement('img');
+                        posterImg.className = 'browson-am-poster';
+                        posterImg.alt = 'Video thumbnail';
+                        posterImg.addEventListener('error', function() {
+                            var curSrc = posterImg.getAttribute('src') || '';
+                            var vId = extractVideoId();
+                            if (!vId) return;
+                            if (curSrc.indexOf('maxresdefault.jpg') !== -1) {
+                                posterImg.setAttribute('src', 'https://i.ytimg.com/vi/' + vId + '/sddefault.jpg');
+                            } else if (curSrc.indexOf('sddefault.jpg') !== -1) {
+                                posterImg.setAttribute('src', 'https://i.ytimg.com/vi/' + vId + '/hqdefault.jpg');
+                            }
+                        });
+                        posterImg.addEventListener('load', function() {
+                            var curSrc = posterImg.getAttribute('src') || '';
+                            var vId = extractVideoId();
+                            if (!vId) return;
+                            // YouTube returns a 120x90 gray placeholder when maxresdefault/sddefault is missing
+                            if ((posterImg.naturalWidth || 0) <= 120 && curSrc.indexOf('maxresdefault.jpg') !== -1) {
+                                posterImg.setAttribute('src', 'https://i.ytimg.com/vi/' + vId + '/sddefault.jpg');
+                            } else if ((posterImg.naturalWidth || 0) <= 120 && curSrc.indexOf('sddefault.jpg') !== -1) {
+                                posterImg.setAttribute('src', 'https://i.ytimg.com/vi/' + vId + '/hqdefault.jpg');
+                            }
+                        });
+                        backdrop.appendChild(posterImg);
                         overlay.appendChild(backdrop);
-
-                        var scrim = document.createElement('div');
-                        scrim.className = 'browson-am-scrim';
-                        overlay.appendChild(scrim);
 
                         function findNativePlayerNavBtn(selectors) {
                             for (var i = 0; i < selectors.length; i++) {
@@ -878,19 +889,8 @@ object YouTubeAudioModeScript {
                         }
                         window.__browsonTriggerNextTrack = triggerNextTrack;
 
-                        var center = document.createElement('div');
-                        center.className = 'browson-am-center';
-
-                        var posterWrap = document.createElement('div');
-                        posterWrap.className = 'browson-am-poster-wrap';
-                        var posterImg = document.createElement('img');
-                        posterImg.className = 'browson-am-poster';
-                        posterImg.alt = 'Video thumbnail';
-                        posterWrap.appendChild(posterImg);
-                        center.appendChild(posterWrap);
-
-                        var sideControls = document.createElement('div');
-                        sideControls.className = 'browson-am-side-controls';
+                        var controls = document.createElement('div');
+                        controls.className = 'browson-am-controls';
 
                         var btnsRow = document.createElement('div');
                         btnsRow.className = 'browson-am-btns';
@@ -935,12 +935,7 @@ object YouTubeAudioModeScript {
                         btnsRow.appendChild(prevBtn);
                         btnsRow.appendChild(playBtn);
                         btnsRow.appendChild(nextBtn);
-                        sideControls.appendChild(btnsRow);
-                        center.appendChild(sideControls);
-                        overlay.appendChild(center);
-
-                        var controls = document.createElement('div');
-                        controls.className = 'browson-am-controls';
+                        controls.appendChild(btnsRow);
 
                         var seekRow = document.createElement('div');
                         seekRow.className = 'browson-am-seek-row';
@@ -1002,15 +997,8 @@ object YouTubeAudioModeScript {
                         lastMetaSignature = metaKey;
                         var meta = collectAudioMeta();
                         var imgNode = overlay.querySelector('.browson-am-poster');
-                        var bgNode = overlay.querySelector('.browson-am-backdrop');
-                        if (meta.poster) {
-                            if (imgNode && imgNode.getAttribute('src') !== meta.poster) {
-                                imgNode.setAttribute('src', meta.poster);
-                            }
-                            if (bgNode && bgNode.dataset.posterUrl !== meta.poster) {
-                                bgNode.dataset.posterUrl = meta.poster;
-                                bgNode.style.backgroundImage = 'url("' + meta.poster + '")';
-                            }
+                        if (meta.poster && imgNode && imgNode.getAttribute('src') !== meta.poster) {
+                            imgNode.setAttribute('src', meta.poster);
                         }
                     }
                     syncOverlayPlayback(overlay);

@@ -214,6 +214,8 @@ data class BrowserUiState(
     val searchSuggestions: List<String> = emptyList(),
     val recentSearches: List<String> = emptyList(),
     val isLoadingSuggestions: Boolean = false,
+    val uiGradientEnabled: Boolean = false,
+    val uiGradientEnabled: Boolean = false,
     val uiGradientId: String? = null,
     val customPrimaryHex: Long? = null,
     val showSpeedDialsOnHome: Boolean = true,

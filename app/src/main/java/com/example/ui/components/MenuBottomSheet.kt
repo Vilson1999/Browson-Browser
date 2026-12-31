@@ -298,9 +298,11 @@ fun MenuBottomSheet(
                 )
         )
         val sheetShape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+        val gradientMenuBrush = appTheme.uiGradientMenuBrush
+        val useTransparentSurface = appTheme.allowBlur || gradientMenuBrush != null
         Surface(
             shape = sheetShape,
-            color = if (appTheme.allowBlur) Color.Transparent else containerColor,
+            color = if (useTransparentSurface) Color.Transparent else containerColor,
             tonalElevation = 0.dp,
             shadowElevation = 4.dp,
             modifier = Modifier
@@ -313,12 +315,26 @@ fun MenuBottomSheet(
         ) {
             Box(modifier = Modifier.fillMaxWidth()) {
                 if (appTheme.allowBlur) {
+                    val frostedMenuBrush = appTheme.uiGradientFrostedMenuBrush(enabled = true, alphaFactor = 0.84f)
                     Box(
                         modifier = Modifier
                             .matchParentSize()
                             .clip(sheetShape)
                             .browsonBackdropBlur(enabled = true, radius = 18.dp)
-                            .background(containerColor.frostedSurface(enabled = true, alphaFactor = 0.84f))
+                            .then(
+                                if (frostedMenuBrush != null) {
+                                    Modifier.background(frostedMenuBrush)
+                                } else {
+                                    Modifier.background(containerColor.frostedSurface(enabled = true, alphaFactor = 0.84f))
+                                }
+                            )
+                    )
+                } else if (gradientMenuBrush != null) {
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .clip(sheetShape)
+                            .background(gradientMenuBrush)
                     )
                 }
                 if (isIncognito || appTheme.isIncognito) {

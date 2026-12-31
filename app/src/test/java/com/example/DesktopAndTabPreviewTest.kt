@@ -997,9 +997,7 @@ class DesktopAndTabPreviewTest {
                         onThemeModeChange = {},
                         onToggleAmoledMode = {},
                         onSelectNormalColor = {},
-                        onResetColor = {},
-                        onToggleSiteThemeColorBar = {},
-                        onToggleForceDarkWeb = {}
+                        onResetColor = {}
                     )
                 }
             }

@@ -112,6 +112,7 @@ import com.example.ui.components.proxySettingsItems
 import com.example.ui.components.savedLoginsSettingsItems
 import com.example.ui.theme.LocalAppTheme
 import com.example.ui.theme.NormalColorPresets
+import com.example.ui.theme.UiGradientPresets
 import com.example.ui.theme.paletteForUiDesignTier
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -122,6 +123,8 @@ internal fun LazyListScope.settingsUiAndDesignSubPage(
     onToggleMaterialDesignUi: (Boolean) -> Unit,
     onUiDesignTierChange: (UiDesignTier) -> Unit = {},
     onToggleBlurUi: (Boolean) -> Unit = {},
+    onToggleUiGradient: (Boolean) -> Unit = {},
+    onSelectUiGradient: (String?) -> Unit = {},
     onToggleAnimationsEnabled: (Boolean) -> Unit,
     onToggleReduceAnimations: (Boolean) -> Unit,
     onAnimationScaleChange: (Float) -> Unit,
@@ -163,6 +166,182 @@ internal fun LazyListScope.settingsUiAndDesignSubPage(
                 iconTint = Color(0xFF0EA5E9),
                 modifier = Modifier.testTag("toggle_blur_ui")
             )
+        }
+    }
+    item {
+        val appTheme = LocalAppTheme.current
+        val gradientEnabled = uiState.uiGradientEnabled
+        val selectedGradientId = uiState.uiGradientId ?: UiGradientPresets.first().id
+        SettingsOptionCard {
+            SettingsIconToggleRow(
+                title = "Gradient UI",
+                subtitle = if (gradientEnabled) {
+                    if (appTheme.isDark) "Dark gradient on bars, menus & settings" else "Light gradient on bars, menus & settings"
+                } else {
+                    "Off — solid backgrounds on bars, menus & settings"
+                },
+                checked = gradientEnabled,
+                onCheckedChange = onToggleUiGradient,
+                icon = Icons.Filled.AutoAwesome,
+                iconTint = Color(0xFFEC4899),
+                modifier = Modifier.testTag("toggle_gradient_ui")
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .alpha(if (gradientEnabled) 1f else 0.50f)
+                    .testTag("gradient_ui_grid"),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                UiGradientPresets.chunked(5).forEach { rowPresets ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        rowPresets.forEach { preset ->
+                            val selected = gradientEnabled && selectedGradientId == preset.id
+                            val swatchColors = preset.colorsFor(appTheme.isDark)
+                            val accentColors = preset.colors
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { onSelectUiGradient(preset.id) }
+                                    .padding(vertical = 4.dp)
+                                    .testTag("gradient_preset_${preset.id}")
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(CircleShape)
+                                        .background(Brush.linearGradient(swatchColors))
+                                        .border(
+                                            width = if (selected) 2.5.dp else 1.2.dp,
+                                            brush = Brush.linearGradient(
+                                                if (selected) listOf(appTheme.onSurface, appTheme.onSurface) else accentColors
+                                            ),
+                                            shape = CircleShape
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (selected) {
+                                        val checkTint = if (appTheme.isDark) Color.White else Color(0xFF0F172A)
+                                        Icon(
+                                            imageVector = Icons.Filled.Check,
+                                            contentDescription = "Selected ${preset.name}",
+                                            tint = checkTint,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = preset.name,
+                                    fontSize = 10.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                    color = appTheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        repeat((5 - rowPresets.size).coerceAtLeast(0)) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        }
+    }
+    item {
+        val appTheme = LocalAppTheme.current
+        val gradientEnabled = uiState.uiGradientEnabled
+        val selectedGradientId = uiState.uiGradientId ?: UiGradientPresets.first().id
+        SettingsOptionCard {
+            SettingsIconToggleRow(
+                title = "Gradient UI",
+                subtitle = if (gradientEnabled) {
+                    if (appTheme.isDark) "Dark gradient on bars, menus & settings" else "Light gradient on bars, menus & settings"
+                } else {
+                    "Off — solid backgrounds on bars, menus & settings"
+                },
+                checked = gradientEnabled,
+                onCheckedChange = onToggleUiGradient,
+                icon = Icons.Filled.AutoAwesome,
+                iconTint = Color(0xFFEC4899),
+                modifier = Modifier.testTag("toggle_gradient_ui")
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .alpha(if (gradientEnabled) 1f else 0.50f)
+                    .testTag("gradient_ui_grid"),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                UiGradientPresets.chunked(5).forEach { rowPresets ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        rowPresets.forEach { preset ->
+                            val selected = gradientEnabled && selectedGradientId == preset.id
+                            val swatchColors = preset.colorsFor(appTheme.isDark)
+                            val accentColors = preset.colors
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { onSelectUiGradient(preset.id) }
+                                    .padding(vertical = 4.dp)
+                                    .testTag("gradient_preset_${preset.id}")
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(CircleShape)
+                                        .background(Brush.linearGradient(swatchColors))
+                                        .border(
+                                            width = if (selected) 2.5.dp else 1.2.dp,
+                                            brush = Brush.linearGradient(
+                                                if (selected) listOf(appTheme.onSurface, appTheme.onSurface) else accentColors
+                                            ),
+                                            shape = CircleShape
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (selected) {
+                                        val checkTint = if (appTheme.isDark) Color.White else Color(0xFF0F172A)
+                                        Icon(
+                                            imageVector = Icons.Filled.Check,
+                                            contentDescription = "Selected ${preset.name}",
+                                            tint = checkTint,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = preset.name,
+                                    fontSize = 10.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                    color = appTheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        repeat((5 - rowPresets.size).coerceAtLeast(0)) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
         }
     }
     item {
@@ -387,9 +566,6 @@ internal fun LazyListScope.settingsAppearanceSubPage(
     onToggleAmoledMode: (Boolean) -> Unit,
     onSelectNormalColor: (Long) -> Unit,
     onResetColor: () -> Unit,
-    onToggleSiteThemeColorBar: (Boolean) -> Unit,
-    onToggleShowTabPreviews: (Boolean) -> Unit = {},
-    onToggleForceDarkWeb: (Boolean) -> Unit,
     onToggleFloatingToolbar: (Boolean) -> Unit = {},
     onTogglePillAddressBar: (Boolean) -> Unit = {},
     onToggleFloatingAddressBar: (Boolean) -> Unit = {},
@@ -661,37 +837,6 @@ internal fun LazyListScope.settingsAppearanceSubPage(
                     }
                 }
             }
-        }
-    }
-    item {
-        val appTheme = LocalAppTheme.current
-        SettingsOptionCard(title = "Web Display") {
-            SettingsIconToggleRow(
-                title = "Color Topbar and Bottombar",
-                checked = uiState.siteThemeColorBarEnabled,
-                onCheckedChange = onToggleSiteThemeColorBar,
-                icon = Icons.Filled.FormatColorFill,
-                iconTint = Color(0xFF0EA5E9),
-                modifier = Modifier.testTag("toggle_site_theme_color_bar")
-            )
-            HorizontalDivider(color = appTheme.cardBorder)
-            SettingsIconToggleRow(
-                title = "Force Dark Mode on Web Pages",
-                checked = uiState.forceDarkWeb,
-                onCheckedChange = onToggleForceDarkWeb,
-                icon = Icons.Filled.DarkMode,
-                iconTint = Color(0xFF6366F1)
-            )
-            HorizontalDivider(color = appTheme.cardBorder)
-            SettingsIconToggleRow(
-                title = stringResource(R.string.settings_show_tab_preview),
-                subtitle = stringResource(R.string.settings_show_tab_preview_desc),
-                checked = uiState.showTabPreviews,
-                onCheckedChange = onToggleShowTabPreviews,
-                icon = Icons.Filled.Visibility,
-                iconTint = Color(0xFF10B981),
-                modifier = Modifier.testTag("toggle_show_tab_previews")
-            )
         }
     }
 }

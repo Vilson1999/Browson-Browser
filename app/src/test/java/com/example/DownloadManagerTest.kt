@@ -1393,4 +1393,139 @@ class DownloadManagerTest {
             File(dir, "${pausedItem.fileName}.part").delete()
         }
     }
+
+    @Test
+    fun `redirect state preserves Domain cookies and updates Sec-Fetch-Site on cross-host redirect`() {
+        val state = com.example.downloads.DownloadRedirectState(
+            initialHost = "a.example.com",
+            includeCookies = false,
+            crossHostRedirectRefererMode = com.example.downloads.CrossHostRedirectRefererMode.KEEP,
+            cookieLookup = { url -> if (url.contains("cdn.other.com")) "cdn_tok=xyz" else null },
+            allowRedirectCookies = true
+        )
+        state.recordSetCookies("a.example.com", listOf("sess=123; Domain=.example.com; Path=/"))
+        // Subdomain shares Domain=.example.com cookie even when initial URL had no cookies
+        assertEquals("sess=123", state.cookieHeaderFor("https://b.example.com/file", "b.example.com"))
+        // Redirected third-party host receives its own CookieManager cookie without leaking a.example.com cookie
+        assertEquals("cdn_tok=xyz", state.cookieHeaderFor("https://cdn.other.com/file", "cdn.other.com"))
+
+        // Explicit cookie drop disables redirect cookies completely
+        val droppedState = com.example.downloads.DownloadRedirectState(
+            initialHost = "a.example.com",
+            includeCookies = false,
+            cookieLookup = { "cdn_tok=xyz" },
+            allowRedirectCookies = false
+        )
+        droppedState.recordSetCookies("a.example.com", listOf("sess=123; Domain=.example.com"))
+        assertEquals(null, droppedState.cookieHeaderFor("https://cdn.other.com/file", "cdn.other.com"))
+
+        // Verify cross-host KEEP redirect updates Sec-Fetch-Site from same-origin to cross-site
+        val cdnSawFetchSite = java.util.concurrent.atomic.AtomicReference<String?>()
+        val cdnServer = ServerSocket(0, 4, InetAddress.getByName("localhost"))
+        val cdnPort = cdnServer.localPort
+        val redirectServer = ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"))
+        val redirectPort = redirectServer.localPort
+        val cdnThread = thread(isDaemon = true) {
+            runCatching {
+                cdnServer.accept().use { s ->
+                    val r = s.getInputStream().bufferedReader(Charsets.US_ASCII)
+                    r.readLine()
+                    while (true) {
+                        val line = r.readLine() ?: break
+                        if (line.isEmpty()) break
+                        if (line.startsWith("Sec-Fetch-Site:", ignoreCase = true)) {
+                            cdnSawFetchSite.set(line.substringAfter(':').trim())
+                        }
+                    }
+                    val out = s.getOutputStream()
+                    val body = "OK".toByteArray(Charsets.UTF_8)
+                    out.write(
+                        ("HTTP/1.1 200 OK\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n")
+                            .toByteArray(Charsets.US_ASCII)
+                    )
+                    out.write(body)
+                    out.flush()
+                }
+            }
+        }
+        val redirectThread = thread(isDaemon = true) {
+            runCatching {
+                redirectServer.accept().use { s ->
+                    val r = s.getInputStream().bufferedReader(Charsets.US_ASCII)
+                    r.readLine()
+                    while (true) {
+                        val line = r.readLine() ?: break
+                        if (line.isEmpty()) break
+                    }
+                    val out = s.getOutputStream()
+                    out.write(
+                        ("HTTP/1.1 302 Found\r\nLocation: http://localhost:$cdnPort/file\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                            .toByteArray(Charsets.US_ASCII)
+                    )
+                    out.flush()
+                }
+            }
+        }
+        try {
+            val req = BrowserDownloadManager.buildDownloadHttpRequest(
+                url = "http://127.0.0.1:$redirectPort/dl",
+                userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.0 Safari/537.36",
+                referer = "http://127.0.0.1:$redirectPort/page",
+                cookies = null,
+                headerProfile = BrowserDownloadManager.Companion.DownloadHeaderProfile(
+                    includeReferer = true,
+                    includeOrigin = false,
+                    includeCookies = false,
+                    useBrowserNavigationHeaders = true,
+                    crossHostRedirectRefererMode = com.example.downloads.CrossHostRedirectRefererMode.KEEP
+                )
+            )
+            // Desktop UA must emit desktop client hints rather than hardcoded Android/Mobile
+            assertEquals("?0", req.header("Sec-CH-UA-Mobile"))
+            assertEquals("\"Windows\"", req.header("Sec-CH-UA-Platform"))
+            assertEquals("same-origin", req.header("Sec-Fetch-Site"))
+
+            val client = okhttp3.OkHttpClient.Builder()
+                .addNetworkInterceptor(com.example.downloads.DownloadHttpCompat.redirectCookieInterceptor)
+                .build()
+            client.newCall(req).execute().use { resp ->
+                assertEquals(200, resp.code)
+                assertEquals("OK", resp.body?.string())
+            }
+            assertEquals("cross-site", cdnSawFetchSite.get())
+        } finally {
+            runCatching { redirectServer.close() }
+            runCatching { cdnServer.close() }
+            runCatching { redirectThread.join(1000L) }
+            runCatching { cdnThread.join(1000L) }
+        }
+    }
+
+    @Test
+    fun `Connection close header is emitted only for HTTP 1_1 fresh connection retries`() {
+        val h2Req = BrowserDownloadManager.buildDownloadHttpRequest(
+            url = "https://cdn.example.com/file.mp4",
+            userAgent = "TestUA",
+            referer = null,
+            cookies = null,
+            headerProfile = BrowserDownloadManager.Companion.DownloadHeaderProfile(
+                forceHttp1 = false,
+                forceNewConnection = true
+            )
+        )
+        assertEquals(null, h2Req.header("Connection"))
+
+        val h1FreshReq = BrowserDownloadManager.buildDownloadHttpRequest(
+            url = "https://cdn.example.com/file.mp4",
+            userAgent = "TestUA",
+            referer = null,
+            cookies = null,
+            headerProfile = BrowserDownloadManager.Companion.DownloadHeaderProfile(
+                forceHttp1 = true,
+                forceNewConnection = true
+            )
+        )
+        assertEquals("close", h1FreshReq.header("Connection"))
+    }
 }
+

@@ -78,11 +78,29 @@ interface BookmarkDao {
         targetFolderName: String
     )
 
+    @Query("UPDATE bookmark_folders SET name = :name, colorHex = :colorHex WHERE id = :folderId")
+    suspend fun updateFolderDetails(folderId: String, name: String, colorHex: Long)
+
+    @Query("UPDATE bookmarks SET folderName = :newFolderName WHERE folderId = :folderId")
+    suspend fun updateBookmarksFolderName(folderId: String, newFolderName: String)
+
+    @Query("UPDATE bookmark_folders SET parentFolderId = :parentFolderId WHERE id = :folderId")
+    suspend fun moveFolderToParent(folderId: String, parentFolderId: String?)
+
+    @Query("UPDATE bookmark_folders SET parentFolderId = NULL WHERE parentFolderId IN (:sourceFolderIds)")
+    suspend fun detachChildFolders(sourceFolderIds: List<String>)
+
     @Query("DELETE FROM bookmark_folders WHERE id = :folderId AND id NOT IN ('folder-all', 'folder-mobile')")
     suspend fun deleteCustomFolder(folderId: String)
 
     @Query("DELETE FROM bookmark_folders WHERE id IN (:folderIds) AND id NOT IN ('folder-all', 'folder-mobile')")
     suspend fun deleteFoldersByIds(folderIds: List<String>)
+
+    @Transaction
+    suspend fun renameFolderAndBookmarks(folderId: String, newName: String, newColorHex: Long) {
+        updateFolderDetails(folderId, newName, newColorHex)
+        updateBookmarksFolderName(folderId, newName)
+    }
 
     @Transaction
     suspend fun deleteFolderAndMoveBookmarks(
@@ -102,6 +120,7 @@ interface BookmarkDao {
         val deletable = folderIds.filter { it != "folder-all" && it != "folder-mobile" && it != fallbackFolderId }.distinct()
         if (deletable.isEmpty()) return
         reassignFoldersBookmarks(deletable, fallbackFolderId, fallbackFolderName)
+        detachChildFolders(deletable)
         deleteFoldersByIds(deletable)
     }
 }

@@ -269,14 +269,14 @@ class BrowserSuggestionsAndDownloadFolderTest {
                             id = "b1",
                             title = "Medium",
                             url = "https://medium.com",
-                            folderId = "folder-reading",
+                            folderId = "folder-mobile",
                             folderName = "Reading List"
                         ),
                         BookmarkItem(
                             id = "b2",
                             title = "Weather",
                             url = "https://weather.com",
-                            folderId = "folder-fav",
+                            folderId = "folder-mobile",
                             folderName = "Favorites"
                         )
                     ),
@@ -284,7 +284,7 @@ class BrowserSuggestionsAndDownloadFolderTest {
                         BookmarkFolder("folder-all", "All Bookmarks", isDefault = true),
                         BookmarkFolder("folder-mobile", "Mobile Bookmarks", isDefault = true)
                     ),
-                    selectedFolderId = "folder-all",
+                    selectedFolderId = "folder-mobile",
                     onSelectFolder = {},
                     onCreateFolder = { _, _ -> },
                     onDeleteFolder = {},
@@ -303,9 +303,10 @@ class BrowserSuggestionsAndDownloadFolderTest {
         }
         composeRule.waitForIdle()
 
-        // Sub-header "All Bookmarks" + "Select" row removed ("All Bookmarks" exists only in top folder chip)
+        // No pill folder strip or "All Bookmarks" row anywhere
         composeRule.onNodeWithText("Select").assertDoesNotExist()
-        composeRule.onAllNodesWithText("All Bookmarks", useUnmergedTree = true).assertCountEquals(1)
+        composeRule.onAllNodesWithText("All Bookmarks", useUnmergedTree = true).assertCountEquals(0)
+        composeRule.onNodeWithTag("folder_chip_folder-mobile").assertDoesNotExist()
 
         // Poster removed; website icon badge shown
         composeRule.onNodeWithContentDescription("Medium Poster").assertDoesNotExist()
@@ -457,11 +458,11 @@ class BrowserSuggestionsAndDownloadFolderTest {
         composeRule.onNodeWithTag("bookmark_select_folders_menu_item").performClick()
         composeRule.waitForIdle()
 
-        // Clicking anchor folders must not select them; clicking deletable folders selects both
-        composeRule.onNodeWithTag("folder_chip_folder-all").performClick()
-        composeRule.onNodeWithTag("folder_chip_folder-mobile").performClick()
-        composeRule.onNodeWithTag("folder_chip_folder-favorites").performClick()
-        composeRule.onNodeWithTag("folder_chip_folder-custom").performClick()
+        // Clicking anchor folder must not select it; clicking deletable folders selects both
+        composeRule.onNodeWithTag("bookmark_folder_row_folder-all").assertDoesNotExist()
+        composeRule.onNodeWithTag("bookmark_folder_row_folder-mobile").performClick()
+        composeRule.onNodeWithTag("bookmark_folder_row_folder-favorites").performClick()
+        composeRule.onNodeWithTag("bookmark_folder_row_folder-custom").performClick()
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("bookmark_delete_selected_folders").performClick()
@@ -470,6 +471,65 @@ class BrowserSuggestionsAndDownloadFolderTest {
         composeRule.waitForIdle()
 
         assertEquals(setOf("folder-favorites", "folder-custom"), deletedFolders)
+    }
+
+    @Test
+    fun `bookmark root hides all bookmarks shows folder tree and 3 dot menu on every folder`() {
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.LIGHT) {
+                BookmarkScreen(
+                    bookmarks = listOf(
+                        BookmarkItem("b1", "Hidden Root Item", "https://example.com", folderId = "folder-mobile", folderName = "Mobile Bookmarks"),
+                        BookmarkItem("b2", "Nested Item", "https://kotlinlang.org", folderId = "folder-child", folderName = "Kotlin")
+                    ),
+                    folders = listOf(
+                        BookmarkFolder("folder-all", "All Bookmarks", isDefault = true),
+                        BookmarkFolder("folder-mobile", "Mobile Bookmarks", isDefault = true),
+                        BookmarkFolder("folder-dev", "Dev", isDefault = false),
+                        BookmarkFolder("folder-child", "Kotlin", isDefault = false, parentFolderId = "folder-dev")
+                    ),
+                    selectedFolderId = "folder-all",
+                    onSelectFolder = {},
+                    onCreateFolder = { _, _ -> },
+                    onDeleteFolder = {},
+                    onNavigateToUrl = { _, _ -> },
+                    onDeleteBookmarks = {},
+                    onAddToSpeedDial = { true },
+                    onAddBookmark = { _, _, _, _ -> },
+                    onEditBookmark = {},
+                    onMoveBookmark = { _, _, _ -> },
+                    onImportBookmarks = { _, _, _ -> 0 },
+                    onExportJson = { "[]" },
+                    onExportHtml = { "<HTML></HTML>" },
+                    onClose = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Root does not show All Bookmarks, pill chips, or flat bookmark list
+        composeRule.onAllNodesWithText("All Bookmarks", useUnmergedTree = true).assertCountEquals(0)
+        composeRule.onNodeWithTag("folder_chip_folder-mobile").assertDoesNotExist()
+        composeRule.onNodeWithTag("bookmark_item_b1").assertDoesNotExist()
+        composeRule.onNodeWithTag("bookmark_item_b2").assertDoesNotExist()
+
+        // Every top-level folder row has a 3-dot menu
+        composeRule.onNodeWithTag("bookmark_folder_menu_folder-mobile").assertIsDisplayed()
+        composeRule.onNodeWithTag("bookmark_folder_menu_folder-dev").assertIsDisplayed()
+
+        // Child folder starts collapsed, expands via tree chevron, and shows its own 3-dot menu
+        composeRule.onNodeWithTag("bookmark_folder_row_folder-child").assertDoesNotExist()
+        composeRule.onNodeWithTag("bookmark_folder_toggle_folder-dev").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("bookmark_folder_row_folder-child").assertIsDisplayed()
+        composeRule.onNodeWithTag("bookmark_folder_menu_folder-child").assertIsDisplayed()
+
+        // Open 3-dot menu on Mobile Bookmarks (anchor) — shows New Subfolder and Rename, hides Delete
+        composeRule.onNodeWithTag("bookmark_folder_menu_folder-mobile").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("New Subfolder").assertIsDisplayed()
+        composeRule.onNodeWithText("Rename Folder").assertIsDisplayed()
+        composeRule.onNodeWithText("Delete").assertDoesNotExist()
     }
 
     @Test
@@ -497,5 +557,30 @@ class BrowserSuggestionsAndDownloadFolderTest {
         val siteB = viewModel.uiState.value.bookmarks.first { it.title == "Site B" }
         assertEquals("folder-mobile", siteA.folderId)
         assertEquals("folder-mobile", siteB.folderId)
+    }
+
+    @Test
+    fun `viewmodel folder hierarchy supports subfolder rename move cycle guard and detach on delete`() {
+        val viewModel = BrowserViewModel()
+        viewModel.createBookmarkFolder("Parent", 0xFF10B981)
+        val parentId = viewModel.uiState.value.selectedBookmarkFolderId
+
+        viewModel.createBookmarkFolder("Child", 0xFF3B82F6, parentFolderId = parentId, selectAfterCreate = false)
+        val child = viewModel.uiState.value.bookmarkFolders.first { it.name == "Child" }
+        assertEquals(parentId, child.parentFolderId)
+
+        // Rename updates folder and keeps hierarchy
+        viewModel.renameBookmarkFolder(child.id, "Child Renamed", 0xFF8B5CF6)
+        assertEquals("Child Renamed", viewModel.uiState.value.bookmarkFolders.first { it.id == child.id }.name)
+
+        // Cycle protection: moving parent inside its own child must be ignored
+        viewModel.moveBookmarkFolder(parentId, child.id)
+        assertNull(viewModel.uiState.value.bookmarkFolders.first { it.id == parentId }.parentFolderId)
+
+        // Deleting parent detaches child to root instead of losing it
+        viewModel.deleteBookmarkFolders(setOf(parentId))
+        val detachedChild = viewModel.uiState.value.bookmarkFolders.firstOrNull { it.id == child.id }
+        assertNotNull(detachedChild)
+        assertNull(detachedChild?.parentFolderId)
     }
 }

@@ -40,7 +40,6 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.ui.components.AppNotificationBus
 import com.example.ui.components.ClearDataCategoryList
-import com.example.ui.components.ClearDataLegendRow
 import com.example.ui.components.accentColor
 import com.example.ui.components.buttonColor
 import com.example.ui.components.highestRisk
@@ -116,10 +115,6 @@ private fun ManualClearDataCard(
                     )
                 }
             }
-
-            ClearDataLegendRow(
-                modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 10.dp)
-            )
 
             Column(modifier = Modifier.padding(horizontal = 10.dp)) {
                 ClearDataCategoryList(
@@ -234,10 +229,6 @@ private fun ClearOnExitCard(
                     )
                 }
             }
-
-            ClearDataLegendRow(
-                modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 10.dp)
-            )
 
             Column(modifier = Modifier.padding(horizontal = 10.dp)) {
                 ClearDataCategoryList(

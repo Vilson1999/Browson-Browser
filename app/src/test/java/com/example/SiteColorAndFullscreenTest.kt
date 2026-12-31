@@ -132,7 +132,7 @@ class SiteColorAndFullscreenTest {
             BrowsonTheme(themeMode = ThemeMode.LIGHT) {
                 SettingsScreen(
                     uiState = BrowserUiState(siteThemeColorBarEnabled = toggledState),
-                    initialSubPage = SettingsMenuPage.APPEARANCE,
+                    initialSubPage = SettingsMenuPage.HOME_SCREEN,
                     onBack = {},
                     onThemeModeChange = {},
                     onToggleMaterialDesignUi = {},

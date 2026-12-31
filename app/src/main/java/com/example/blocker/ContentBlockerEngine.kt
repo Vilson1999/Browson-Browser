@@ -1098,12 +1098,9 @@ object ContentBlockerEngine {
         if (reqHost.isBlank() || isUnsafeHostAllowedForSession(reqHost)) return null
 
         val payload = AdultContentBlocker.parseMetadataProbeResult(rawJsResult) ?: return null
-        val matched = AdultContentBlocker.inspectPageMetadata(
+        val matched = AdultContentBlocker.inspectPageContent(
             url = targetUrl,
-            title = payload.title,
-            ratingMeta = payload.rating,
-            keywordsMeta = payload.keywords,
-            descriptionMeta = payload.description
+            payload = payload
         ) ?: return null
 
         val fullRule = "adult:$matched"
@@ -1122,10 +1119,22 @@ object ContentBlockerEngine {
         val safeRule = decision.matchedRule.replace("<", "").replace(">", "")
         val isAdult = safeRule.startsWith("adult:")
         val title = if (isAdult) "Adult Content Warning" else "Privacy &amp; Security Warning"
-        val bodyText = if (isAdult) {
-            "Browson blocked <strong>$safeHost</strong> because it contains adult or explicit content ($safeRule)."
-        } else {
-            "Browson blocked <strong>$safeHost</strong> because of a privacy or security issue ($safeRule)."
+        val adultDetail = safeRule.removePrefix("adult:")
+        val bodyText = when {
+            isAdult && adultDetail.startsWith("page-text:") -> {
+                val term = adultDetail.removePrefix("page-text:")
+                "Browson detected explicit text or content (<strong>$term</strong>) on <strong>$safeHost</strong>."
+            }
+            isAdult && adultDetail.startsWith("age-gate:") -> {
+                val term = adultDetail.removePrefix("age-gate:")
+                "Browson detected an adult age warning and explicit content (<strong>$term</strong>) on <strong>$safeHost</strong>."
+            }
+            isAdult -> {
+                "Browson blocked <strong>$safeHost</strong> because it contains adult or explicit content ($safeRule)."
+            }
+            else -> {
+                "Browson blocked <strong>$safeHost</strong> because of a privacy or security issue ($safeRule)."
+            }
         }
         val html = """
             <!doctype html>

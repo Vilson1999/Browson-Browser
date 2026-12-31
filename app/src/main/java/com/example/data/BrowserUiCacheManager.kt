@@ -98,6 +98,8 @@ object BrowserUiCacheManager {
         h = 31 * h + state.addressBarPosition.hashCode()
         h = 31 * h + state.narrowBarsEnabled.hashCode()
         h = 31 * h + (state.customPrimaryHex?.hashCode() ?: 0)
+        h = 31 * h + state.uiGradientEnabled.hashCode()
+        h = 31 * h + state.uiGradientEnabled.hashCode()
         h = 31 * h + (state.uiGradientId?.hashCode() ?: 0)
         h = 31 * h + state.homeWallpaperEnabled.hashCode()
         h = 31 * h + (state.selectedHomeWallpaperId?.hashCode() ?: 0)
@@ -209,6 +211,8 @@ object BrowserUiCacheManager {
                 ),
                 narrowBarsEnabled = obj.optBoolean("narrowBarsEnabled", base.narrowBarsEnabled),
                 customPrimaryHex = customPrimaryHex,
+                uiGradientEnabled = obj.optBoolean("uiGradientEnabled", base.uiGradientEnabled),
+                uiGradientEnabled = obj.optBoolean("uiGradientEnabled", base.uiGradientEnabled),
                 uiGradientId = uiGradientId,
                 homeWallpaperEnabled = obj.optBoolean("homeWallpaperEnabled", base.homeWallpaperEnabled),
                 selectedHomeWallpaperId = selectedWallpaperId,
@@ -559,6 +563,8 @@ object BrowserUiCacheManager {
             .put("floatingAddressBarEnabled", state.floatingAddressBarEnabled)
             .put("addressBarPosition", state.addressBarPosition.name)
             .put("narrowBarsEnabled", state.narrowBarsEnabled)
+            .put("uiGradientEnabled", state.uiGradientEnabled)
+            .put("uiGradientEnabled", state.uiGradientEnabled)
             .apply {
                 if (state.customPrimaryHex != null) put("customPrimaryHex", state.customPrimaryHex)
                 if (state.uiGradientId != null) put("uiGradientId", state.uiGradientId)
@@ -684,6 +690,11 @@ object BrowserUiCacheManager {
                     .put("name", folder.name)
                     .put("colorHex", folder.colorHex)
                     .put("isDefault", folder.isDefault)
+                    .apply {
+                        if (!folder.parentFolderId.isNullOrBlank()) {
+                            put("parentFolderId", folder.parentFolderId)
+                        }
+                    }
             )
         }
         return arr
@@ -702,7 +713,8 @@ object BrowserUiCacheManager {
                         id = id,
                         name = name,
                         colorHex = obj.optLong("colorHex", 0xFF10B981),
-                        isDefault = obj.optBoolean("isDefault", false)
+                        isDefault = obj.optBoolean("isDefault", false),
+                        parentFolderId = obj.optString("parentFolderId").takeIf { it.isNotBlank() }
                     )
                 )
             }

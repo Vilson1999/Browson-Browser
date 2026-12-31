@@ -158,7 +158,23 @@ internal fun BrowserSecurityBlockedOverlay(
     val blockedHostLabel = decision.matchedHost.ifBlank { extractDomain(unsafeUrl) }
     val warningDescription = when {
         isAdultBlocked -> {
-            "$blockedHostLabel was blocked because it contains or promotes adult, pornographic, or sexually explicit content."
+            val detail = decision.matchedRule.removePrefix("adult:")
+            when {
+                detail.startsWith("page-text:") -> {
+                    val term = detail.removePrefix("page-text:")
+                    "$blockedHostLabel contains explicit adult text or content (\"$term\"). Proceed only if you intend to view mature material."
+                }
+                detail.startsWith("age-gate:") -> {
+                    val term = detail.removePrefix("age-gate:")
+                    "$blockedHostLabel shows an adult age warning with explicit content (\"$term\"). Proceed only if you intend to view mature material."
+                }
+                detail == "meta-rating" || detail == "meta-rta" -> {
+                    "$blockedHostLabel declares itself as adult or 18+ rated content."
+                }
+                else -> {
+                    "$blockedHostLabel was blocked because it contains or promotes adult, pornographic, or sexually explicit content."
+                }
+            }
         }
         decision.matchedRule.startsWith("app-security:") -> {
             AppSecurityGuard.inspectWebsite(unsafeUrl)?.description

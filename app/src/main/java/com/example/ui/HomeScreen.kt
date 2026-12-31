@@ -91,6 +91,8 @@ import com.example.model.buildHomeGridEntries
 import com.example.model.buildUniqueRecentSiteItems
 import com.example.ui.components.BookmarkSection
 import com.example.ui.components.BouncyDropdownMenuItem
+import com.example.ui.components.BrowsonDropdownMenu
+import com.example.ui.components.BrowsonDropdownMenu
 import com.example.ui.components.BouncyIconButton
 import com.example.ui.components.DragHoverZone
 import com.example.ui.components.FaviconImage
@@ -1285,11 +1287,9 @@ private fun RecentWebsiteIconItem(
                 }
 
                 if (hasContextMenu) {
-                    DropdownMenu(
+                    BrowsonDropdownMenu(
                         expanded = showContextMenu,
                         onDismissRequest = { showContextMenu = false },
-                        containerColor = appTheme.surface.frostedSurface(appTheme.allowBlur, 0.86f),
-                        border = if (appTheme.allowBlur) BorderStroke(1.dp, appTheme.cardBorder) else null,
                         modifier = HomeContextMenuModifier.testTag("recent_context_menu")
                     ) {
                         if (onAddToSpeedDial != null) {

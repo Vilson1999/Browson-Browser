@@ -19,7 +19,7 @@ import java.util.concurrent.atomic.AtomicReference
 object AdultContentBlocker {
     const val ASSET_DIAMOND_ADULT = "diamond_filters/diamond_adult.gzbin"
 
-    private val ADULT_TLDS = setOf("xxx", "porn", "sex", "adult", "erotic")
+    private val ADULT_TLDS = setOf("xxx", "porn", "porno", "sex", "adult", "erotic")
 
     private val SAFE_ALLOWLIST_DOMAINS = setOf(
         "google.com", "google.co.in", "google.co.uk", "google.ca", "google.de", "google.fr",
@@ -52,15 +52,18 @@ object AdultContentBlocker {
     private val SAFE_SUBSTRING_GUARDS = listOf(
         "sussex", "essex", "middlesex", "wessex", "sextant", "sextet", "sexton", "unisex",
         "sextuplet", "sexagesimal", "bisexuality", "asexual", "sexuality", "sexualhealth",
-        "sexeducation", "sexology", "dickens", "dickinson", "cockpit", "cocktail", "cockerel",
-        "cockatoo", "woodcock", "hancock", "babcock", "hitchcock", "peacock", "cumulus",
-        "accumulate", "circumstance", "cucumber", "succumb", "document", "documentary",
-        "analysis", "analyst", "analytical", "analog", "canal", "banal", "assassin",
-        "assessment", "assist", "passionate", "compassion", "titanic", "titans", "title",
-        "therapist", "physiotherapist", "psychotherapist", "breastcancer", "scunthorpe",
-        "penistone", "petite", "moby-dick", "spotted-dick", "harass", "compass",
-        "ambassador", "classic", "benedict", "addict", "verdict", "predict", "contradict",
-        "vindicate", "dictionary", "butternut", "butterscotch", "butterfly", "buttress", "halibut"
+        "sexual-health", "sexeducation", "sex-education", "sexology", "adultlearning",
+        "adult-learning", "adulteducation", "adult-education", "dickens", "dickinson",
+        "cockpit", "cocktail", "cockerel", "cockatoo", "woodcock", "hancock", "babcock",
+        "hitchcock", "peacock", "cumulus", "accumulate", "circumstance", "cucumber",
+        "succumb", "document", "documentary", "analysis", "analyst", "analytical", "analog",
+        "canal", "banal", "assassin", "assessment", "assist", "passionate", "compassion",
+        "titanic", "titans", "title", "therapist", "physiotherapist", "psychotherapist",
+        "breastcancer", "scunthorpe", "penistone", "petite", "moby-dick", "spotted-dick",
+        "harass", "compass", "ambassador", "classic", "benedict", "addict", "verdict",
+        "predict", "contradict", "vindicate", "dictionary", "butternut", "butterscotch",
+        "butterfly", "buttress", "halibut", "gandhi", "gandhar", "randstad", "lunduniversity",
+        "chutney", "parachute", "bachelor"
     )
 
     private val BASELINE_ADULT_DOMAINS = setOf(
@@ -179,22 +182,24 @@ object AdultContentBlocker {
 
     // Distinctive brand/mirror stems catching clones across rotated domains/TLDs
     private val ADULT_BRAND_STEMS = listOf(
-        "pornhub", "pornhubselect", "xvideos", "xnxx", "xhamster", "redtube", "youporn",
-        "spankbang", "eporner", "hqporner", "tube8", "sxyprn", "redgifs", "bunkr",
-        "chaturbate", "stripchat", "bongacams", "myfreecams", "livejasmin", "camsoda",
-        "camwhores", "brazzers", "bangbros", "realitykings", "naughtyamerica",
-        "nhentai", "hentaihaven", "hanime", "imhentai", "hentaiera", "hentairox",
-        "hentaizap", "hentaicity", "hentaifox", "hentaimama", "hentai2read", "simply-hentai",
-        "asmhentai", "watchhentai", "multporn", "allporncomic", "hdporncomics", "porncomics",
-        "xlecx", "missav", "javhd", "javmost", "javbangers", "javguru", "javtiful",
-        "javlibrary", "javdb", "javbus", "javfree", "javseen", "javmenu", "supjav",
-        "7mmtv", "hpjav", "jable", "netflav", "tktube", "motherless", "onlyfans", "fansly",
-        "fapello", "faponic", "faphouse", "fapcat", "fapdu", "fapster", "fapvid",
+        "pornhub", "pornhubselect", "pornhubdesi", "xvideos", "xnxx", "xnxxvideo", "xhamster",
+        "xhamsterdesi", "xmaster", "redtube", "youporn", "spankbang", "eporner", "hqporner",
+        "tube8", "sxyprn", "redgifs", "bunkr", "chaturbate", "stripchat", "bongacams",
+        "myfreecams", "livejasmin", "camsoda", "camwhores", "brazzers", "bangbros",
+        "realitykings", "naughtyamerica", "nhentai", "hentaihaven", "hanime", "imhentai",
+        "hentaiera", "hentairox", "hentaizap", "hentaicity", "hentaifox", "hentaimama",
+        "hentai2read", "simply-hentai", "asmhentai", "watchhentai", "multporn", "allporncomic",
+        "hdporncomics", "porncomics", "xlecx", "missav", "javhd", "javmost", "javbangers",
+        "javguru", "javtiful", "javlibrary", "javdb", "javbus", "javfree", "javseen", "javmenu",
+        "supjav", "7mmtv", "hpjav", "jable", "netflav", "tktube", "motherless", "onlyfans",
+        "fansly", "fapello", "faponic", "faphouse", "fapcat", "fapdu", "fapster", "fapvid",
         "fapnation", "f95zone", "nutaku", "rule34", "manyvids", "clips4sale",
         "adultfriendfinder", "ashleymadison", "fetlife", "imagefap", "eroprofile",
         "youjizz", "gotporn", "tnaflix", "empflix", "nuvid", "sunporno", "voyeurhit",
-        "ixxx", "desisex", "desiporn", "indianporn", "hindisex", "antarvasna",
-        "bhabhiporn", "desitales", "desipapa", "fsiblog", "kamababa", "fuckbook",
+        "ixxx", "desisex", "desiporn", "desikahani", "indianporn", "indianxxx", "hindisex",
+        "antarvasna", "bhabhiporn", "bhabhichudai", "chudai", "chodai", "desitales",
+        "desipapa", "desibf", "sexbf", "sexkahani", "kamukatha", "fsiblog", "kamababa",
+        "nangipic", "nangiphoto", "nangivideo", "fuckbook", "hdsex", "xxxtube", "pornktube",
         "thumbzilla", "spankwire", "keezmovies", "extremetube", "porntrex", "pornhat",
         "porn300", "pornone", "pornzog", "porn00", "porngo", "pornbox", "pornmd",
         "pornhd", "porntube", "pornpics", "porndig", "pornjam", "porndoe", "pornerbros",
@@ -231,13 +236,18 @@ object AdultContentBlocker {
         "femdom", "upskirt", "creepshot", "yiff", "undress", "deepnude", "topless",
         "sexyvideo", "hotsex", "gaysex", "lesbiansex", "teensex", "arabsex",
         "asiansex", "latinsex", "indiansex", "bhabhisex", "auntysex", "desixxx",
-        "sexstory", "sexstories", "stepmomporn", "stepsisporn", "teenporn", "milfporn",
-        "gayporn", "lesbianporn", "analporn", "hdporn", "vrporn", "4kporn", "freeporn",
-        "bbwporn", "ebonysex", "latinasex", "arabporn", "asianporn", "japaneseporn",
-        "koreanporn", "russianporn", "adultcam", "adultcams", "adultsite", "adultchat",
-        "adultdating", "adultgame", "adultgames", "adultvideo", "adultvideos",
-        "adultmovie", "adultmovies", "nudism", "nudeart", "nakedgirls", "nakedwomen",
-        "nakedgirl", "nakedwoman", "fap"
+        "desisex", "hindisex", "tamilsex", "telugusex", "mallusex", "malayalamsex",
+        "bengalisex", "punjabisex", "kannadasex", "marathisex", "gujaratisex",
+        "pakistanisex", "banglasex", "nepalisex", "srilankasex", "hotbhabhi",
+        "devarbhabhi", "sasurbahu", "chudai", "chodai", "chudwa", "chudwana",
+        "bhosdi", "bhosda", "lauda", "suhagrat", "sexmms", "desimms", "mmsleak",
+        "desibf", "nangilarki", "ashleel", "18plus", "sexstory", "sexstories",
+        "stepmomporn", "stepsisporn", "teenporn", "milfporn", "gayporn", "lesbianporn",
+        "analporn", "hdporn", "vrporn", "4kporn", "freeporn", "bbwporn", "ebonysex",
+        "latinasex", "arabporn", "asianporn", "japaneseporn", "koreanporn", "russianporn",
+        "adultcam", "adultcams", "adultsite", "adultchat", "adultdating", "adultgame",
+        "adultgames", "adultvideo", "adultvideos", "adultmovie", "adultmovies",
+        "nudism", "nudeart", "nakedgirls", "nakedwomen", "nakedgirl", "nakedwoman", "fap"
     )
 
     // Exact delimited tokens (e.g. `sex-tube.net`, `/tags/nude/`, `free-cock.org`)
@@ -245,7 +255,9 @@ object AdultContentBlocker {
         "sex", "sexy", "nude", "nudes", "naked", "boob", "tits", "cock", "dick",
         "cunt", "slut", "whore", "anal", "orgasm", "horny", "kinky", "erotic",
         "escort", "fetish", "hardcore", "fap", "jav", "18plus", "nsfw", "adult",
-        "porn", "xxx", "hentai"
+        "porn", "xxx", "hentai", "chudai", "chodai", "chut", "choot", "lund",
+        "lauda", "loda", "gand", "gaand", "bhosdi", "randi", "nangi", "nanga",
+        "ashleel", "suhagrat"
     )
 
     private val EXACT_EXPLICIT_PATH_TOKENS = setOf(
@@ -254,19 +266,72 @@ object AdultContentBlocker {
         "gangbang", "bdsm", "milf", "shemale", "camgirl", "sexcam", "livesex",
         "freesex", "gonewild", "realgirls", "onlyfans", "chaturbate", "stripchat",
         "xvideos", "pornhub", "xnxx", "xhamster", "rule34", "ahegao", "bukkake",
-        "squirt", "fappening", "onlyleaks", "leakednudes"
+        "squirt", "fappening", "onlyleaks", "leakednudes", "chudai", "chodai",
+        "chut", "choot", "lund", "lauda", "loda", "gand", "gaand", "bhosdi",
+        "randi", "nangi", "nanga", "ashleel", "suhagrat", "18plus"
     )
 
-    private val EXPLICIT_TITLE_META_TERMS = listOf(
-        "free porn", "porn videos", "porn movies", "xxx videos", "xxx movies",
-        "sex videos", "live sex", "live sex cams", "live cams", "webcam girls",
-        "cam girls", "cam shows", "adult videos", "adult movies", "adult chat",
-        "sex chat", "hentai videos", "hentai anime", "watch porn", "hd porn",
-        "free xxx", "porn pics", "porn gifs", "nude girls", "naked girls",
-        "onlyfans leaks", "leaked nudes", "jav online", "watch jav", "deepfake porn",
-        "undress ai", "nudify", "erotic stories", "sex stories", "fuck", "blowjob",
-        "pussy", "xvideos", "pornhub", "xhamster", "xnxx", "chaturbate", "stripchat",
-        "nsfw", "18+ only", "adults only", "explicit adult"
+    // High-weight unambiguous explicit terms (score +3; single match in title/h1 or strong body signal warns)
+    private val HIGH_WEIGHT_CONTENT_PHRASES = listOf(
+        "free porn", "porn videos", "porn movies", "porn pics", "porn gifs", "watch porn", "hd porn",
+        "free xxx", "xxx videos", "xxx movies", "xxx sex", "xxx porn", "deepfake porn",
+        "hentai videos", "hentai anime", "onlyfans leaks", "leaked nudes", "undress ai",
+        "live sex cams", "live sex", "webcam girls", "cam girls", "cam shows", "sex chat",
+        "bhabhi sex", "bhabhi chudai", "desi sex", "desi porn", "desi xxx", "indian sex",
+        "indian porn", "hindi sex", "hindi chudai", "aunty sex", "devar bhabhi", "mms leak",
+        "nangi ladki", "nangi photo", "nangi video", "sex kahani", "desi kahani",
+        "चुदाई", "चूत", "लंड", "गांड", "पोर्न", "अश्लील", "नंगी", "रंडी", "भाभी सेक्स", "सेक्स वीडियो"
+    )
+
+    private val HIGH_WEIGHT_CONTENT_TOKENS = setOf(
+        "porn", "porno", "pornography", "pornstar", "xxx", "hentai", "nsfw",
+        "chudai", "chodai", "chudwa", "chudwana", "chut", "choot", "lund", "lauda", "loda",
+        "gaand", "gand", "bhosdi", "bhosda", "randi", "ashleel", "suhagrat",
+        "blowjob", "handjob", "footjob", "deepthroat", "creampie", "cumshot", "gangbang",
+        "bukkake", "threesome", "cuckold", "doggystyle", "squirt", "squirting",
+        "milf", "gilf", "bdsm", "femdom", "camgirl", "camgirls", "sexchat", "livesex",
+        "sexcam", "onlyfans", "fansly", "chaturbate", "stripchat", "bongacams", "livejasmin",
+        "xvideos", "pornhub", "xnxx", "xhamster", "redtube", "youporn", "spankbang",
+        "brazzers", "bangbros", "fap", "fapello", "nudify", "deepnude", "fuck", "fucking",
+        "pussy", "cock", "dick", "cunt", "slut", "whore", "erotica"
+    )
+
+    // Medium-weight terms (score +2; trigger when combined with another term, age-gate, or title/h1)
+    private val MEDIUM_WEIGHT_CONTENT_PHRASES = listOf(
+        "18+ only", "adults only", "adult content", "adult site", "adult videos", "adult video",
+        "adult movies", "adult movie", "adult chat", "adult dating", "explicit adult",
+        "explicit content", "sex videos", "sex video", "sex movies", "sex movie", "sex clip",
+        "sex clips", "sex stories", "sex story", "hot sex", "sexy video", "sexy videos",
+        "free sex", "nude girls", "naked girls", "nude women", "naked women", "nude pics",
+        "nude photos", "live cams", "jav online", "watch jav", "erotic stories", "erotic video",
+        "call girl", "call girls", "escort service", "strip club", "18 plus", "over 18",
+        "सेक्स", "नंगा", "गंदी कहानी"
+    )
+
+    private val MEDIUM_WEIGHT_CONTENT_TOKENS = setOf(
+        "18+", "18plus", "nude", "nudes", "naked", "boobs", "tits", "titties",
+        "dildo", "asshole", "escort", "escorts", "striptease", "topless",
+        "nangi", "nanga", "desisex", "desixxx", "bhabhisex", "indiansex", "hindisex"
+    )
+
+    // Low-weight contextual words (score +1; NEVER trigger warning by themselves)
+    private val LOW_WEIGHT_CONTENT_TOKENS = setOf(
+        "adult", "adults", "sex", "sexy", "sexual", "mature", "explicit", "erotic",
+        "horny", "kinky", "fetish", "orgasm", "undress"
+    )
+
+    private val AGE_GATE_PHRASES = listOf(
+        "i am 18", "i am over 18", "are you 18", "are you over 18", "must be 18",
+        "18+ only", "18 years or older", "adults only", "confirm your age",
+        "verify your age", "enter site", "this site contains adult", "this website contains adult",
+        "warning: adults only", "parental warning", "rta-5042-1996-1400-1577-rta"
+    )
+
+    private val BENIGN_CONTEXT_PHRASES = listOf(
+        "sexual health", "sex education", "adult education", "adult learning",
+        "reproductive health", "breast cancer", "sexually transmitted", "addiction recovery",
+        "privacy policy", "terms of service", "university", "college", "department of health",
+        "world health organization", "medical advice", "mental health"
     )
 
     private val STRICT_NSFW_SUBREDDITS = setOf(
@@ -283,7 +348,7 @@ object AdultContentBlocker {
     fun loadedRuleCount(): Int = domainSetRef.get().size + ADULT_TLDS.size + ADULT_BRAND_STEMS.size
 
     fun loadBundledAsset(context: Context): Int {
-        val merged = HashSet<String>(BASELINE_ADULT_DOMAINS.size + 1024)
+        val merged = HashSet<String>(BASELINE_ADULT_DOMAINS.size + 60_000)
         merged.addAll(BASELINE_ADULT_DOMAINS)
         runCatching {
             java.util.zip.GZIPInputStream(context.assets.open(ASSET_DIAMOND_ADULT))
@@ -296,6 +361,7 @@ object AdultContentBlocker {
                     }
                     var host = line
                     if (host.startsWith("||")) host = host.substring(2)
+                    if (host.startsWith("*.")) host = host.substring(2)
                     val caretIdx = host.indexOf('^')
                     if (caretIdx >= 0) host = host.substring(0, caretIdx)
                     val dollarIdx = host.indexOf('$')
@@ -327,7 +393,7 @@ object AdultContentBlocker {
             .trim()
         if (host.isEmpty()) return null
 
-        // 1. Check Adult TLDs first (.xxx, .porn, .sex, .adult)
+        // 1. Check Adult TLDs first (.xxx, .porn, .porno, .sex, .adult, .erotic)
         val lastDot = host.lastIndexOf('.')
         if (lastDot > 0 && lastDot + 1 < host.length) {
             val tld = host.substring(lastDot + 1)
@@ -336,7 +402,7 @@ object AdultContentBlocker {
             }
         }
 
-        // 2. Check exact or parent domain in dataset (takes priority over everything except explicit safe allowlist)
+        // 2. Check exact or parent domain in dataset
         val domains = domainSetRef.get()
         matchesDomainSet(host, domains)?.let { return "domain:$it" }
 
@@ -406,41 +472,139 @@ object AdultContentBlocker {
         ratingMeta: String,
         keywordsMeta: String,
         descriptionMeta: String
-    ): String? {
+    ): String? = inspectPageContent(
+        url = url,
+        payload = PageMetadataPayload(
+            title = title,
+            rating = ratingMeta,
+            keywords = keywordsMeta,
+            description = descriptionMeta
+        )
+    )
+
+    /**
+     * Reads webpage metadata, headings, visible body text, age-gate cues, and explicit link hints
+     * to detect explicit text/content (English + Hindi/Hinglish) like adult, porn, sex, 18+, chudai, etc.
+     * Returns a reason tag such as `"meta-rating"`, `"meta-rta"`, `"age-gate:18+"`, or `"page-text:chudai"`.
+     */
+    fun inspectPageContent(url: String, payload: PageMetadataPayload): String? {
         val host = FilterListParser.extractHost(url).removePrefix("www.").lowercase(Locale.US)
         if (host.isEmpty() || matchesDomainSet(host, SAFE_ALLOWLIST_DOMAINS) != null) return null
 
-        val rating = ratingMeta.trim().lowercase(Locale.US)
+        val rating = payload.rating.trim().lowercase(Locale.US)
         if (rating == "adult" || rating == "mature" || rating == "restricted" ||
             rating.contains("rta-5042-1996-1400-1577-rta") || rating.contains("18+")
         ) {
             return "meta-rating"
         }
 
-        val combined = buildString {
-            append(title.lowercase(Locale.US)).append('\n')
-            append(keywordsMeta.lowercase(Locale.US)).append('\n')
-            append(descriptionMeta.lowercase(Locale.US))
+        val titleAndHead = buildString {
+            append(payload.title.lowercase(Locale.US)).append('\n')
+            append(payload.ogText.lowercase(Locale.US)).append('\n')
+            append(payload.headings.lowercase(Locale.US))
         }
-        if (combined.contains("rta-5042-1996-1400-1577-rta")) {
+        val metaText = buildString {
+            append(payload.keywords.lowercase(Locale.US)).append('\n')
+            append(payload.description.lowercase(Locale.US))
+        }
+        val bodyLower = payload.bodyText.lowercase(Locale.US)
+        val combinedAll = "$titleAndHead\n$metaText\n$bodyLower"
+
+        if (combinedAll.contains("rta-5042-1996-1400-1577-rta")) {
             return "meta-rta"
         }
 
-        var hits = 0
-        for (term in EXPLICIT_TITLE_META_TERMS) {
-            if (combined.contains(term)) {
-                hits++
-                if (hits >= 2) return "page-signals"
+        val sanitizedTitleHead = stripSafeGuards(titleAndHead)
+        val sanitizedMeta = stripSafeGuards(metaText)
+        val sanitizedBody = stripSafeGuards(bodyLower)
+        val sanitizedAll = "$sanitizedTitleHead\n$sanitizedMeta\n$sanitizedBody"
+        val hasBenignContext = BENIGN_CONTEXT_PHRASES.any { combinedAll.contains(it) }
+
+        val titleTokens = splitUnicodeTokens(sanitizedTitleHead)
+        val metaTokens = splitUnicodeTokens(sanitizedMeta)
+        val bodyTokens = splitUnicodeTokens(sanitizedBody)
+        val titleHas18Plus = contains18PlusMarker(sanitizedTitleHead)
+        val metaHas18Plus = contains18PlusMarker(sanitizedMeta)
+        val bodyHas18Plus = contains18PlusMarker(sanitizedBody)
+
+        // 1. Instant trigger: unambiguous high-weight phrase/token in title, OG text, or headings
+        findFirstPhrase(sanitizedTitleHead, HIGH_WEIGHT_CONTENT_PHRASES)?.let { return "page-text:$it" }
+        findFirstToken(titleTokens, HIGH_WEIGHT_CONTENT_TOKENS)?.let { return "page-text:$it" }
+
+        // 2. High-weight phrase/token in meta keywords/description
+        findFirstPhrase(sanitizedMeta, HIGH_WEIGHT_CONTENT_PHRASES)?.let { return "page-text:$it" }
+        findFirstToken(metaTokens, HIGH_WEIGHT_CONTENT_TOKENS)?.let { return "page-text:$it" }
+
+        // 3. Age-gate prompt combined with any explicit/adult/18+ signal
+        val detectedAgeGate = payload.hasAgeGate || AGE_GATE_PHRASES.any { combinedAll.contains(it) }
+        if (detectedAgeGate) {
+            val cue = findFirstPhrase(sanitizedAll, HIGH_WEIGHT_CONTENT_PHRASES)
+                ?: findFirstToken(titleTokens, MEDIUM_WEIGHT_CONTENT_TOKENS)
+                ?: findFirstToken(bodyTokens, HIGH_WEIGHT_CONTENT_TOKENS)
+                ?: findFirstToken(bodyTokens, MEDIUM_WEIGHT_CONTENT_TOKENS)
+                ?: findFirstPhrase(sanitizedAll, MEDIUM_WEIGHT_CONTENT_PHRASES)
+                ?: (if (titleHas18Plus || metaHas18Plus || bodyHas18Plus) "18+" else null)
+                ?: findFirstToken(titleTokens, LOW_WEIGHT_CONTENT_TOKENS)
+                ?: (if (!hasBenignContext) findFirstToken(bodyTokens, LOW_WEIGHT_CONTENT_TOKENS) else null)
+            if (cue != null) {
+                return "age-gate:$cue"
             }
         }
-        val titleLower = title.lowercase(Locale.US)
-        if (titleLower.contains("porn") || titleLower.contains("xvideos") ||
-            titleLower.contains("xnxx") || titleLower.contains("xhamster") ||
-            titleLower.contains("hentai")
-        ) {
-            if (!SAFE_SUBSTRING_GUARDS.any { titleLower.contains(it) }) {
-                return "page-title"
+
+        // 4. Instant trigger: unambiguous high-weight phrase/token in body text (single hit suffices for explicit words)
+        findFirstPhrase(sanitizedBody, HIGH_WEIGHT_CONTENT_PHRASES)?.let { return "page-text:$it" }
+        findFirstToken(bodyTokens, HIGH_WEIGHT_CONTENT_TOKENS)?.let { return "page-text:$it" }
+
+        // 5. Medium-weight phrase/token directly in title/headings/OG
+        findFirstPhrase(sanitizedTitleHead, MEDIUM_WEIGHT_CONTENT_PHRASES)?.let { return "page-text:$it" }
+        findFirstToken(titleTokens, MEDIUM_WEIGHT_CONTENT_TOKENS)?.let { return "page-text:$it" }
+        if (titleHas18Plus && !hasBenignContext) {
+            val companion = findFirstToken(titleTokens, LOW_WEIGHT_CONTENT_TOKENS)
+                ?: findFirstToken(metaTokens, LOW_WEIGHT_CONTENT_TOKENS)
+                ?: findFirstToken(bodyTokens, LOW_WEIGHT_CONTENT_TOKENS)
+            if (companion != null) return "page-text:18+"
+        }
+
+        // 6. Weighted scoring across metadata + body text + explicit DOM link/alt signals
+        var score = 0
+        var primaryTerm: String? = null
+        val matchedMedium = LinkedHashSet<String>()
+        val matchedLow = LinkedHashSet<String>()
+
+        for (phrase in MEDIUM_WEIGHT_CONTENT_PHRASES) {
+            if (sanitizedAll.contains(phrase)) {
+                matchedMedium.add(phrase)
+                score += 2
+                if (primaryTerm == null) primaryTerm = phrase
             }
+        }
+        val allTokens = titleTokens + metaTokens + bodyTokens
+        for (token in allTokens) {
+            if (token in MEDIUM_WEIGHT_CONTENT_TOKENS) {
+                if (matchedMedium.add(token)) {
+                    score += 2
+                    if (primaryTerm == null) primaryTerm = token
+                }
+            } else if (!hasBenignContext && token in LOW_WEIGHT_CONTENT_TOKENS) {
+                if (matchedLow.add(token)) {
+                    score += 1
+                    if (primaryTerm == null) primaryTerm = token
+                }
+            }
+        }
+        if ((metaHas18Plus || bodyHas18Plus) && matchedMedium.add("18+")) {
+            score += 2
+            if (primaryTerm == null) primaryTerm = "18+"
+        }
+        if (payload.explicitSignalCount >= 3) {
+            score += 3
+            if (primaryTerm == null) primaryTerm = "explicit-links"
+        } else if (payload.explicitSignalCount >= 2) {
+            score += 2
+        }
+
+        if (score >= 4 && primaryTerm != null) {
+            return "page-text:$primaryTerm"
         }
         return null
     }
@@ -451,11 +615,42 @@ object AdultContentBlocker {
                 var ratingEl = document.querySelector('meta[name="rating" i],meta[name="RATING"],meta[http-equiv="rating" i]');
                 var kwEl = document.querySelector('meta[name="keywords" i]');
                 var descEl = document.querySelector('meta[name="description" i]');
+                var ogTitleEl = document.querySelector('meta[property="og:title" i]');
+                var ogDescEl = document.querySelector('meta[property="og:description" i]');
+                var headingEls = document.querySelectorAll('h1,h2,h3');
+                var headings = [];
+                for (var i = 0; i < headingEls.length && i < 12; i++) {
+                    var ht = (headingEls[i].innerText || headingEls[i].textContent || '').replace(/\s+/g, ' ').trim();
+                    if (ht) headings.push(ht.slice(0, 120));
+                }
+                var bodyRaw = '';
+                if (document.body) {
+                    bodyRaw = (document.body.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 4000);
+                }
+                var lowerBody = bodyRaw.toLowerCase();
+                var hasAgeGate = /(i am (over )?18|are you (over )?18|must be 18|18\+\s*only|18 years or older|adults? only|confirm your age|verify your age|enter site|contains adult|rta-5042-1996-1400-1577-rta)/i.test(lowerBody);
+                var explicitSignalCount = 0;
+                var linkRe = /(\bporn\b|\bxxx\b|xnxx|xvideos|xhamster|hentai|chudai|chodai|\bchut\b|\blund\b|\bgaand\b|blowjob|creampie|onlyfans|chaturbate|stripchat|\bnude\b|\bnaked\b|\b18\+|\bnsfw\b|bhabhisex|desisex)/i;
+                var links = document.querySelectorAll('a[href],img[alt]');
+                for (var j = 0; j < links.length && j < 80; j++) {
+                    var el = links[j];
+                    var probe = (el.getAttribute('href') || '') + ' ' + (el.getAttribute('alt') || '') + ' ' + (el.textContent || '').slice(0, 80);
+                    if (linkRe.test(probe)) {
+                        explicitSignalCount++;
+                        if (explicitSignalCount >= 5) break;
+                    }
+                }
+                var ogText = ((ogTitleEl ? (ogTitleEl.getAttribute('content') || '') : '') + ' ' + (ogDescEl ? (ogDescEl.getAttribute('content') || '') : '')).trim().slice(0, 400);
                 return JSON.stringify({
-                    title: (document.title || '').slice(0, 200),
+                    title: (document.title || '').slice(0, 300),
                     rating: (ratingEl ? (ratingEl.getAttribute('content') || '') : '').slice(0, 100),
-                    keywords: (kwEl ? (kwEl.getAttribute('content') || '') : '').slice(0, 300),
-                    description: (descEl ? (descEl.getAttribute('content') || '') : '').slice(0, 300)
+                    keywords: (kwEl ? (kwEl.getAttribute('content') || '') : '').slice(0, 350),
+                    description: (descEl ? (descEl.getAttribute('content') || '') : '').slice(0, 400),
+                    ogText: ogText,
+                    headings: headings.join(' | ').slice(0, 500),
+                    bodyText: bodyRaw,
+                    hasAgeGate: hasAgeGate ? '1' : '0',
+                    explicitSignalCount: String(explicitSignalCount)
                 });
             } catch (e) {
                 return '';
@@ -467,7 +662,12 @@ object AdultContentBlocker {
         val title: String,
         val rating: String,
         val keywords: String,
-        val description: String
+        val description: String,
+        val ogText: String = "",
+        val headings: String = "",
+        val bodyText: String = "",
+        val hasAgeGate: Boolean = false,
+        val explicitSignalCount: Int = 0
     )
 
     internal fun parseMetadataProbeResult(rawJsResult: String?): PageMetadataPayload? {
@@ -484,12 +684,17 @@ object AdultContentBlocker {
             title = fields["title"].orEmpty(),
             rating = fields["rating"].orEmpty(),
             keywords = fields["keywords"].orEmpty(),
-            description = fields["description"].orEmpty()
+            description = fields["description"].orEmpty(),
+            ogText = fields["ogText"].orEmpty(),
+            headings = fields["headings"].orEmpty(),
+            bodyText = fields["bodyText"].orEmpty(),
+            hasAgeGate = fields["hasAgeGate"] == "1" || fields["hasAgeGate"].equals("true", ignoreCase = true),
+            explicitSignalCount = fields["explicitSignalCount"]?.toIntOrNull()?.coerceAtLeast(0) ?: 0
         )
     }
 
     private fun extractJsonStringFields(json: String): Map<String, String> {
-        val map = HashMap<String, String>(4)
+        val map = HashMap<String, String>(10)
         var i = 0
         val n = json.length
         while (i < n) {
@@ -573,6 +778,42 @@ object AdultContentBlocker {
         return sb.toString()
     }
 
+    private fun stripSafeGuards(lowerText: String): String {
+        var result = lowerText
+        for (guard in SAFE_SUBSTRING_GUARDS) {
+            if (result.contains(guard)) {
+                result = result.replace(guard, " ")
+            }
+        }
+        return result
+    }
+
+    private fun findFirstPhrase(text: String, phrases: List<String>): String? {
+        for (phrase in phrases) {
+            if (text.contains(phrase)) return phrase
+        }
+        return null
+    }
+
+    private fun findFirstToken(tokens: List<String>, lookup: Set<String>): String? {
+        for (token in tokens) {
+            if (token in lookup) return token
+        }
+        return null
+    }
+
+    private fun contains18PlusMarker(text: String): Boolean {
+        var idx = text.indexOf("18+")
+        while (idx >= 0) {
+            val prevOk = idx == 0 || !text[idx - 1].isLetterOrDigit()
+            val afterIdx = idx + 3
+            val nextOk = afterIdx >= text.length || !text[afterIdx].isLetterOrDigit()
+            if (prevOk && nextOk) return true
+            idx = text.indexOf("18+", idx + 3)
+        }
+        return false
+    }
+
     private fun extractUrlPathOnly(lowerUrl: String): String {
         val schemeIdx = lowerUrl.indexOf("://")
         val afterScheme = if (schemeIdx >= 0) schemeIdx + 3 else 0
@@ -622,6 +863,23 @@ object AdultContentBlocker {
             val c = input[i]
             val isAlphaNum = (c in 'a'..'z') || (c in '0'..'9')
             if (isAlphaNum) {
+                if (start < 0) start = i
+            } else if (start >= 0) {
+                out.add(input.substring(start, i))
+                start = -1
+            }
+        }
+        if (start >= 0) out.add(input.substring(start))
+        return out
+    }
+
+    private fun splitUnicodeTokens(input: String): List<String> {
+        val out = ArrayList<String>(24)
+        var start = -1
+        for (i in input.indices) {
+            val c = input[i]
+            val isWordChar = c.isLetterOrDigit() || c == '+' || (c in '\u0900'..'\u097F')
+            if (isWordChar) {
                 if (start < 0) start = i
             } else if (start >= 0) {
                 out.add(input.substring(start, i))

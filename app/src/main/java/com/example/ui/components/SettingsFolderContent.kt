@@ -84,7 +84,7 @@ fun LazyListScope.settingsRootItems(
     item {
         SettingsMenuCard(
             title = stringResource(R.string.settings_home_screen),
-            subtitle = "Startup, sections & scroll hide",
+            subtitle = "Startup, sections, scroll & display",
             icon = Icons.Filled.Home,
             iconTint = Color(0xFF10B981),
             trailingValue = startupLabel,

@@ -23,46 +23,72 @@ internal class DownloadRedirectState(
     val crossHostRedirectRefererMode: CrossHostRedirectRefererMode = CrossHostRedirectRefererMode.KEEP,
     private val cookieLookup: (String) -> String? = { url ->
         runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull()
-    }
+    },
+    val allowRedirectCookies: Boolean = includeCookies
 ) {
     private val hopCookies = ConcurrentHashMap<String, MutableMap<String, String>>()
 
     fun recordSetCookies(host: String, setCookieHeaders: List<String>) {
-        if (!includeCookies || setCookieHeaders.isEmpty()) return
+        if ((!includeCookies && !allowRedirectCookies) || setCookieHeaders.isEmpty()) return
         val normalizedHost = host.lowercase(Locale.US)
-        val jar = hopCookies.getOrPut(normalizedHost) { ConcurrentHashMap() }
         for (raw in setCookieHeaders) {
-            val firstPair = raw.substringBefore(';').trim()
+            val segments = raw.split(';')
+            val firstPair = segments.firstOrNull()?.trim().orEmpty()
             val eqIdx = firstPair.indexOf('=')
-            if (eqIdx > 0) {
-                val name = firstPair.substring(0, eqIdx).trim()
-                val value = firstPair.substring(eqIdx + 1).trim()
-                if (name.isNotEmpty()) {
-                    if (value.isEmpty() || raw.contains("max-age=0", ignoreCase = true)) {
-                        jar.remove(name)
-                    } else {
-                        jar[name] = value
+            if (eqIdx <= 0) continue
+            val name = firstPair.substring(0, eqIdx).trim()
+            val value = firstPair.substring(eqIdx + 1).trim()
+            if (name.isEmpty()) continue
+            var targetDomain = normalizedHost
+            var isExpired = false
+            for (i in 1 until segments.size) {
+                val attr = segments[i].trim()
+                when {
+                    attr.startsWith("domain=", ignoreCase = true) -> {
+                        val candidate = attr.substringAfter('=').trim().trimStart('.').lowercase(Locale.US)
+                        if (candidate.isNotEmpty() &&
+                            (normalizedHost == candidate || normalizedHost.endsWith(".$candidate"))
+                        ) {
+                            targetDomain = candidate
+                        }
+                    }
+                    attr.startsWith("max-age=", ignoreCase = true) -> {
+                        val maxAge = attr.substringAfter('=').trim().toLongOrNull()
+                        if (maxAge != null && maxAge <= 0L) isExpired = true
                     }
                 }
+            }
+            val jar = hopCookies.getOrPut(targetDomain) { ConcurrentHashMap() }
+            if (value.isEmpty() || isExpired) {
+                jar.remove(name)
+            } else {
+                jar[name] = value
             }
         }
     }
 
     fun cookieHeaderFor(url: String, host: String): String? {
-        if (!includeCookies) return null
+        val isRedirectedHost = !host.equals(initialHost, ignoreCase = true)
+        val allowLookup = if (isRedirectedHost) (includeCookies || allowRedirectCookies) else includeCookies
+        val allowHopCookies = includeCookies || allowRedirectCookies
+        if (!allowLookup && !allowHopCookies) return null
         val merged = linkedMapOf<String, String>()
-        cookieLookup(url)?.split(';')?.forEach { pair ->
-            val eqIdx = pair.indexOf('=')
-            if (eqIdx > 0) {
-                val name = pair.substring(0, eqIdx).trim()
-                val value = pair.substring(eqIdx + 1).trim()
-                if (name.isNotEmpty()) merged[name] = value
+        if (allowLookup) {
+            cookieLookup(url)?.split(';')?.forEach { pair ->
+                val eqIdx = pair.indexOf('=')
+                if (eqIdx > 0) {
+                    val name = pair.substring(0, eqIdx).trim()
+                    val value = pair.substring(eqIdx + 1).trim()
+                    if (name.isNotEmpty()) merged[name] = value
+                }
             }
         }
-        val normalizedHost = host.lowercase(Locale.US)
-        hopCookies.entries.forEach { (cookieHost, jar) ->
-            if (normalizedHost == cookieHost || normalizedHost.endsWith(".$cookieHost")) {
-                merged.putAll(jar)
+        if (allowHopCookies) {
+            val normalizedHost = host.lowercase(Locale.US)
+            hopCookies.entries.forEach { (cookieHost, jar) ->
+                if (normalizedHost == cookieHost || normalizedHost.endsWith(".$cookieHost")) {
+                    merged.putAll(jar)
+                }
             }
         }
         if (merged.isEmpty()) return null
@@ -94,7 +120,18 @@ internal object DownloadHttpCompat {
             // Avoid leaking the previous host's Origin or Cookies to a third-party storage CDN
             builder.removeHeader("Origin")
             when (state.crossHostRedirectRefererMode) {
-                CrossHostRedirectRefererMode.KEEP -> Unit
+                CrossHostRedirectRefererMode.KEEP -> {
+                    if (req.header("Sec-Fetch-Site") != null) {
+                        val refOrigin = deriveOriginHeader(req.header("Referer"))
+                        val hopOrigin = deriveOriginHeader(hopUrl)
+                        val updatedFetchSite = when {
+                            refOrigin.isNullOrBlank() -> "none"
+                            refOrigin.equals(hopOrigin, ignoreCase = true) -> "same-origin"
+                            else -> "cross-site"
+                        }
+                        builder.header("Sec-Fetch-Site", updatedFetchSite)
+                    }
+                }
                 CrossHostRedirectRefererMode.STRIP -> {
                     builder.removeHeader("Referer")
                     if (req.header("Sec-Fetch-Site") != null) {
@@ -116,7 +153,7 @@ internal object DownloadHttpCompat {
                     }
                 }
             }
-            if (state.includeCookies) {
+            if (state.includeCookies || state.allowRedirectCookies) {
                 val targetCookie = state.cookieHeaderFor(hopUrl, hopHost)
                 if (!targetCookie.isNullOrBlank()) {
                     builder.header("Cookie", targetCookie)
@@ -128,7 +165,7 @@ internal object DownloadHttpCompat {
             }
             builder.build()
         } else {
-            val sameHostMerged = if (state.includeCookies) {
+            val sameHostMerged = if (state.includeCookies || state.allowRedirectCookies) {
                 state.cookieHeaderFor(hopUrl, hopHost)
             } else null
             if (!sameHostMerged.isNullOrBlank() && req.header("Cookie") != sameHostMerged) {
@@ -190,9 +227,22 @@ internal object DownloadHttpCompat {
         val major = CHROME_MAJOR_REGEX.find(userAgent)?.groupValues?.getOrNull(1)
             ?: if (userAgent.isBlank()) "131" else null
         if (major != null) {
+            val isMobile = userAgent.isBlank() ||
+                userAgent.contains("Mobile", ignoreCase = true) ||
+                userAgent.contains("Android", ignoreCase = true) ||
+                userAgent.contains("iPhone", ignoreCase = true) ||
+                userAgent.contains("iPod", ignoreCase = true)
+            val platform = when {
+                userAgent.isBlank() || userAgent.contains("Android", ignoreCase = true) -> "\"Android\""
+                userAgent.contains("Windows", ignoreCase = true) -> "\"Windows\""
+                userAgent.contains("CrOS", ignoreCase = true) -> "\"Chrome OS\""
+                userAgent.contains("Mac OS X", ignoreCase = true) || userAgent.contains("Macintosh", ignoreCase = true) -> "\"macOS\""
+                userAgent.contains("Linux", ignoreCase = true) -> "\"Linux\""
+                else -> "\"Android\""
+            }
             builder.header("Sec-CH-UA", "\"Chromium\";v=\"$major\", \"Google Chrome\";v=\"$major\", \"Not-A.Brand\";v=\"99\"")
-            builder.header("Sec-CH-UA-Mobile", "?1")
-            builder.header("Sec-CH-UA-Platform", "\"Android\"")
+            builder.header("Sec-CH-UA-Mobile", if (isMobile) "?1" else "?0")
+            builder.header("Sec-CH-UA-Platform", platform)
         }
     }
 
@@ -226,7 +276,9 @@ internal object DownloadHttpCompat {
         val includeCookies: Boolean = true,
         val useCorsHeaders: Boolean = false,
         val forceHttp1: Boolean = false,
-        val crossHostRedirectRefererMode: CrossHostRedirectRefererMode = CrossHostRedirectRefererMode.KEEP
+        val crossHostRedirectRefererMode: CrossHostRedirectRefererMode = CrossHostRedirectRefererMode.KEEP,
+        val allowRedirectCookies: Boolean = true,
+        val forceNewConnection: Boolean = false
     )
 
     fun buildStreamHeaderFallbackOrder(
@@ -256,8 +308,8 @@ internal object DownloadHttpCompat {
             add(StreamHeaderProfile(includeReferer = false, includeOrigin = false, includeCookies = hasCookies))
             // 5. Drop cookies in case stale cookies trigger 403
             if (hasCookies) {
-                add(StreamHeaderProfile(includeReferer = hasReferer, includeOrigin = false, includeCookies = false))
-                add(StreamHeaderProfile(includeReferer = false, includeOrigin = false, includeCookies = false))
+                add(StreamHeaderProfile(includeReferer = hasReferer, includeOrigin = false, includeCookies = false, allowRedirectCookies = false))
+                add(StreamHeaderProfile(includeReferer = false, includeOrigin = false, includeCookies = false, allowRedirectCookies = false))
             }
             // 6. Final HTTP/1.1 fallbacks (avoids HTTP/2 WAF fingerprint 403s & gateway 502s)
             add(StreamHeaderProfile(includeReferer = hasReferer, includeOrigin = false, includeCookies = hasCookies, forceHttp1 = true))
@@ -266,9 +318,7 @@ internal object DownloadHttpCompat {
                 add(StreamHeaderProfile(includeReferer = false, includeOrigin = false, useTargetOriginReferer = true, includeCookies = hasCookies, forceHttp1 = true))
                 add(StreamHeaderProfile(includeReferer = false, includeOrigin = false, includeCookies = hasCookies, forceHttp1 = true))
             }
-            if (hasCookies) {
-                add(StreamHeaderProfile(includeReferer = false, includeOrigin = false, includeCookies = false, forceHttp1 = true))
-            }
+            add(StreamHeaderProfile(includeReferer = false, includeOrigin = false, includeCookies = false, forceHttp1 = true, allowRedirectCookies = false, forceNewConnection = true))
         }.distinct()
     }
 
@@ -314,6 +364,9 @@ internal object DownloadHttpCompat {
         if (profile.includeCookies && !cookies.isNullOrBlank()) {
             builder.header("Cookie", cookies)
         }
+        if (profile.forceHttp1 && profile.forceNewConnection) {
+            builder.header("Connection", "close")
+        }
         val initialHost = url.toHttpUrlOrNull()?.host.orEmpty()
         if (initialHost.isNotBlank()) {
             builder.tag(
@@ -321,7 +374,8 @@ internal object DownloadHttpCompat {
                 DownloadRedirectState(
                     initialHost = initialHost,
                     includeCookies = profile.includeCookies,
-                    crossHostRedirectRefererMode = profile.crossHostRedirectRefererMode
+                    crossHostRedirectRefererMode = profile.crossHostRedirectRefererMode,
+                    allowRedirectCookies = profile.allowRedirectCookies
                 )
             )
         }

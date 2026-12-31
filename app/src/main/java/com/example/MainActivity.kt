@@ -840,7 +840,7 @@ class MainActivity : FragmentActivity() {
                 reduceAnimations = uiState.reduceAnimations,
                 animationScale = uiState.animationScale,
                 animationType = uiState.animationType,
-                uiGradientId = null,
+                uiGradientId = if (uiState.uiGradientEnabled) uiState.uiGradientId else null,
                 customPrimaryHex = uiState.customPrimaryHex,
                 isIncognito = uiState.isIncognitoMode,
                 useTopBarForStatusBar = isSecondaryScreenOpen || uiState.isViewingWeb,
