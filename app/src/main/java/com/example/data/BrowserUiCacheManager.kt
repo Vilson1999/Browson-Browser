@@ -1,5 +1,6 @@
 package com.example.data
 
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -8,6 +9,7 @@ import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Build
+import android.util.LruCache
 import com.example.model.BookmarkFolder
 import com.example.model.BookmarkItem
 import com.example.model.BrowserTab
@@ -41,9 +43,14 @@ object BrowserUiCacheManager {
     private const val WALLPAPER_WARM_DIR_NAME = "wallpaper_warm"
 
     private const val MAX_PINNED_FAVICON_PX = 96
+    private const val MAX_MEMORY_FAVICON_BYTES = 4 * 1024 * 1024 // ~128 96x96 ARGB_8888 icons
     private const val MAX_TAB_PREVIEW_WIDTH_PX = 420
     private const val TAB_PREVIEW_WEBP_QUALITY = 72
     private const val WARM_WALLPAPER_QUALITY = 84
+
+    private val faviconMemoryCache = object : LruCache<String, Bitmap>(MAX_MEMORY_FAVICON_BYTES) {
+        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount.coerceAtLeast(1)
+    }
 
     private val ioExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "browson-ui-cache").apply { isDaemon = true }
@@ -78,6 +85,7 @@ object BrowserUiCacheManager {
         flushPendingWrites()
         lastSnapshotSignature = 0
         hasSavedSnapshotInProcess = false
+        faviconMemoryCache.evictAll()
     }
 
     // -------------------------------------------------------------------------
@@ -277,9 +285,77 @@ object BrowserUiCacheManager {
             .trim()
     }
 
+    internal fun isGoogleFaviconUrl(rawUrl: String): Boolean {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isEmpty()) return false
+        return runCatching {
+            val uri = Uri.parse(trimmed)
+            val host = uri.host?.lowercase(Locale.ROOT).orEmpty()
+            (host == "www.google.com" || host == "google.com") && uri.path == "/s2/favicons"
+        }.getOrDefault(false)
+    }
+
     private fun faviconFileForDomain(context: Context, domainKey: String): File {
         val digest = sha256Short(domainKey)
         return File(faviconsDir(context), "$digest.png")
+    }
+
+    private fun putCachedFavicon(domainKey: String, bitmap: Bitmap) {
+        if (domainKey.isEmpty() || bitmap.isRecycled) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && bitmap.config == Bitmap.Config.HARDWARE) return
+        faviconMemoryCache.put(domainKey, bitmap)
+    }
+
+    fun getCachedFaviconBitmap(context: Context, url: String): Bitmap? {
+        val domainKey = domainKeyForUrl(url)
+        if (domainKey.isEmpty()) return null
+        val cached = faviconMemoryCache.get(domainKey)
+        if (cached != null && !cached.isRecycled) return cached
+        if (cached != null && cached.isRecycled) {
+            faviconMemoryCache.remove(domainKey)
+        }
+        return null
+    }
+
+    fun cacheFaviconDrawableInMemory(url: String, drawable: Drawable) {
+        val domainKey = domainKeyForUrl(url)
+        if (domainKey.isEmpty()) return
+        val existing = faviconMemoryCache.get(domainKey)
+        if (existing != null && !existing.isRecycled) return
+        val bmp = drawableToBitmap(drawable, MAX_PINNED_FAVICON_PX) ?: return
+        putCachedFavicon(domainKey, bmp)
+    }
+
+    fun warmPinnedFaviconsSync(context: Context, urls: List<String>, maxCount: Int = 24) {
+        if (urls.isEmpty() || maxCount <= 0) return
+        var warmed = 0
+        for (rawUrl in urls) {
+            if (warmed >= maxCount) break
+            val domainKey = domainKeyForUrl(rawUrl)
+            if (domainKey.isEmpty()) continue
+            val existing = faviconMemoryCache.get(domainKey)
+            if (existing != null && !existing.isRecycled) continue
+            val file = faviconFileForDomain(context, domainKey)
+            if (!file.exists() || !file.isFile || file.length() <= 0L) continue
+            val decoded = runCatching {
+                BitmapFactory.decodeFile(file.absolutePath)
+            }.getOrNull()
+            if (decoded != null && !decoded.isRecycled) {
+                putCachedFavicon(domainKey, decoded)
+                warmed++
+            }
+        }
+    }
+
+    fun trimFaviconMemoryCache(level: Int) {
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE ||
+            level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+            level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
+        ) {
+            faviconMemoryCache.evictAll()
+        } else if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE) {
+            faviconMemoryCache.trimToSize(MAX_MEMORY_FAVICON_BYTES / 2)
+        }
     }
 
     fun resolvePinnedFaviconFile(context: Context, url: String): File? {
@@ -292,40 +368,72 @@ object BrowserUiCacheManager {
     fun pinFaviconDrawableAsync(context: Context, url: String, drawable: Drawable) {
         val domainKey = domainKeyForUrl(url)
         if (domainKey.isEmpty()) return
+        val bitmap = drawableToBitmap(drawable, MAX_PINNED_FAVICON_PX) ?: return
+        putCachedFavicon(domainKey, bitmap)
         val file = faviconFileForDomain(context, domainKey)
         if (file.exists() && file.length() > 0L) return
-        val bitmap = drawableToBitmap(drawable, MAX_PINNED_FAVICON_PX) ?: return
         val appContext = context.applicationContext
         ioExecutor.execute {
-            pinFaviconBitmapInternal(appContext, domainKey, bitmap)
+            pinFaviconBitmapInternal(appContext, domainKey, bitmap, ownsSource = true)
         }
     }
 
     fun pinFaviconBitmap(context: Context, url: String, bitmap: Bitmap): File? {
         val domainKey = domainKeyForUrl(url)
         if (domainKey.isEmpty() || bitmap.isRecycled) return null
-        return pinFaviconBitmapInternal(context, domainKey, bitmap)
+        return pinFaviconBitmapInternal(context, domainKey, bitmap, ownsSource = false)
     }
 
-    private fun pinFaviconBitmapInternal(context: Context, domainKey: String, source: Bitmap): File? {
+    private fun pinFaviconBitmapInternal(
+        context: Context,
+        domainKey: String,
+        source: Bitmap,
+        ownsSource: Boolean
+    ): File? {
+        if (source.isRecycled) return null
         return runCatching {
+            val software = toSoftwareBitmap(source) ?: return null
             val target = faviconFileForDomain(context, domainKey)
             val tmp = File(target.parentFile, "${target.name}.tmp")
-            val scaled = scaleDownIfNeeded(source, MAX_PINNED_FAVICON_PX)
+            val scaled = scaleDownIfNeeded(software, MAX_PINNED_FAVICON_PX)
             FileOutputStream(tmp).use { out ->
                 scaled.compress(Bitmap.CompressFormat.PNG, 92, out)
                 out.flush()
             }
-            if (scaled !== source && !scaled.isRecycled) {
-                scaled.recycle()
+            if (software !== source && software !== scaled && !software.isRecycled) {
+                software.recycle()
             }
             if (tmp.length() > 0L) {
                 if (target.exists()) target.delete()
                 tmp.renameTo(target)
+                val cacheEntry = if (!ownsSource && scaled === source) {
+                    runCatching { scaled.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull()
+                } else {
+                    scaled
+                }
+                if (cacheEntry != null) {
+                    putCachedFavicon(domainKey, cacheEntry)
+                }
                 target
             } else {
+                if (!ownsSource && scaled !== source && !scaled.isRecycled) {
+                    scaled.recycle()
+                }
                 tmp.delete()
                 null
+            }
+        }.getOrNull()
+    }
+
+    private fun toSoftwareBitmap(src: Bitmap): Bitmap? {
+        if (src.isRecycled) return null
+        return runCatching {
+            if ((Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && src.config == Bitmap.Config.HARDWARE) ||
+                src.config == null
+            ) {
+                src.copy(Bitmap.Config.ARGB_8888, false)
+            } else {
+                src
             }
         }.getOrNull()
     }
@@ -333,9 +441,18 @@ object BrowserUiCacheManager {
     private fun drawableToBitmap(drawable: Drawable, maxPx: Int): Bitmap? {
         return runCatching {
             if (drawable is BitmapDrawable && drawable.bitmap != null && !drawable.bitmap.isRecycled) {
-                return scaleDownIfNeeded(drawable.bitmap, maxPx).let {
-                    if (it === drawable.bitmap) drawable.bitmap.copy(Bitmap.Config.ARGB_8888, false) else it
+                val src = drawable.bitmap
+                val software = toSoftwareBitmap(src) ?: return null
+                val scaled = scaleDownIfNeeded(software, maxPx)
+                val result = if (scaled === src) {
+                    software.copy(Bitmap.Config.ARGB_8888, false)
+                } else {
+                    scaled
                 }
+                if (software !== src && software !== result && !software.isRecycled) {
+                    software.recycle()
+                }
+                return result
             }
             val w = drawable.intrinsicWidth.takeIf { it > 0 } ?: maxPx
             val h = drawable.intrinsicHeight.takeIf { it > 0 } ?: maxPx

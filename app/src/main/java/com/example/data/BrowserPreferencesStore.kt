@@ -110,6 +110,9 @@ object BrowserPreferencesStore {
     private const val KEY_TAB_FREEZE_TIMEOUT_MINUTES = "tab_freeze_timeout_minutes"
     private const val KEY_SMART_CACHE_ENABLED = "smart_cache_enabled"
     private const val KEY_CLEAR_UNNECESSARY_CACHE_ON_EXIT = "clear_unnecessary_cache_on_exit"
+    private const val KEY_AUTO_CLEAN_CACHE_24H = "auto_clean_cache_24h"
+    private const val KEY_AUTO_CLEAN_CACHE_7D = "auto_clean_cache_7d"
+    private const val KEY_AUTO_CLEAN_CACHE_14D = "auto_clean_cache_14d"
     private const val KEY_CLEAR_DATA_ON_EXIT_TYPES = "clear_data_on_exit_types"
     private const val KEY_PAGE_MEDIA_SNIFFING_ENABLED = "page_media_sniffing_enabled"
     private const val KEY_DETECT_HLS_STREAMS_ENABLED = "detect_hls_streams_enabled"
@@ -526,6 +529,21 @@ object BrowserPreferencesStore {
                 KEY_CLEAR_UNNECESSARY_CACHE_ON_EXIT,
                 current.clearUnnecessaryCacheOnExit
             ),
+            autoCleanCache24hEnabled = safeBoolean(
+                p,
+                KEY_AUTO_CLEAN_CACHE_24H,
+                current.autoCleanCache24hEnabled
+            ),
+            autoCleanCache7dEnabled = safeBoolean(
+                p,
+                KEY_AUTO_CLEAN_CACHE_7D,
+                current.autoCleanCache7dEnabled
+            ),
+            autoCleanCache14dEnabled = safeBoolean(
+                p,
+                KEY_AUTO_CLEAN_CACHE_14D,
+                current.autoCleanCache14dEnabled
+            ),
             clearDataOnExitSelection = com.example.ui.ClearDataSelection.decodeKeys(
                 p.getString(KEY_CLEAR_DATA_ON_EXIT_TYPES, null)
             ),
@@ -678,6 +696,9 @@ object BrowserPreferencesStore {
             )
             putBoolean(KEY_SMART_CACHE_ENABLED, state.smartCacheEnabled)
             putBoolean(KEY_CLEAR_UNNECESSARY_CACHE_ON_EXIT, state.clearUnnecessaryCacheOnExit)
+            putBoolean(KEY_AUTO_CLEAN_CACHE_24H, state.autoCleanCache24hEnabled)
+            putBoolean(KEY_AUTO_CLEAN_CACHE_7D, state.autoCleanCache7dEnabled)
+            putBoolean(KEY_AUTO_CLEAN_CACHE_14D, state.autoCleanCache14dEnabled)
             putString(KEY_CLEAR_DATA_ON_EXIT_TYPES, state.clearDataOnExitSelection.encodeKeys())
             putBoolean(KEY_PAGE_MEDIA_SNIFFING_ENABLED, state.pageMediaSniffingEnabled)
             putBoolean(KEY_DETECT_HLS_STREAMS_ENABLED, state.detectHlsStreamsEnabled)

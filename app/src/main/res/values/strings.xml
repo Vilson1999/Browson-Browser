@@ -138,6 +138,12 @@
     <string name="smart_cache_smart_clean_dialog_desc">This will clear the following temporary data:</string>
     <string name="smart_cache_deep_clean_dialog_desc">This will clear all temporary data plus shaders and site caches:</string>
     <string name="smart_cache_keeps_safe_note">Keeps logins, cookies, history, bookmarks, downloads, and offline pages.</string>
+    <string name="smart_cache_auto_clean_24h_title">Auto clean 24h</string>
+    <string name="smart_cache_auto_clean_24h_desc">Temp files, screenshots, crash logs &amp; closed-tab previews</string>
+    <string name="smart_cache_auto_clean_7d_title">Auto clean 7 days</string>
+    <string name="smart_cache_auto_clean_7d_desc">Expired snapshots, HTTP temp cache &amp; unsaved sites</string>
+    <string name="smart_cache_auto_clean_14d_title">Auto clean 14 days</string>
+    <string name="smart_cache_auto_clean_14d_desc">GPU shaders, code cache &amp; service worker cache</string>
     <string name="recent_searches_clear_all">Clear All</string>
     <string name="action_paste_into_address_bar">Paste URL into address bar</string>
     <string name="tabs_close_all">Close All Tabs</string>

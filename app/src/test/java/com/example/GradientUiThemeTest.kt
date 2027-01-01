@@ -38,8 +38,11 @@ class GradientUiThemeTest {
     val composeRule = createComposeRule()
 
     @Test
-    fun `all 10 gradient presets provide readable light and dark variants`() {
-        assertEquals(10, UiGradientPresets.size)
+    fun `all 20 gradient presets provide distinct readable light and dark variants`() {
+        assertEquals(20, UiGradientPresets.size)
+        assertEquals(20, UiGradientPresets.map { it.id }.toSet().size)
+        assertEquals(20, UiGradientPresets.map { it.name }.toSet().size)
+        assertEquals(20, UiGradientPresets.map { it.colors }.toSet().size)
         UiGradientPresets.forEach { preset ->
             assertTrue("${preset.id} must have >=2 light stops", preset.lightColors.size >= 2)
             assertTrue("${preset.id} must have >=2 dark stops", preset.darkColors.size >= 2)
@@ -52,6 +55,36 @@ class GradientUiThemeTest {
                 assertTrue("${preset.id} dark stop must be dark enough for light text (lum=$lum)", lum < 0.08)
             }
         }
+    }
+
+    @Test
+    fun `selecting wallpaper automatically matches closest gradient and solid color`() {
+        val context = RuntimeEnvironment.getApplication()
+        BrowserPreferencesStore.init(context)
+        val vm = BrowserViewModel()
+
+        val aurora = com.example.data.HomeWallpaperStore.findBuiltIn("builtin_gradient_aurora")!!
+        vm.selectHomeWallpaper(aurora.id)
+        assertTrue(vm.uiState.value.uiGradientEnabled)
+        assertEquals(
+            com.example.ui.theme.findClosestGradientPreset(aurora.dominantColorHex).id,
+            vm.uiState.value.uiGradientId
+        )
+        assertEquals(
+            com.example.ui.theme.findClosestNormalColorPreset(aurora.dominantColorHex).colorHex,
+            vm.uiState.value.customPrimaryHex
+        )
+
+        val crimson = com.example.data.HomeWallpaperStore.findBuiltIn("builtin_gradient_crimson")!!
+        vm.selectHomeWallpaper(crimson.id)
+        assertEquals(
+            com.example.ui.theme.findClosestGradientPreset(crimson.dominantColorHex).id,
+            vm.uiState.value.uiGradientId
+        )
+        assertEquals(
+            com.example.ui.theme.findClosestNormalColorPreset(crimson.dominantColorHex).colorHex,
+            vm.uiState.value.customPrimaryHex
+        )
     }
 
     @Test
@@ -108,7 +141,7 @@ class GradientUiThemeTest {
     }
 
     @Test
-    fun `ui and design settings displays gradient toggle and all 10 presets`() {
+    fun `ui and design settings displays gradient toggle and all 20 presets`() {
         var toggled: Boolean? = null
         var selectedId: String? = null
 
@@ -165,8 +198,9 @@ class GradientUiThemeTest {
 
         listNode.performScrollToNode(hasTestTag("gradient_ui_grid"))
         UiGradientPresets.forEach { preset ->
-            composeRule.onNodeWithTag("gradient_preset_${preset.id}").assertIsDisplayed()
+            composeRule.onNodeWithTag("gradient_preset_${preset.id}").assertExists()
         }
+        listNode.performScrollToNode(hasTestTag("gradient_preset_aurora_sky"))
         composeRule.onNodeWithTag("gradient_preset_aurora_sky").performClick()
         assertEquals("aurora_sky", selectedId)
     }

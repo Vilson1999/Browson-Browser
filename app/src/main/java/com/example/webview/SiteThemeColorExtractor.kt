@@ -59,8 +59,16 @@ object SiteThemeColorExtractor {
         return null
     }
 
+    const val LIGHT_BAR_COLOR_ARGB: Int = 0xFFFFFFFF.toInt()
+    const val DARK_BAR_COLOR_ARGB: Int = 0xFF121212.toInt()
+
+    fun resolveLightOrDarkBarColor(colorArgb: Int?): Int? {
+        if (colorArgb == null) return null
+        return if (isLightColor(colorArgb)) LIGHT_BAR_COLOR_ARGB else DARK_BAR_COLOR_ARGB
+    }
+
     fun resolveEffectiveBarColor(url: String?, extractedDomColorArgb: Int?): Int? {
-        return extractedDomColorArgb
+        return resolveLightOrDarkBarColor(extractedDomColorArgb)
     }
 
     fun parseCssColorToArgb(raw: String?): Int? {

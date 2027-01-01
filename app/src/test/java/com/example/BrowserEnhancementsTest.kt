@@ -33,6 +33,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -286,15 +287,48 @@ class BrowserEnhancementsTest {
 
         val vm1 = createManagedViewModel("visited_vm1")
         vm1.attachPersistence(context)
-        drainMainAndIo()
+        drainMainAndIo(500L)
 
         vm1.setExternalAppLinkMode(ExternalAppLinkMode.BROWSER_ONLY)
         vm1.setPullToRefreshEnabled(false)
         vm1.setSwipeToolbarToSwitchTabsEnabled(false)
-        vm1.onWebPageNavigated("https://docs.kotlinlang.org/guide", "Kotlin", canGoBack = false, canGoForward = false, recordHistory = true)
+        // Visiting a site NOT in bookmarks or speed dials should not save it to Per-Site Settings & Storage
+        vm1.onWebPageNavigated("https://once-visited.example.com/page", "Once", canGoBack = false, canGoForward = false, recordHistory = true)
         drainMainAndIo()
+        assertFalse("once-visited.example.com" in vm1.uiState.value.visitedDomains)
 
-        assertTrue("docs.kotlinlang.org" in vm1.uiState.value.visitedDomains)
+        // Adding a bookmark saves the host to Per-Site Settings & Storage
+        vm1.addBookmark("Kotlin", "https://docs.kotlinlang.org/guide")
+        vm1.onWebPageNavigated("https://docs.kotlinlang.org/guide", "Kotlin", canGoBack = false, canGoForward = false, recordHistory = true)
+        drainMainAndIo(400L)
+        assertTrue(
+            "Expected docs.kotlinlang.org in bookmarks: ${vm1.uiState.value.bookmarks.map { it.url }}",
+            vm1.uiState.value.bookmarks.any { it.url.contains("docs.kotlinlang.org") }
+        )
+        assertTrue(
+            "Expected docs.kotlinlang.org in visitedDomains before clean: ${vm1.uiState.value.visitedDomains}",
+            "docs.kotlinlang.org" in vm1.uiState.value.visitedDomains
+        )
+
+        // Pre-existing unsaved site + rule get cleared on Smart Clean while bookmark & speed dial stay
+        vm1.addSpeedDial("Dial", "https://dial.example.org/")
+        SiteSettingsStore.recordVisitedDomain("https://stale-visit.example.net")
+        SiteSettingsStore.updateRule("https://stale-visit.example.net") { it.copy(desktopMode = true) }
+        SiteSettingsStore.updateRule("https://dial.example.org") { it.copy(desktopMode = true) }
+        vm1.cleanUnnecessaryCacheNow(deepClean = false)
+        drainMainAndIo(400L)
+        assertTrue(
+            "Expected docs.kotlinlang.org after Smart Clean; visited=${vm1.uiState.value.visitedDomains}, bookmarks=${vm1.uiState.value.bookmarks.map { it.url }}",
+            "docs.kotlinlang.org" in vm1.uiState.value.visitedDomains
+        )
+        assertTrue(
+            "Expected dial.example.org after Smart Clean; visited=${vm1.uiState.value.visitedDomains}, dials=${vm1.uiState.value.speedDials.map { it.url }}",
+            "dial.example.org" in vm1.uiState.value.visitedDomains
+        )
+        assertFalse("stale-visit.example.net" in vm1.uiState.value.visitedDomains)
+        assertNull(SiteSettingsStore.getRule("https://stale-visit.example.net"))
+        assertTrue(SiteSettingsStore.getRule("https://dial.example.org")?.desktopMode == true)
+
         val backupJson = vm1.exportFullBackupJson()
 
         // Restart into fresh ViewModel

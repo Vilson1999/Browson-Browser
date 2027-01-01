@@ -546,8 +546,12 @@ class BrowserDownloadManager(
         }
     }
 
-    private fun readChunkSizeFor(downloadId: String): Int =
-        DownloadBandwidthLimiter.readChunkBytes(isTurtleModeEnabledFor(downloadId))
+    private fun readChunkSizeFor(downloadId: String): Int {
+        val turtle = isTurtleModeEnabledFor(downloadId)
+        val customLimit = perFileSpeedLimitsKbps[downloadId] ?: 0
+        val rateLimited = customLimit > 0 || (downloadSpeedLimitKbps > 0 && !isGlobalTurtleModeEnabled())
+        return DownloadBandwidthLimiter.readChunkBytes(turtleEnabled = turtle, rateLimited = rateLimited)
+    }
 
     private fun loadTurtlePrefs() {
         runCatching {
@@ -1653,19 +1657,21 @@ class BrowserDownloadManager(
                     channel.truncate(0L)
                     channel.position(0L)
                 }
+                val bos = java.io.BufferedOutputStream(fos, DIRECT_WRITE_BUFFER_BYTES)
                 return DirectOutputSink(
-                    writeBlock = { buf, len -> fos.write(buf, 0, len) },
-                    flushBlock = { fos.flush() },
-                    closeables = listOf(fos, rwPfd)
+                    writeBlock = { buf, len -> bos.write(buf, 0, len) },
+                    flushBlock = { bos.flush() },
+                    closeables = listOf(bos, fos, rwPfd)
                 )
             }
             val mode = if (resumeAtBytes > 0L) "wa" else "w"
             val os = appContext.contentResolver.openOutputStream(dest.uri, mode)
                 ?: throw IOException("Unable to open destination file stream")
+            val bos = java.io.BufferedOutputStream(os, DIRECT_WRITE_BUFFER_BYTES)
             return DirectOutputSink(
-                writeBlock = { buf, len -> os.write(buf, 0, len) },
-                flushBlock = { os.flush() },
-                closeables = listOf(os)
+                writeBlock = { buf, len -> bos.write(buf, 0, len) },
+                flushBlock = { bos.flush() },
+                closeables = listOf(bos, os)
             )
         }
         val targetFile = dest.fallbackFile ?: throw IOException("Missing destination file")
@@ -1681,10 +1687,11 @@ class BrowserDownloadManager(
             )
         }
         val fos = FileOutputStream(targetFile, false)
+        val bos = java.io.BufferedOutputStream(fos, DIRECT_WRITE_BUFFER_BYTES)
         return DirectOutputSink(
-            writeBlock = { buf, len -> fos.write(buf, 0, len) },
-            flushBlock = { fos.flush() },
-            closeables = listOf(fos)
+            writeBlock = { buf, len -> bos.write(buf, 0, len) },
+            flushBlock = { bos.flush() },
+            closeables = listOf(bos, fos)
         )
     }
 
@@ -2505,7 +2512,8 @@ class BrowserDownloadManager(
                     debugStage = "openDirectSink:${directDest.localUriString}"
                     openDirectOutputSink(directDest, if (isResumed) existingBytes else 0L).use { output ->
                         debugStage = "readingLoop"
-                        val buffer = ByteArray(DownloadBandwidthLimiter.DEFAULT_READ_CHUNK_BYTES)
+                        val buffer = ByteArray(DownloadBandwidthLimiter.FAST_READ_CHUNK_BYTES)
+                        var lastFlushTimeMs = lastReportTimeMs
                         while (true) {
                             currentCoroutineContext().ensureActive()
                             if (!isHandleStillValid(handle)) return
@@ -2523,7 +2531,10 @@ class BrowserDownloadManager(
                                     (downloaded - lastReportedBytes >= 2L * 1024L * 1024L && now - lastReportTimeMs >= 200L)
                                 ) {
                                     val updatedTotal = if (resolvedTotalBytes > 0L) maxOf(resolvedTotalBytes, downloaded) else 0L
-                                    output.flush()
+                                    if (now - lastFlushTimeMs >= DIRECT_FLUSH_INTERVAL_MS) {
+                                        output.flush()
+                                        lastFlushTimeMs = now
+                                    }
                                     val wrote = runIfHandleActive(handle) {
                                         val speed = computeSpeed(currentItem.id, downloaded, now)
                                         repository.updateProgress(
@@ -3259,8 +3270,8 @@ class BrowserDownloadManager(
                         throw FallbackToSingleThreadException()
                     }
                     val retryAfterMs = DownloadHttpCompat.parseRetryAfterMillis(segResp.header("Retry-After"))
-                    val backoffMs = retryAfterMs ?: (400L * (1 shl attempt.coerceAtMost(4)))
-                    delay(backoffMs.coerceIn(250L, 5_000L))
+                    val backoffMs = retryAfterMs ?: (300L * (1 shl attempt.coerceAtMost(4)))
+                    delay(backoffMs.coerceIn(200L, 4_000L))
                     continue
                 }
                 if (code != 206) {
@@ -3280,7 +3291,7 @@ class BrowserDownloadManager(
                 val body = segResp.body ?: throw IOException("Empty segment response")
                 var writtenInSeg = existingSegLen
                 body.byteStream().use { input ->
-                    val buffer = ByteArray(DownloadBandwidthLimiter.DEFAULT_READ_CHUNK_BYTES)
+                    val buffer = ByteArray(DownloadBandwidthLimiter.FAST_READ_CHUNK_BYTES)
                     while (writtenInSeg < expectedLen) {
                         currentCoroutineContext().ensureActive()
                         if (!isHandleStillValid(handle)) {
@@ -3315,7 +3326,8 @@ class BrowserDownloadManager(
                                     lastReportedBytes.set(combined)
                                     val prevMetaTime = lastMetaPersistTimeMs.get()
                                     if (segmentJustFinished ||
-                                        (now - prevMetaTime >= 1500L && lastMetaPersistTimeMs.compareAndSet(prevMetaTime, now))
+                                        (now - prevMetaTime >= MULTI_THREAD_META_PERSIST_INTERVAL_MS &&
+                                            lastMetaPersistTimeMs.compareAndSet(prevMetaTime, now))
                                     ) {
                                         lastMetaPersistTimeMs.set(now)
                                         runCatching {
@@ -4479,6 +4491,9 @@ class BrowserDownloadManager(
         const val DEFAULT_MULTI_THREAD_COUNT = 4
         const val MULTI_THREAD_MIN_SIZE_BYTES = 64L * 1024L
         private const val MULTI_THREAD_MAX_SEGMENT_RETRIES = 5
+        private const val MULTI_THREAD_META_PERSIST_INTERVAL_MS = 3_000L
+        private const val DIRECT_WRITE_BUFFER_BYTES = 256 * 1024
+        private const val DIRECT_FLUSH_INTERVAL_MS = 1_000L
         private val multiThreadMetaLock = Any()
 
         const val UNLIMITED_SPEED_LIMIT_KBPS = DownloadBandwidthLimiter.UNLIMITED_KBPS
@@ -4579,7 +4594,7 @@ class BrowserDownloadManager(
             withContext(Dispatchers.IO) {
                 runCatching {
                     val digest = MessageDigest.getInstance("SHA-256")
-                    val buffer = ByteArray(16 * 1024)
+                    val buffer = ByteArray(64 * 1024)
                     val parsed = item.localUri?.takeIf { it.isNotBlank() }?.let { Uri.parse(it.trim()) }
                     val fileCandidate = when {
                         parsed?.scheme == "file" && !parsed.path.isNullOrBlank() -> File(parsed.path!!)
@@ -4616,14 +4631,14 @@ class BrowserDownloadManager(
         private val sharedDefaultHttpClient: OkHttpClient by lazy {
             val dispatcher = okhttp3.Dispatcher().apply {
                 maxRequests = 64
-                maxRequestsPerHost = 12
+                maxRequestsPerHost = 16
             }
             OkHttpClient.Builder()
                 .dispatcher(dispatcher)
-                .connectionPool(okhttp3.ConnectionPool(16, 2L, TimeUnit.MINUTES))
-                .connectTimeout(20, TimeUnit.SECONDS)
-                .readTimeout(45, TimeUnit.SECONDS)
-                .writeTimeout(45, TimeUnit.SECONDS)
+                .connectionPool(okhttp3.ConnectionPool(24, 3L, TimeUnit.MINUTES))
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(30, TimeUnit.SECONDS)
+                .writeTimeout(30, TimeUnit.SECONDS)
                 .pingInterval(25, TimeUnit.SECONDS)
                 .followRedirects(true)
                 .followSslRedirects(true)

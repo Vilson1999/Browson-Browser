@@ -858,9 +858,10 @@ class BrowserViewModel(
             }
         }
         if (shouldRecordHistory) {
-            SiteSettingsStore.recordVisitedDomain(url)
-            val updatedDomains = SiteSettingsStore.getVisitedDomains()
-            _uiState.update { it.copy(visitedDomains = updatedDomains) }
+            if (SiteSettingsStore.recordVisitedDomainIfAllowed(url, savedBookmarkAndSpeedDialHosts())) {
+                val updatedDomains = SiteSettingsStore.getVisitedDomains()
+                _uiState.update { it.copy(visitedDomains = updatedDomains) }
+            }
             viewModelScope.launch(Dispatchers.IO) {
                 resolveHistoryRepository()?.recordVisit(url, pageTitle)
             }
@@ -1008,9 +1009,10 @@ class BrowserViewModel(
         syncBackgroundMediaHost()
         persistNormalTabs()
         if (shouldRecord) {
-            SiteSettingsStore.recordVisitedDomain(cleanUrl)
-            val updatedDomains = SiteSettingsStore.getVisitedDomains()
-            _uiState.update { it.copy(visitedDomains = updatedDomains) }
+            if (SiteSettingsStore.recordVisitedDomainIfAllowed(cleanUrl, savedBookmarkAndSpeedDialHosts())) {
+                val updatedDomains = SiteSettingsStore.getVisitedDomains()
+                _uiState.update { it.copy(visitedDomains = updatedDomains) }
+            }
             viewModelScope.launch(Dispatchers.IO) {
                 resolveHistoryRepository()?.recordVisit(cleanUrl, resolvedTitle)
             }
@@ -1201,6 +1203,8 @@ class BrowserViewModel(
             colorHex = colors[_uiState.value.speedDials.size % colors.size]
         )
         _uiState.update { it.copy(speedDials = it.speedDials + newItem, showAddSpeedDialDialog = false) }
+        SiteSettingsStore.recordVisitedDomain(newItem.url)
+        _uiState.update { it.copy(visitedDomains = SiteSettingsStore.getVisitedDomains()) }
         BrowserPreferencesStore.saveSpeedDials(_uiState.value.speedDials)
     }
 
@@ -1474,6 +1478,8 @@ class BrowserViewModel(
                 showAddBookmarkDialog = false
             )
         }
+        SiteSettingsStore.recordVisitedDomain(newItem.url)
+        _uiState.update { it.copy(visitedDomains = SiteSettingsStore.getVisitedDomains()) }
         BrowserPreferencesStore.saveBookmarksCache(updatedBookmarks, sync = false)
         updatedHomeFolders?.let { BrowserPreferencesStore.saveHomeBookmarkFolders(it) }
         viewModelScope.launch(Dispatchers.IO) {
@@ -1899,6 +1905,8 @@ class BrowserViewModel(
                     homeBookmarkFolders = nextHomeFolders
                 )
             }
+            newBookmarks.forEach { SiteSettingsStore.recordVisitedDomain(it.url) }
+            _uiState.update { it.copy(visitedDomains = SiteSettingsStore.getVisitedDomains()) }
             updatedHomeFolders?.let { BrowserPreferencesStore.saveHomeBookmarkFolders(it) }
             viewModelScope.launch(Dispatchers.IO) {
                 createdFolders.forEach { bookmarkRepository?.saveFolder(it) }
@@ -4273,9 +4281,10 @@ class BrowserViewModel(
             persistNormalTabs()
             if (!openInBackground) {
                 viewModelScope.launch(Dispatchers.IO) {
-                    SiteSettingsStore.recordVisitedDomain(normalized)
-                    val updatedDomains = SiteSettingsStore.getVisitedDomains()
-                    _uiState.update { it.copy(visitedDomains = updatedDomains) }
+                    if (SiteSettingsStore.recordVisitedDomainIfAllowed(normalized, savedBookmarkAndSpeedDialHosts())) {
+                        val updatedDomains = SiteSettingsStore.getVisitedDomains()
+                        _uiState.update { it.copy(visitedDomains = updatedDomains) }
+                    }
                     resolveHistoryRepository()?.recordVisit(normalized, normalized)
                 }
             }
@@ -5000,6 +5009,16 @@ class BrowserViewModel(
         persistSettings()
     }
 
+    private fun applyMatchedWallpaperTheme(state: BrowserUiState, wallpaper: HomeWallpaperItem): BrowserUiState {
+        val matchedGradient = com.example.ui.theme.findClosestGradientPreset(wallpaper.dominantColorHex)
+        val matchedColor = com.example.ui.theme.findClosestNormalColorPreset(wallpaper.dominantColorHex)
+        return state.copy(
+            uiGradientEnabled = true,
+            uiGradientId = matchedGradient.id,
+            customPrimaryHex = matchedColor.colorHex
+        )
+    }
+
     fun setHomeWallpaperEnabled(enabled: Boolean) {
         _uiState.update { state ->
             val targetId = if (enabled) {
@@ -5009,10 +5028,17 @@ class BrowserViewModel(
             } else {
                 state.selectedHomeWallpaperId
             }
-            state.copy(
+            val next = state.copy(
                 homeWallpaperEnabled = enabled && targetId != null,
                 selectedHomeWallpaperId = targetId
             )
+            if (enabled && targetId != null) {
+                val wp = state.homeWallpapers.firstOrNull { it.id == targetId }
+                    ?: HomeWallpaperStore.findBuiltIn(targetId)
+                if (wp != null) applyMatchedWallpaperTheme(next, wp) else next
+            } else {
+                next
+            }
         }
         persistSettings()
     }
@@ -5025,14 +5051,17 @@ class BrowserViewModel(
                     selectedHomeWallpaperId = null
                 )
             } else {
-                val exists = state.homeWallpapers.any { it.id == wallpaperId } ||
-                    HomeWallpaperStore.findBuiltIn(wallpaperId) != null
-                if (!exists) {
+                val targetWallpaper = state.homeWallpapers.firstOrNull { it.id == wallpaperId }
+                    ?: HomeWallpaperStore.findBuiltIn(wallpaperId)
+                if (targetWallpaper == null) {
                     state
                 } else {
-                    state.copy(
-                        homeWallpaperEnabled = true,
-                        selectedHomeWallpaperId = wallpaperId
+                    applyMatchedWallpaperTheme(
+                        state.copy(
+                            homeWallpaperEnabled = true,
+                            selectedHomeWallpaperId = wallpaperId
+                        ),
+                        targetWallpaper
                     )
                 }
             }
@@ -5057,10 +5086,13 @@ class BrowserViewModel(
                         val updated = HomeWallpaperStore.sortWallpapersWithPinnedFirst(
                             listOf(item) + state.homeWallpapers.filterNot { it.id == item.id }
                         )
-                        state.copy(
-                            homeWallpapers = updated,
-                            selectedHomeWallpaperId = item.id,
-                            homeWallpaperEnabled = true
+                        applyMatchedWallpaperTheme(
+                            state.copy(
+                                homeWallpapers = updated,
+                                selectedHomeWallpaperId = item.id,
+                                homeWallpaperEnabled = true
+                            ),
+                            item
                         )
                     }
                     persistSettings()
@@ -5383,6 +5415,59 @@ class BrowserViewModel(
         persistSettings()
     }
 
+    fun setAutoCleanCache24hEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(autoCleanCache24hEnabled = enabled) }
+        persistSettings()
+    }
+
+    fun setAutoCleanCache7dEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(autoCleanCache7dEnabled = enabled) }
+        persistSettings()
+    }
+
+    fun setAutoCleanCache14dEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(autoCleanCache14dEnabled = enabled) }
+        persistSettings()
+    }
+
+    fun runForegroundScheduledCacheCleanupIfDue() {
+        if (!isAppInForeground) return
+        val ctx = appContextRef ?: return
+        val state = _uiState.value
+        if (!state.autoCleanCache24hEnabled &&
+            !state.autoCleanCache7dEnabled &&
+            !state.autoCleanCache14dEnabled
+        ) {
+            return
+        }
+        val activeIds = activeNormalWebTabIds(state)
+        val retainSmart = state.sessionRestoreMode != SessionRestoreMode.START_CLEAN_HOME
+        val nowMs = clockMsProvider()
+        viewModelScope.launch(Dispatchers.IO) {
+            if (!isAppInForeground) return@launch
+            val report = com.example.webview.SmartCacheManager.runForegroundTieredCleanupIfDue(
+                context = ctx,
+                activeNormalTabIds = activeIds,
+                retainActiveSmartCache = retainSmart,
+                smartCacheEnabled = state.smartCacheEnabled,
+                enable24h = state.autoCleanCache24hEnabled,
+                enable7d = state.autoCleanCache7dEnabled,
+                enable14d = state.autoCleanCache14dEnabled,
+                nowMs = nowMs,
+                onPruneUnsavedSites = { pruneUnsavedSiteSettingsAndStorage(_uiState.value) }
+            )
+            if (report != null) {
+                val stats = com.example.webview.SmartCacheManager.inspectStats(ctx, activeIds)
+                _uiState.update {
+                    it.copy(
+                        smartCacheStats = stats,
+                        visitedDomains = SiteSettingsStore.getVisitedDomains()
+                    )
+                }
+            }
+        }
+    }
+
     fun refreshSmartCacheStats() {
         val ctx = appContextRef ?: return
         viewModelScope.launch(Dispatchers.IO) {
@@ -5405,6 +5490,37 @@ class BrowserViewModel(
         _uiState.update { it.copy(smartCacheStats = stats) }
     }
 
+    private fun savedBookmarkAndSpeedDialHosts(state: BrowserUiState = _uiState.value): Set<String> = buildSet {
+        state.bookmarks.forEach { bookmark ->
+            val host = SiteSettingsStore.normalizeHost(bookmark.url)
+            if (host.isNotBlank() && host.contains('.')) add(host)
+        }
+        state.speedDials.forEach { dial ->
+            val host = SiteSettingsStore.normalizeHost(dial.url)
+            if (host.isNotBlank() && host.contains('.')) add(host)
+        }
+    }
+
+    private fun pruneUnsavedSiteSettingsAndStorage(state: BrowserUiState = _uiState.value): Int {
+        val removedHosts = SiteSettingsStore.pruneToSavedHosts(
+            keepHosts = savedBookmarkAndSpeedDialHosts(state),
+            clearRulesToo = true
+        )
+        removedHosts.forEach { domain ->
+            clearOriginWebDataForDomain(domain)
+        }
+        if (removedHosts.isNotEmpty()) {
+            val remaining = SiteSettingsStore.getVisitedDomains()
+            _uiState.update {
+                it.copy(
+                    visitedDomains = remaining,
+                    siteRulesVersion = it.siteRulesVersion + 1
+                )
+            }
+        }
+        return removedHosts.size
+    }
+
     fun cleanUnnecessaryCacheNow(deepClean: Boolean = false) {
         val ctx = appContextRef ?: return
         val state = _uiState.value
@@ -5423,18 +5539,23 @@ class BrowserViewModel(
                 maxPagesPerTab = maxPagesPerTab,
                 deepClean = deepClean
             )
+            val clearedUnsavedSites = pruneUnsavedSiteSettingsAndStorage(_uiState.value)
             val stats = com.example.webview.SmartCacheManager.inspectStats(ctx, activeIds)
             val freedLabel = formatSmartBytes(report.freedBytes)
             val pagesLabel = if (state.smartCacheEnabled) "smart pages" else "cached pages"
             val modeLabel = if (report.isDeepClean) "Deep Clean" else "Smart Clean"
+            val sitesSuffix = if (clearedUnsavedSites > 0) " • Cleared $clearedUnsavedSites unsaved site(s)" else ""
             val msg = if (report.deletedFiles > 0) {
-                "$modeLabel removed ${report.deletedFiles} files ($freedLabel) • Kept ${report.retainedPages} $pagesLabel"
+                "$modeLabel removed ${report.deletedFiles} files ($freedLabel)$sitesSuffix • Kept ${report.retainedPages} $pagesLabel"
+            } else if (clearedUnsavedSites > 0) {
+                "$modeLabel cleared $clearedUnsavedSites unsaved site(s) • Keeping ${report.retainedPages} $pagesLabel"
             } else {
                 "$modeLabel: already clean • Keeping ${report.retainedPages} $pagesLabel"
             }
             _uiState.update {
                 it.copy(
                     smartCacheStats = stats,
+                    visitedDomains = SiteSettingsStore.getVisitedDomains(),
                     lastCacheCleanupMessage = msg
                 )
             }
@@ -5470,6 +5591,7 @@ class BrowserViewModel(
                     clearUnnecessarySystemCache = state.clearUnnecessaryCacheOnExit,
                     maxPagesPerTab = maxPagesPerTab
                 )
+                pruneUnsavedSiteSettingsAndStorage(state)
                 if (state.sessionRestoreMode == SessionRestoreMode.START_CLEAN_HOME) {
                     com.example.webview.WebViewTabStateStore.clearAllStates(ctx)
                 } else {
@@ -5567,7 +5689,8 @@ class BrowserViewModel(
                                     savedLogins = savedLoginsSnapshot,
                                     neverSaveDomains = neverSaveSnapshot,
                                     configOverride = backupCfg,
-                                    skipIfRecentAtNowMs = nowMs
+                                    skipIfRecentAtNowMs = nowMs,
+                                    skipIfUnchanged = true
                                 )
                             }
                         }
@@ -5622,6 +5745,7 @@ class BrowserViewModel(
                                     clearUnnecessarySystemCache = postClearState.clearUnnecessaryCacheOnExit,
                                     maxPagesPerTab = maxPagesPerTab
                                 )
+                                pruneUnsavedSiteSettingsAndStorage(postClearState)
                                 if (postClearState.sessionRestoreMode == SessionRestoreMode.START_CLEAN_HOME) {
                                     com.example.webview.WebViewTabStateStore.clearAllStates(ctx)
                                 } else {
@@ -6336,6 +6460,9 @@ class BrowserViewModel(
                 timedFrozenTabIds = emptySet(),
                 smartCacheEnabled = true,
                 clearUnnecessaryCacheOnExit = true,
+                autoCleanCache24hEnabled = true,
+                autoCleanCache7dEnabled = true,
+                autoCleanCache14dEnabled = false,
                 clearDataOnExitSelection = ClearDataSelection.NONE,
                 lastCacheCleanupMessage = null
             ).let { resetState ->
@@ -7895,7 +8022,11 @@ class BrowserViewModel(
         }
     }
 
-    fun triggerAutoBackupIfDue(isAppExit: Boolean, runSynchronously: Boolean = false) {
+    fun triggerAutoBackupIfDue(
+        isAppExit: Boolean,
+        runSynchronously: Boolean = false,
+        skipIfUnchanged: Boolean = true
+    ) {
         val ctx = appContextRef ?: return
         val cfg = _uiState.value.autoBackupConfig
         val nowMs = clockMsProvider()
@@ -7909,7 +8040,8 @@ class BrowserViewModel(
                             context = ctx,
                             uiState = snapshot,
                             configOverride = cfg,
-                            skipIfRecentAtNowMs = nowMs
+                            skipIfRecentAtNowMs = nowMs,
+                            skipIfUnchanged = skipIfUnchanged
                         )
                     }
                 }
@@ -7921,7 +8053,8 @@ class BrowserViewModel(
                     context = ctx,
                     uiState = snapshot,
                     configOverride = cfg,
-                    skipIfRecentAtNowMs = nowMs
+                    skipIfRecentAtNowMs = nowMs,
+                    skipIfUnchanged = skipIfUnchanged
                 )
                 val refreshed = com.example.data.AutoBackupManager.loadConfig()
                 withContext(Dispatchers.Main) {

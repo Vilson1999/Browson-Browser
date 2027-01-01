@@ -176,7 +176,7 @@ object DataSavingOptimizer {
                         if (host.endsWith('.imgix.net')) {
                             var changedIx = false;
                             var ixQ = parseInt(u.searchParams.get('q') || '', 10);
-                            if (isNaN(ixQ) || ixQ > 55) { u.searchParams.set('q', '55'); changedIx = true; }
+                            if (isNaN(ixQ) || ixQ > 50) { u.searchParams.set('q', '50'); changedIx = true; }
                             if (!u.searchParams.get('auto')) { u.searchParams.set('auto', 'format,compress'); changedIx = true; }
                             return changedIx ? u.toString() : null;
                         }
@@ -185,18 +185,38 @@ object DataSavingOptimizer {
                         if (!isAnimated && host === 'images.unsplash.com') {
                             var changedUn = false;
                             var unQ = parseInt(u.searchParams.get('q') || '', 10);
-                            if (isNaN(unQ) || unQ > 55) { u.searchParams.set('q', '55'); changedUn = true; }
+                            if (isNaN(unQ) || unQ > 50) { u.searchParams.set('q', '50'); changedUn = true; }
                             var unW = parseInt(u.searchParams.get('w') || '', 10);
-                            if (isNaN(unW) || unW > 800) { u.searchParams.set('w', '800'); changedUn = true; }
+                            if (isNaN(unW) || unW > 640) { u.searchParams.set('w', '640'); changedUn = true; }
                             if (!u.searchParams.get('auto')) { u.searchParams.set('auto', 'format'); changedUn = true; }
                             return changedUn ? u.toString() : null;
+                        }
+
+                        // Twitter / X media
+                        if (!isAnimated && host === 'pbs.twimg.com' && path.indexOf('/media/') !== -1) {
+                            var twName = (u.searchParams.get('name') || '').toLowerCase();
+                            if (!twName || twName === 'orig' || twName === 'large' || twName === '4096x4096' || twName === 'medium') {
+                                u.searchParams.set('name', 'small');
+                                return u.toString();
+                            }
+                            return null;
+                        }
+
+                        // Medium images
+                        if (!isAnimated && host === 'miro.medium.com') {
+                            var medNext = path.replace(/\/resize:fit:(1[2-9]\d\d|[2-9]\d\d\d)\//i, '/resize:fit:720/');
+                            if (medNext !== path) {
+                                u.pathname = medNext;
+                                return u.toString();
+                            }
+                            return null;
                         }
 
                         // Shopify CDN (static images only)
                         if (host === 'cdn.shopify.com' && /\.(jpe?g|png|webp)$/i.test(path)) {
                             var shW = parseInt(u.searchParams.get('width') || '', 10);
-                            if (isNaN(shW) || shW > 720) {
-                                u.searchParams.set('width', '720');
+                            if (isNaN(shW) || shW > 600) {
+                                u.searchParams.set('width', '600');
                                 return u.toString();
                             }
                             return null;
@@ -205,8 +225,8 @@ object DataSavingOptimizer {
                         // WordPress Jetpack Photon (static images only; leave GIFs plain)
                         if (!isAnimated && /^i[0-3]\.wp\.com$/.test(host) && /\.(jpe?g|png|webp)$/i.test(path)) {
                             var wpQ = parseInt(u.searchParams.get('quality') || '', 10);
-                            if (isNaN(wpQ) || wpQ > 60) {
-                                u.searchParams.set('quality', '60');
+                            if (isNaN(wpQ) || wpQ > 55) {
+                                u.searchParams.set('quality', '55');
                                 return u.toString();
                             }
                             return null;
@@ -381,6 +401,37 @@ object DataSavingOptimizer {
                     return isMuted && isLoop && !hasControls;
                 }
 
+                var gifPauseObserver = null;
+                function ensureGifPauseObserver() {
+                    if (gifPauseObserver || typeof IntersectionObserver !== 'function') return gifPauseObserver;
+                    try {
+                        gifPauseObserver = new IntersectionObserver(function(entries) {
+                            if (!isEnabled()) return;
+                            for (var i = 0; i < entries.length; i++) {
+                                var entry = entries[i];
+                                var v = entry.target;
+                                if (!entry.isIntersecting && v && !v.paused && (!v.dataset || v.dataset.browsonUserPlayed !== '1')) {
+                                    try { v.pause(); } catch (e) {}
+                                }
+                            }
+                        }, { rootMargin: '80px 0px' });
+                    } catch (e) {}
+                    return gifPauseObserver;
+                }
+
+                function isYouTubePageHost() {
+                    try {
+                        var host = (location && location.hostname ? location.hostname : '').toLowerCase();
+                        return host === 'youtube.com' ||
+                            host.endsWith('.youtube.com') ||
+                            host === 'youtube-nocookie.com' ||
+                            host.endsWith('.youtube-nocookie.com') ||
+                            host === 'youtu.be';
+                    } catch (e) {
+                        return false;
+                    }
+                }
+
                 function optimizeNode(root) {
                     if (!isEnabled() || !root || root.nodeType !== 1) return;
                     var tag = (root.tagName || '').toUpperCase();
@@ -443,10 +494,26 @@ object DataSavingOptimizer {
                         }
                     }
 
+                    // Handle <audio> eagerly downloading media on non-YouTube pages
+                    if (tag === 'AUDIO' && !isYouTubePageHost() && root.id !== 'browson-audio-mode-el') {
+                        if (root.hasAttribute('autoplay')) {
+                            root.setAttribute('data-browson-had-autoplay', '1');
+                            root.removeAttribute('autoplay');
+                            root.autoplay = false;
+                            try { if (!root.dataset.browsonUserPlayed) root.pause(); } catch (e) {}
+                        }
+                        if (!root.hasAttribute('data-browson-orig-preload')) {
+                            root.setAttribute('data-browson-orig-preload', root.getAttribute('preload') || '');
+                        }
+                        if (root.getAttribute('preload') !== 'none' && root.getAttribute('preload') !== 'metadata') {
+                            root.setAttribute('preload', 'metadata');
+                        }
+                    }
+
                     // Handle <video> (preserve first frame on GIF-like looping muted videos so they never look blank)
                     if (tag === 'VIDEO') {
                         var gifLike = isGifLikeVideo(root);
-                        if (root.hasAttribute('autoplay')) {
+                        if (!isYouTubePageHost() && root.hasAttribute('autoplay')) {
                             root.setAttribute('data-browson-had-autoplay', '1');
                             root.removeAttribute('autoplay');
                             root.autoplay = false;
@@ -461,37 +528,34 @@ object DataSavingOptimizer {
                         if (root.getAttribute('preload') !== desiredPreload) {
                             root.setAttribute('preload', desiredPreload);
                         }
-                        if (gifLike && !root.hasAttribute('data-browson-gif-tap')) {
-                            root.setAttribute('data-browson-gif-tap', '1');
-                            root.addEventListener('click', function() {
-                                try {
-                                    root.dataset.browsonUserPlayed = '1';
-                                    if (root.paused) {
-                                        var p = root.play();
-                                        if (p && typeof p.catch === 'function') p.catch(function() {});
-                                    } else {
-                                        root.pause();
-                                    }
-                                } catch (e) {}
-                            });
+                        if (gifLike) {
+                            var obs = ensureGifPauseObserver();
+                            if (obs && !root.hasAttribute('data-browson-gif-observed')) {
+                                root.setAttribute('data-browson-gif-observed', '1');
+                                try { obs.observe(root); } catch (e) {}
+                            }
+                            if (!root.hasAttribute('data-browson-gif-tap')) {
+                                root.setAttribute('data-browson-gif-tap', '1');
+                                root.addEventListener('click', function() {
+                                    try {
+                                        root.dataset.browsonUserPlayed = '1';
+                                        if (root.paused) {
+                                            var p = root.play();
+                                            if (p && typeof p.catch === 'function') p.catch(function() {});
+                                        } else {
+                                            root.pause();
+                                        }
+                                    } catch (e) {}
+                                });
+                            }
                         }
                     }
                 }
 
-                var lastYtCapMs = 0;
-                function capYouTubeQuality() {
-                    if (!isEnabled()) return;
-                    var now = Date.now();
-                    if (now - lastYtCapMs < 1500) return;
-                    lastYtCapMs = now;
+                function syncMediaQualityCeiling() {
                     try {
-                        var host = (location && location.hostname ? location.hostname : '').toLowerCase();
-                        if (host.indexOf('youtube.com') === -1) return;
-                        var player = document.getElementById('movie_player') || document.querySelector('.html5-video-player');
-                        if (player && typeof player.setPlaybackQualityRange === 'function') {
-                            player.setPlaybackQualityRange('small', 'medium');
-                        } else if (player && typeof player.setPlaybackQuality === 'function') {
-                            player.setPlaybackQuality('medium');
+                        if (typeof window.__browsonSyncMediaQualityPolicy === 'function') {
+                            window.__browsonSyncMediaQualityPolicy();
                         }
                     } catch (e) {}
                 }
@@ -500,11 +564,11 @@ object DataSavingOptimizer {
                     if (!isEnabled()) return;
                     var scope = root && root.querySelectorAll ? root : document;
                     if (scope.nodeType === 1) optimizeNode(scope);
-                    var items = scope.querySelectorAll('link[rel="prefetch"], link[rel="prerender"], link[rel="preload"], img, source[srcset], video');
+                    var items = scope.querySelectorAll('link[rel="prefetch"], link[rel="prerender"], link[rel="preload"], img, source[srcset], video, audio');
                     for (var i = 0; i < items.length; i++) {
                         optimizeNode(items[i]);
                     }
-                    capYouTubeQuality();
+                    syncMediaQualityCeiling();
                 }
 
                 function restoreTree() {
@@ -547,6 +611,7 @@ object DataSavingOptimizer {
                     } else if (prev) {
                         restoreTree();
                     }
+                    syncMediaQualityCeiling();
                 };
 
                 // Mark user-initiated video play so we never pause videos the user clicked

@@ -56,7 +56,8 @@ data class AutoBackupResult(
     val locationLabel: String,
     val isEncrypted: Boolean,
     val timestampMillis: Long,
-    val sectionsCount: Int
+    val sectionsCount: Int,
+    val skippedUnchanged: Boolean = false
 )
 
 object AutoBackupManager {
@@ -75,6 +76,7 @@ object AutoBackupManager {
     private const val KEY_LAST_BACKUP_AT = "last_backup_at_millis"
     private const val KEY_LAST_BACKUP_STATUS = "last_backup_status"
     private const val KEY_LAST_BACKUP_SUCCEEDED = "last_backup_succeeded"
+    private const val KEY_LAST_BACKUP_HASH = "last_backup_sha256"
     private const val KEY_ENCRYPTED_PASSPHRASE = "encrypted_passphrase_v1"
 
     private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
@@ -172,9 +174,19 @@ object AutoBackupManager {
             putLong(KEY_LAST_BACKUP_AT, sanitized.lastBackupAtMillis)
             putString(KEY_LAST_BACKUP_STATUS, sanitized.lastBackupStatus)
             putBoolean(KEY_LAST_BACKUP_SUCCEEDED, sanitized.lastBackupSucceeded)
+            if (!sanitized.enabled) {
+                remove(KEY_LAST_BACKUP_HASH)
+            }
             if (sync) commit() else apply()
         }
         return sanitized
+    }
+
+    fun getLastBackupHash(): String? =
+        prefs?.getString(KEY_LAST_BACKUP_HASH, null)?.takeIf { it.isNotBlank() }
+
+    private fun saveLastBackupHash(hash: String) {
+        prefs?.edit()?.putString(KEY_LAST_BACKUP_HASH, hash)?.commit()
     }
 
     fun hasPassphrase(): Boolean =
@@ -343,7 +355,8 @@ object AutoBackupManager {
         savedLogins: List<SavedLoginEntry> = SavedLoginStore.getAllLogins(),
         neverSaveDomains: Set<String> = SavedLoginStore.getNeverSaveDomains(),
         configOverride: AutoBackupConfig? = null,
-        skipIfRecentAtNowMs: Long? = null
+        skipIfRecentAtNowMs: Long? = null,
+        skipIfUnchanged: Boolean = false
     ): Result<AutoBackupResult> = synchronized(backupLock) {
         init(context)
         SavedLoginStore.init(context)
@@ -357,7 +370,8 @@ object AutoBackupManager {
                         locationLabel = latestConfig.folderLabel,
                         isEncrypted = latestConfig.hasPassphrase,
                         timestampMillis = latestConfig.lastBackupAtMillis,
-                        sectionsCount = selectedSections(latestConfig).size
+                        sectionsCount = selectedSections(latestConfig).size,
+                        skippedUnchanged = true
                     )
                 )
             }
@@ -367,21 +381,48 @@ object AutoBackupManager {
             return Result.failure(IllegalArgumentException("Select at least one category for auto backup"))
         }
         val passphrase = getPassphraseForBackup()?.takeIf { it.isNotBlank() }
-
-        val exportResult = MasterBackupManager.exportMasterBackupJson(
+        val targetKey = config.folderTreeUri
+            ?.takeIf { it.isNotBlank() }
+            ?: "${uiState.downloadTreeUri.orEmpty()}|${uiState.downloadDirectoryType.orEmpty()}"
+        val previousHash = if (config.lastBackupSucceeded && config.lastBackupAtMillis > 0L) {
+            getLastBackupHash()
+        } else {
+            null
+        }
+        val nowMs = System.currentTimeMillis()
+        val exportResult = MasterBackupManager.exportMasterBackupWithHash(
             uiState = uiState,
             sections = sections,
             savedLogins = savedLogins,
             neverSaveDomains = neverSaveDomains,
-            passphrase = passphrase
+            passphrase = passphrase,
+            targetKey = targetKey,
+            previousHash = previousHash,
+            skipIfUnchanged = skipIfUnchanged,
+            exportedAtMillis = nowMs
         )
-        val (payloadJson, isEncrypted) = exportResult.getOrElse { err ->
+        val exported = exportResult.getOrElse { err ->
             val msg = err.message ?: "Could not build backup"
-            recordOutcome(config, System.currentTimeMillis(), msg, succeeded = false)
+            recordOutcome(config, nowMs, msg, succeeded = false)
             return Result.failure(err)
         }
-
-        val nowMs = System.currentTimeMillis()
+        if (exported == null) {
+            val isEncrypted = passphrase != null
+            val latestFileName = sanitizeBackupFileName(
+                if (isEncrypted) LATEST_ENCRYPTED_FILE_NAME else LATEST_PLAIN_FILE_NAME
+            )
+            return Result.success(
+                AutoBackupResult(
+                    fileName = latestFileName,
+                    locationLabel = config.folderLabel,
+                    isEncrypted = isEncrypted,
+                    timestampMillis = config.lastBackupAtMillis,
+                    sectionsCount = sections.size,
+                    skippedUnchanged = true
+                )
+            )
+        }
+        val (payloadJson, isEncrypted, contentHash) = exported
         val latestFileName = sanitizeBackupFileName(
             if (isEncrypted) LATEST_ENCRYPTED_FILE_NAME else LATEST_PLAIN_FILE_NAME
         )
@@ -413,13 +454,15 @@ object AutoBackupManager {
                     "Backup saved to $locationLabel"
                 }
                 recordOutcome(config, nowMs, statusMsg, succeeded = true)
+                saveLastBackupHash(contentHash)
                 Result.success(
                     AutoBackupResult(
                         fileName = latestFileName,
                         locationLabel = locationLabel,
                         isEncrypted = isEncrypted,
                         timestampMillis = nowMs,
-                        sectionsCount = sections.size
+                        sectionsCount = sections.size,
+                        skippedUnchanged = false
                     )
                 )
             },

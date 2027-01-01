@@ -156,13 +156,23 @@ fun LazyListScope.proxySettingsItems(
                         )
                     }
                     Spacer(modifier = Modifier.width(12.dp))
-                    Text(
-                        text = "Proxy Server",
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = primaryTextColor,
-                        modifier = Modifier.weight(1f)
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Proxy Server",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = primaryTextColor
+                        )
+                        if (proxyEnabled && activeServer != null) {
+                            Text(
+                                text = ProxyManager.activeWebViewRoutingLabel(),
+                                fontSize = 11.sp,
+                                color = secondaryTextColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                     Switch(
                         checked = proxyEnabled,
                         onCheckedChange = { enabled ->

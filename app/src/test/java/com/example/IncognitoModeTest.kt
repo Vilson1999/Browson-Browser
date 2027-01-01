@@ -301,7 +301,7 @@ class IncognitoModeTest {
     }
 
     @Test
-    fun `tool menu shows incognito watermark only when incognito mode is on`() {
+    fun `tool menu does not show incognito watermark even when incognito mode is on`() {
         val incognitoState = androidx.compose.runtime.mutableStateOf(false)
         composeRule.setContent {
             BrowsonTheme(themeMode = ThemeMode.DARK, isIncognito = incognitoState.value) {
@@ -321,6 +321,32 @@ class IncognitoModeTest {
 
         incognitoState.value = true
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("tool_menu_incognito_watermark", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("tool_menu_incognito_watermark", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun `incognito theme colors topbar and bottombar light purple in light mode and dark purple in dark mode`() {
+        var lightTopBar: androidx.compose.ui.graphics.Color? = null
+        var lightBottomBar: androidx.compose.ui.graphics.Color? = null
+        var darkTopBar: androidx.compose.ui.graphics.Color? = null
+        var darkBottomBar: androidx.compose.ui.graphics.Color? = null
+
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.LIGHT, isIncognito = true) {
+                val t = com.example.ui.theme.LocalAppTheme.current
+                lightTopBar = t.topBarBg
+                lightBottomBar = t.toolbarBg
+            }
+            BrowsonTheme(themeMode = ThemeMode.DARK, isIncognito = true) {
+                val t = com.example.ui.theme.LocalAppTheme.current
+                darkTopBar = t.topBarBg
+                darkBottomBar = t.toolbarBg
+            }
+        }
+        composeRule.waitForIdle()
+        assertEquals(com.example.ui.theme.IncognitoBarBgLight, lightTopBar)
+        assertEquals(com.example.ui.theme.IncognitoBarBgLight, lightBottomBar)
+        assertEquals(com.example.ui.theme.IncognitoBarBgDark, darkTopBar)
+        assertEquals(com.example.ui.theme.IncognitoBarBgDark, darkBottomBar)
     }
 }

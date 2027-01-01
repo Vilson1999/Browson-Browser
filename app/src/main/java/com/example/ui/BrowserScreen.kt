@@ -2417,21 +2417,26 @@ fun BrowserScreen(
     }
 
     val barColorAnimSpec = appTheme.barColorMotionSpec()
+    val useSiteBarColor = activeSiteColorArgb != null && !appTheme.isIncognito
     val barBg = rememberThemeAwareColor(
-        targetValue = activeSiteColorArgb?.let { Color(it) } ?: appTheme.topBarBg,
+        targetValue = if (useSiteBarColor) Color(activeSiteColorArgb!!) else appTheme.topBarBg,
         animationSpec = barColorAnimSpec,
         label = "address_bar_bg_color"
     )
     val pillBackdropBg = rememberThemeAwareColor(
-        targetValue = resolvePillAddressBarBackdropColor(
-            pageBgColorArgb = activePageBgColorArgb,
-            isDark = appTheme.isDark,
-            fallback = appTheme.background
-        ),
+        targetValue = if (appTheme.isIncognito) {
+            appTheme.topBarBg
+        } else {
+            resolvePillAddressBarBackdropColor(
+                pageBgColorArgb = activePageBgColorArgb,
+                isDark = appTheme.isDark,
+                fallback = appTheme.background
+            )
+        },
         animationSpec = barColorAnimSpec,
         label = "address_bar_pill_backdrop_color"
     )
-    val hasSiteBarColor = activeSiteColorArgb != null
+    val hasSiteBarColor = useSiteBarColor
     val isLightSiteBar = activeSiteColorArgb?.let { SiteThemeColorExtractor.isLightColor(it) } ?: false
     val barPrimaryContentColor = rememberThemeAwareColor(
         targetValue = when {

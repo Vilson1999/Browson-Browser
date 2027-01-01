@@ -292,6 +292,49 @@ object SiteSettingsStore {
         persistVisitedDomains()
     }
 
+    fun recordVisitedDomainIfAllowed(urlOrHost: String?, allowedHosts: Set<String>): Boolean {
+        val host = normalizeHost(urlOrHost)
+        if (host.isBlank() || !host.contains('.')) return false
+        val normalizedAllowed = allowedHosts.map(::normalizeHost).filter { it.isNotBlank() }.toSet()
+        if (host !in normalizedAllowed) return false
+        recordVisitedDomain(host)
+        return true
+    }
+
+    fun pruneToSavedHosts(keepHosts: Set<String>, clearRulesToo: Boolean = true): List<String> {
+        val normalizedKeep = keepHosts.map(::normalizeHost).filter { it.isNotBlank() }.toSet()
+        val removed = linkedSetOf<String>()
+        var visitedChanged = false
+        synchronized(inMemoryVisitedDomains) {
+            val iterator = inMemoryVisitedDomains.iterator()
+            while (iterator.hasNext()) {
+                val domain = iterator.next()
+                if (domain !in normalizedKeep) {
+                    removed.add(domain)
+                    iterator.remove()
+                    visitedChanged = true
+                }
+            }
+        }
+        var rulesChanged = false
+        if (clearRulesToo) {
+            val ruleKeysToRemove = inMemoryRules.keys.filter { it !in normalizedKeep }
+            ruleKeysToRemove.forEach { key ->
+                if (inMemoryRules.remove(key) != null) {
+                    removed.add(key)
+                    rulesChanged = true
+                }
+            }
+        }
+        if (visitedChanged) {
+            persistVisitedDomains()
+        }
+        if (rulesChanged) {
+            persistRules()
+        }
+        return removed.toList()
+    }
+
     fun getVisitedDomains(): List<String> {
         val tracked = synchronized(inMemoryVisitedDomains) { inMemoryVisitedDomains.toList() }
         return (tracked + inMemoryRules.keys.sorted()).distinct()

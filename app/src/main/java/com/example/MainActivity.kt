@@ -153,7 +153,6 @@ import com.example.ui.components.EditSpeedDialDialog
 import com.example.ui.components.FloatingDownloadProgressPill
 import com.example.ui.components.GlobalStatusNotificationPill
 import com.example.ui.components.MenuBottomSheet
-import com.example.ui.components.PredictiveBackSurface
 import com.example.ui.components.QrScannerDialog
 import com.example.ui.components.SaveLoginPromptOverlay
 import com.example.ui.components.TabletTabStrip
@@ -209,6 +208,7 @@ class MainActivity : FragmentActivity() {
     private var allowPipForActiveVideo: Boolean = false
     private val isInPipModeState = mutableStateOf(false)
     private var explicitAppExitRequested: Boolean = false
+    private var defaultNetworkCallback: android.net.ConnectivityManager.NetworkCallback? = null
 
     private fun handleIncomingIntent(incoming: Intent?) {
         if (incoming == null) return
@@ -250,6 +250,14 @@ class MainActivity : FragmentActivity() {
         ensureBoundedCoilImageLoader(appCtx)
         com.example.sync.DeviceSyncStore.init(appCtx)
         viewModel.attachPersistence(appCtx)
+        run {
+            val initialState = viewModel.uiState.value
+            val homeFaviconUrls = buildList {
+                initialState.speedDials.forEach { add(it.faviconUrl) }
+                initialState.bookmarks.filter { it.showOnHomeScreen }.forEach { add(it.faviconUrl) }
+            }
+            com.example.data.BrowserUiCacheManager.warmPinnedFaviconsSync(appCtx, homeFaviconUrls, maxCount = 24)
+        }
         viewModel.uiState.value.activeHomeWallpaper?.let { activeWp ->
             com.example.data.HomeWallpaperStore.getOrLoadWallpaperBitmapSync(
                 appCtx,
@@ -274,26 +282,14 @@ class MainActivity : FragmentActivity() {
                 runCatching { com.example.proxy.ProxyStore.init(appCtx) }
                 runCatching { SearchSettingsStore.init(appCtx) }
                 runCatching { ContentBlockerEngine.init(appCtx) }
-                runCatching { com.example.webview.SmartCacheCleanupWorker.schedule(appCtx) }
-                runCatching {
-                    val state = viewModel.uiState.value
-                    val activeNormalIds = state.tabs
-                        .filter { !it.isIncognito && !it.isHome && it.url.isNotBlank() }
-                        .map { it.id }
-                        .toSet()
-                    val retainSmart = state.sessionRestoreMode != com.example.data.SessionRestoreMode.START_CLEAN_HOME
-                    com.example.webview.SmartCacheManager.runScheduledCleanupIfDue(
-                        context = appCtx,
-                        activeNormalTabIds = activeNormalIds,
-                        retainActiveSmartCache = retainSmart,
-                        smartCacheEnabled = state.smartCacheEnabled
-                    )
-                }
+                runCatching { com.example.webview.SmartCacheCleanupWorker.cancel(appCtx) }
                 withContext(Dispatchers.Main) {
                     viewModel.loadPersistedDnsSettings()
                     viewModel.loadPersistedProxySettings()
                     viewModel.loadPersistedSearchSettings()
                     viewModel.syncAdBlockFromEngineOnStartup()
+                    com.example.proxy.ProxyManager.ensureWebViewProxyApplied()
+                    registerDefaultNetworkCallback(appCtx)
                 }
             }
         }
@@ -710,8 +706,15 @@ class MainActivity : FragmentActivity() {
                     controller.show(WindowInsetsCompat.Type.systemBars())
                 }
             }
+            val incognitoBarColor = if (isDarkTheme) {
+                com.example.ui.theme.IncognitoBarBgDark
+            } else {
+                com.example.ui.theme.IncognitoBarBgLight
+            }
             val statusBarSiteColor = if (uiState.isViewingWeb && !isSecondaryScreenOpen && !activeVideoFullscreen) {
-                if (uiState.floatingAddressBarEnabled || uiState.pillAddressBarEnabled) {
+                if (uiState.isIncognitoMode) {
+                    incognitoBarColor
+                } else if (uiState.floatingAddressBarEnabled || uiState.pillAddressBarEnabled) {
                     val pageBgArgb = if (uiState.siteThemeColorBarEnabled) activePageBgColorArgb else null
                     if (pageBgArgb != null || isDarkTheme) {
                         resolvePillAddressBarBackdropColor(
@@ -723,7 +726,9 @@ class MainActivity : FragmentActivity() {
                         null
                     }
                 } else if (uiState.siteThemeColorBarEnabled) {
-                    activeSiteThemeColorArgb?.let { Color(it) }
+                    com.example.webview.SiteThemeColorExtractor
+                        .resolveLightOrDarkBarColor(activeSiteThemeColorArgb)
+                        ?.let { Color(it) }
                 } else {
                     null
                 }
@@ -732,12 +737,14 @@ class MainActivity : FragmentActivity() {
             }
             val bottomSiteBarColorArgb = if (
                 uiState.isViewingWeb &&
+                !uiState.isIncognitoMode &&
                 !isSecondaryScreenOpen &&
                 !activeVideoFullscreen &&
                 !uiState.showTabsSheet &&
                 uiState.siteThemeColorBarEnabled
             ) {
-                activeSiteThemeColorArgb
+                com.example.webview.SiteThemeColorExtractor
+                    .resolveLightOrDarkBarColor(activeSiteThemeColorArgb)
             } else {
                 null
             }
@@ -747,7 +754,9 @@ class MainActivity : FragmentActivity() {
                 !activeVideoFullscreen &&
                 !uiState.showTabsSheet
             ) {
-                if (uiState.floatingToolbarEnabled) {
+                if (uiState.isIncognitoMode) {
+                    incognitoBarColor
+                } else if (uiState.floatingToolbarEnabled) {
                     val pageBgArgb = if (uiState.siteThemeColorBarEnabled) activePageBgColorArgb else null
                     if (pageBgArgb != null || isDarkTheme) {
                         resolvePillAddressBarBackdropColor(
@@ -759,7 +768,9 @@ class MainActivity : FragmentActivity() {
                         null
                     }
                 } else if (uiState.siteThemeColorBarEnabled) {
-                    activeSiteThemeColorArgb?.let { Color(it) }
+                    com.example.webview.SiteThemeColorExtractor
+                        .resolveLightOrDarkBarColor(activeSiteThemeColorArgb)
+                        ?.let { Color(it) }
                 } else {
                     null
                 }
@@ -955,6 +966,7 @@ class MainActivity : FragmentActivity() {
                     val effectiveFloatingToolbar = uiState.floatingToolbarEnabled
                     val sharedBottomBarBgTarget = when {
                         uiState.showTabsSheet -> appTheme.toolbarBg
+                        uiState.isIncognitoMode -> appTheme.toolbarBg
                         !uiState.isViewingWeb && hasActiveHomeWallpaper && activeHomeWallpaperColorArgb != null ->
                             if (effectiveFloatingToolbar && !uiState.blurUiEnabled) {
                                 appTheme.toolbarBg
@@ -1086,7 +1098,7 @@ class MainActivity : FragmentActivity() {
                                     isFloatingOverride = effectiveFloatingToolbar,
                                     useUiDesignTierStyle = false,
                                     siteBarColorArgb = bottomSiteBarColorArgb,
-                                    wallpaperTintColorArgb = if (!uiState.isViewingWeb && !uiState.showTabsSheet && hasActiveHomeWallpaper) activeHomeWallpaperColorArgb else null,
+                                    wallpaperTintColorArgb = if (!uiState.isIncognitoMode && !uiState.isViewingWeb && !uiState.showTabsSheet && hasActiveHomeWallpaper) activeHomeWallpaperColorArgb else null,
                                     forceSolidThemeBar = uiState.showTabsSheet,
                                     floatingBackdropColor = when {
                                         uiState.isViewingWeb && !uiState.showTabsSheet && effectiveFloatingToolbar && navigationBarSiteColor != null -> navigationBarSiteColor
@@ -1164,7 +1176,6 @@ class MainActivity : FragmentActivity() {
                                 }
 
                                 val homeVisible = !uiState.isViewingWeb
-                                val currentModeTabCount = if (uiState.isIncognitoMode) uiState.incognitoTabs.size else uiState.tabs.size
                                 val useDirectOpen = uiState.isViewingWeb && uiState.skipAddressBarTransition
                                 val animateTabTransitions = uiState.tabAnimationEnabled && appTheme.isAnimationEnabled && !useDirectOpen
                                 val homeToWebMorphDurationMs = appTheme.scaledDuration(
@@ -1463,11 +1474,6 @@ class MainActivity : FragmentActivity() {
                                                 }
                                             }
                                     ) {
-                                        PredictiveBackSurface(
-                                            enabled = homeVisible && !isSecondaryScreenOpen && !uiState.showTabsSheet && currentModeTabCount > 1,
-                                            onBack = { viewModel.closeTab(uiState.activeTabId) },
-                                            modifier = Modifier.fillMaxSize()
-                                        ) {
                                             HomeScreen(
                                                 isActive = homeVisible,
                                                 selectedPillType = selectedHomePillState.intValue,
@@ -1584,7 +1590,6 @@ class MainActivity : FragmentActivity() {
                                                 isIncognito = uiState.isIncognitoMode,
                                                 addressBarMorphOutProgress = if (useDirectOpen) 1f else homeToWebMorphAnim
                                             )
-                                        }
                                     }
 
                                     if (animateTabTransitions) {
@@ -1739,6 +1744,7 @@ class MainActivity : FragmentActivity() {
                                         .background(
                                             when {
                                                 uiState.showTabsSheet -> animatedBottomBarBg
+                                                uiState.isIncognitoMode && !effectiveFloatingToolbar -> animatedBottomBarBg
                                                 bottomSiteBarColorArgb != null && !effectiveFloatingToolbar -> animatedBottomBarBg
                                                 effectiveFloatingToolbar -> animatedNavigationBarSiteColor
                                                 else -> Color.Transparent
@@ -2314,6 +2320,7 @@ class MainActivity : FragmentActivity() {
     override fun onStart() {
         super.onStart()
         viewModel.setAppInForeground(true)
+        viewModel.runForegroundScheduledCacheCleanupIfDue()
         val state = viewModel.uiState.value
         tabWebViewPool.resumeActiveFromBackground(
             activeTabId = state.activeTabId,
@@ -2348,6 +2355,11 @@ class MainActivity : FragmentActivity() {
             )
             tabWebViewPool.releaseSpareWebView()
             viewModel.saveAllStateOnExit(sync = true)
+            viewModel.triggerAutoBackupIfDue(
+                isAppExit = true,
+                runSynchronously = false,
+                skipIfUnchanged = true
+            )
         }
         if (isFinishing) {
             viewModel.cleanupCacheOnExit(sync = true)
@@ -2380,6 +2392,7 @@ class MainActivity : FragmentActivity() {
             }
         }
         viewModel.trimMemory(level)
+        com.example.data.BrowserUiCacheManager.trimFaviconMemoryCache(level)
         com.example.media.BackgroundYouTubeMediaHost.trimMemory(level)
     }
 
@@ -2399,6 +2412,35 @@ class MainActivity : FragmentActivity() {
         } else {
             baseKeepIds
         }
+    }
+
+    private fun registerDefaultNetworkCallback(appCtx: android.content.Context) {
+        if (defaultNetworkCallback != null) return
+        val cm = appCtx.getSystemService(android.content.Context.CONNECTIVITY_SERVICE)
+            as? android.net.ConnectivityManager ?: return
+        val callback = object : android.net.ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: android.net.Network) {
+                com.example.network.WebViewDnsResolver.onNetworkChanged()
+                com.example.proxy.ProxyManager.ensureWebViewProxyApplied()
+            }
+
+            override fun onLost(network: android.net.Network) {
+                com.example.network.WebViewDnsResolver.onNetworkChanged()
+                com.example.proxy.ProxyManager.ensureWebViewProxyApplied()
+            }
+        }
+        runCatching {
+            cm.registerDefaultNetworkCallback(callback)
+            defaultNetworkCallback = callback
+        }
+    }
+
+    private fun unregisterDefaultNetworkCallback() {
+        val callback = defaultNetworkCallback ?: return
+        defaultNetworkCallback = null
+        val cm = getSystemService(android.content.Context.CONNECTIVITY_SERVICE)
+            as? android.net.ConnectivityManager ?: return
+        runCatching { cm.unregisterNetworkCallback(callback) }
     }
 
     override fun onDestroy() {
@@ -2421,7 +2463,9 @@ class MainActivity : FragmentActivity() {
         if (explicitAppExitRequested) {
             DownloadForegroundService.stop(applicationContext)
             MediaPlaybackForegroundService.stop(applicationContext, clearNotificationState = true)
+            com.example.proxy.WebViewLocalTunnelProxy.stop()
         }
+        unregisterDefaultNetworkCallback()
         if (!explicitAppExitRequested) {
             viewModel.saveAllStateOnExit(sync = true)
         }

@@ -2295,7 +2295,9 @@ object WebViewSessionBinder {
                             val matchesBackForward = reqKey != null &&
                                 (session.forceSmartCacheServeOnce || targetKey == null || targetKey == reqKey)
                             val dnsCachedBlocked = host?.let { h ->
-                                WebViewDnsResolver.getCachedResult(h, liveCfg.dnsProvider, liveCfg.customDns)?.isBlocked == true &&
+                                val cfgNow = WebViewDnsResolver.currentActiveConfig()
+                                cfgNow.enabled &&
+                                    WebViewDnsResolver.getCachedResult(h, cfgNow.effectiveProvider, cfgNow.effectiveCustomDns)?.isBlocked == true &&
                                     !ContentBlockerEngine.isUnsafeHostAllowedForSession(h)
                             } ?: false
                             if (matchesBackForward && !dnsCachedBlocked) {
@@ -2561,6 +2563,7 @@ object WebViewSessionBinder {
                             if (!hasDocStartScript) {
                                 append(SystemWebViewEngine.buildAntiTrackingFingerprintGuardJs()).append('\n')
                                 append(com.example.network.DataSavingOptimizer.buildDataSavingJs()).append('\n')
+                                append(SystemWebViewEngine.buildMediaPlaybackPolicyJs()).append('\n')
                             }
                             append(SystemWebViewEngine.buildYouTubeBackgroundPlayHookJs()).append('\n')
                             append(SystemWebViewEngine.buildYouTubeBackgroundPlaySyncJs(ytBgAllowed)).append('\n')
@@ -2580,6 +2583,7 @@ object WebViewSessionBinder {
                                     append(SystemWebViewEngine.buildAntiTrackingFingerprintGuardJs()).append('\n')
                                     append(com.example.network.DataSavingOptimizer.buildDataSavingJs()).append('\n')
                                     append(SystemWebViewEngine.buildFullscreenObserverJs()).append('\n')
+                                    append(SystemWebViewEngine.buildMediaPlaybackPolicyJs()).append('\n')
                                     append(SystemWebViewEngine.buildYouTubeBackgroundPlayHookJs()).append('\n')
                                 }
                                 append(SystemWebViewEngine.buildYouTubeBackgroundPlaySyncJs(bgAllowed))
@@ -2680,6 +2684,7 @@ object WebViewSessionBinder {
                                 append(com.example.network.DataSavingOptimizer.buildDataSavingJs()).append('\n')
                                 append(SystemWebViewEngine.buildNestedScrollDetectorJs()).append('\n')
                                 append(SystemWebViewEngine.buildFullscreenObserverJs()).append('\n')
+                                append(SystemWebViewEngine.buildMediaPlaybackPolicyJs()).append('\n')
                                 append(VIDEO_PLAYBACK_OBSERVER_JS).append('\n')
                             }
                             val textWrapEnabled = liveCfg?.textWrapEnabled == true
@@ -3090,6 +3095,7 @@ object WebViewSessionBinder {
                                 append(SystemWebViewEngine.buildNestedScrollDetectorJs()).append('\n')
                                 append(SystemWebViewEngine.buildFullscreenObserverJs()).append('\n')
                                 append(VIDEO_PLAYBACK_OBSERVER_JS).append('\n')
+                                append(SystemWebViewEngine.buildMediaPlaybackPolicyJs()).append('\n')
                                 append(SystemWebViewEngine.buildYouTubeBackgroundPlayHookJs()).append('\n')
                                 append(BlobDownloadHelper.buildDocumentStartBlobHookJs()).append('\n')
                                 append(SystemWebViewEngine.buildLinkTapHelperJs()).append('\n')

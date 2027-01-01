@@ -251,6 +251,7 @@ object SystemWebViewEngine {
                     append(WebViewScriptBuilders.buildNestedScrollDetectorJs()).append('\n')
                     append(WebViewScriptBuilders.buildFullscreenObserverJs()).append('\n')
                     append(WebViewBinderHelpers.VIDEO_PLAYBACK_OBSERVER_JS).append('\n')
+                    append(buildMediaPlaybackPolicyJs()).append('\n')
                     append(buildYouTubeBackgroundPlayHookJs()).append('\n')
                     append(BlobDownloadHelper.buildDocumentStartBlobHookJs()).append('\n')
                     append(WebViewScriptBuilders.buildLinkTapHelperJs()).append('\n')
@@ -1769,6 +1770,9 @@ object SystemWebViewEngine {
 
     fun buildYouTubeBackgroundPlaySyncJs(allowed: Boolean): String =
         WebViewMediaScripts.buildYouTubeBackgroundPlaySyncJs(allowed)
+
+    fun buildMediaPlaybackPolicyJs(): String =
+        WebViewMediaScripts.buildMediaPlaybackPolicyJs()
 
     fun buildYouTubeBackgroundPlayHookJs(): String =
         WebViewMediaScripts.buildYouTubeBackgroundPlayHookJs()

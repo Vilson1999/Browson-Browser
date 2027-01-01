@@ -488,6 +488,7 @@ fun BrowsonTheme(
     val customPrimary = customPrimaryHex?.let { Color(it) }
     val incognitoPrimary = if (isDark) IncognitoPurpleDark else IncognitoPurpleLight
     val incognitoSecondary = if (isDark) IncognitoPurpleSecondaryDark else IncognitoPurpleSecondaryLight
+    val incognitoBarBg = if (isDark) IncognitoBarBgDark else IncognitoBarBgLight
     val accentOverride = if (isIncognito) incognitoPrimary else customPrimary
 
     val expressiveScheme: ColorScheme? = if (materialDesignUi) {
@@ -571,8 +572,13 @@ fun BrowsonTheme(
             background = explicitGradient?.first() ?: expressiveScheme.background,
             surface = expressiveScheme.surface,
             surfaceVariant = expressiveScheme.surfaceContainerHighest,
-            topBarBg = explicitGradient?.first() ?: if (isAmoled) AmoledBackground else expressiveScheme.surfaceContainerLow,
-            topBarBorder = expressiveOutline,
+            topBarBg = when {
+                isIncognito -> incognitoBarBg
+                explicitGradient != null -> explicitGradient.first()
+                isAmoled -> AmoledBackground
+                else -> expressiveScheme.surfaceContainerLow
+            },
+            topBarBorder = if (isIncognito) incognitoPrimary.copy(alpha = if (isDark) 0.35f else 0.28f) else expressiveOutline,
             cardBg = if (isAmoled) SectionCardBgAmoled else expressiveScheme.surfaceContainerLow,
             cardBorder = expressiveOutline,
             searchBarBg = if (isAmoled) SearchBarBgAmoled else expressiveScheme.surfaceContainerHigh,
@@ -581,8 +587,13 @@ fun BrowsonTheme(
             iconBorder = if (isAmoled) expressiveScheme.primary.copy(alpha = 0.30f) else expressiveOutline,
             speedDialAddBg = if (isAmoled) expressiveScheme.primary.copy(alpha = 0.18f) else expressiveScheme.primaryContainer,
             bookmarkAddBg = if (isAmoled) expressiveScheme.tertiary.copy(alpha = 0.18f) else expressiveScheme.tertiaryContainer,
-            toolbarBg = explicitGradient?.last() ?: if (isAmoled) AmoledSurface else expressiveScheme.surfaceContainer,
-            toolbarBorder = expressiveOutline,
+            toolbarBg = when {
+                isIncognito -> incognitoBarBg
+                explicitGradient != null -> explicitGradient.last()
+                isAmoled -> AmoledSurface
+                else -> expressiveScheme.surfaceContainer
+            },
+            toolbarBorder = if (isIncognito) incognitoPrimary.copy(alpha = if (isDark) 0.35f else 0.28f) else expressiveOutline,
             primary = expressiveScheme.primary,
             secondary = expressiveScheme.tertiary,
             onSurface = expressiveScheme.onSurface,
@@ -635,7 +646,12 @@ fun BrowsonTheme(
             background = explicitGradient?.first() ?: baseBg,
             surface = baseSurface,
             surfaceVariant = baseSurfaceVariant,
-            topBarBg = explicitGradient?.first() ?: if (isAmoled) AmoledBackground else baseSurface,
+            topBarBg = when {
+                isIncognito -> incognitoBarBg
+                explicitGradient != null -> explicitGradient.first()
+                isAmoled -> AmoledBackground
+                else -> baseSurface
+            },
             topBarBorder = if (isIncognito) effectivePrimary.copy(alpha = if (isDark) 0.30f else 0.22f) else baseOutline,
             cardBg = cardBgResolved,
             cardBorder = baseOutline,
@@ -657,7 +673,12 @@ fun BrowsonTheme(
                 isAmoled -> tierPalette.secondary.copy(alpha = 0.16f)
                 else -> tierPalette.bookmarkAddBg
             },
-            toolbarBg = explicitGradient?.last() ?: if (isAmoled) AmoledSurface else tierPalette.toolbarBg,
+            toolbarBg = when {
+                isIncognito -> incognitoBarBg
+                explicitGradient != null -> explicitGradient.last()
+                isAmoled -> AmoledSurface
+                else -> tierPalette.toolbarBg
+            },
             toolbarBorder = when {
                 isIncognito -> effectivePrimary.copy(alpha = if (isDark) 0.32f else 0.24f)
                 isAmoled -> tierPalette.primary.copy(alpha = 0.24f)

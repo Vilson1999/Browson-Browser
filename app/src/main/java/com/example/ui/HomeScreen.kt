@@ -324,8 +324,8 @@ fun HomeScreen(
                     .windowInsetsTopHeight(WindowInsets.statusBars)
                     .background(
                         when {
+                            effectiveIsIncognito -> appTheme.topBarBg
                             wallpaperDominantColorArgb != null -> Color(wallpaperDominantColorArgb).copy(alpha = 0.10f)
-                            effectiveIsIncognito -> Color(incognitoHomeDominantColorArgb(appTheme.isDark || appTheme.isAmoled)).copy(alpha = 0.10f)
                             hasFullscreenWallpaper -> appTheme.topBarBg.copy(alpha = 0.10f)
                             appTheme.uiGradientBrush != null -> Color.Transparent
                             else -> appTheme.background

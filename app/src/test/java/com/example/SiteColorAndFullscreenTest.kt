@@ -104,6 +104,21 @@ class SiteColorAndFullscreenTest {
         // Neutral light vs neutral dark invert cleanly
         assertEquals(0xFF111827.toInt(), SiteThemeColorExtractor.resolveOppositeProgressColor(0xFFFFFFFF.toInt()))
         assertEquals(0xFFFFFFFF.toInt(), SiteThemeColorExtractor.resolveOppositeProgressColor(0xFF121212.toInt()))
+
+        // Effective bar colors are strictly dark or light (no chromatic brand colors)
+        assertEquals(
+            SiteThemeColorExtractor.DARK_BAR_COLOR_ARGB,
+            SiteThemeColorExtractor.resolveEffectiveBarColor("https://m.youtube.com/", 0xFFFF0000.toInt())
+        )
+        assertEquals(
+            SiteThemeColorExtractor.DARK_BAR_COLOR_ARGB,
+            SiteThemeColorExtractor.resolveEffectiveBarColor("https://facebook.com/", 0xFF1877F2.toInt())
+        )
+        assertEquals(
+            SiteThemeColorExtractor.LIGHT_BAR_COLOR_ARGB,
+            SiteThemeColorExtractor.resolveEffectiveBarColor("https://snapchat.com/", 0xFFFFFC00.toInt())
+        )
+        assertNull(SiteThemeColorExtractor.resolveEffectiveBarColor("https://example.org/", null))
     }
 
     @Test

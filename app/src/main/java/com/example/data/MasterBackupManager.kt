@@ -146,16 +146,93 @@ object MasterBackupManager {
         }
     }
 
+    internal fun computeSha256Hex(input: String): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(input.toByteArray(Charsets.UTF_8))
+        return buildString(digest.size * 2) {
+            digest.forEach { byte ->
+                val v = byte.toInt() and 0xFF
+                append("0123456789abcdef"[v ushr 4])
+                append("0123456789abcdef"[v and 0x0F])
+            }
+        }
+    }
+
+    fun computeMasterBackupHash(
+        uiState: BrowserUiState,
+        sections: Set<MasterBackupSection>,
+        savedLogins: List<SavedLoginEntry> = SavedLoginStore.getAllLogins(),
+        neverSaveDomains: Set<String> = SavedLoginStore.getNeverSaveDomains(),
+        isEncrypted: Boolean = false,
+        targetKey: String = ""
+    ): String {
+        val canonicalJson = buildMasterBackupJson(
+            uiState = uiState,
+            sections = sections,
+            savedLogins = savedLogins,
+            neverSaveDomains = neverSaveDomains,
+            exportedAtMillis = null
+        )
+        return computeSha256Hex("$targetKey|$isEncrypted|$canonicalJson")
+    }
+
+    internal fun exportMasterBackupWithHash(
+        uiState: BrowserUiState,
+        sections: Set<MasterBackupSection>,
+        savedLogins: List<SavedLoginEntry>,
+        neverSaveDomains: Set<String>,
+        passphrase: String?,
+        targetKey: String,
+        previousHash: String?,
+        skipIfUnchanged: Boolean,
+        exportedAtMillis: Long = System.currentTimeMillis()
+    ): Result<Triple<String, Boolean, String>?> = runCatching {
+        require(sections.isNotEmpty()) { "Select at least one category to back up" }
+        val requiresEncryption = !passphrase.isNullOrBlank()
+        if (requiresEncryption) {
+            require(passphrase!!.trim().length >= 4) {
+                "Enter a password (minimum 4 characters) to protect your backup"
+            }
+        }
+        val canonicalJson = buildMasterBackupJson(
+            uiState = uiState,
+            sections = sections,
+            savedLogins = savedLogins,
+            neverSaveDomains = neverSaveDomains,
+            exportedAtMillis = null
+        )
+        val contentHash = computeSha256Hex("$targetKey|$requiresEncryption|$canonicalJson")
+        if (skipIfUnchanged && !previousHash.isNullOrBlank() && previousHash == contentHash) {
+            return@runCatching null
+        }
+        val stampedJson = JSONObject(canonicalJson)
+            .put("exportedAtMillis", exportedAtMillis)
+            .toString(2)
+        if (requiresEncryption) {
+            val encrypted = BackupRestoreManager.encryptJsonWithPassphrase(
+                plainJson = stampedJson,
+                formatId = ENCRYPTED_MASTER_BACKUP_FORMAT_V1,
+                passphrase = passphrase!!
+            ).getOrThrow()
+            Triple(encrypted, true, contentHash)
+        } else {
+            Triple(stampedJson, false, contentHash)
+        }
+    }
+
     private fun buildMasterBackupJson(
         uiState: BrowserUiState,
         sections: Set<MasterBackupSection>,
         savedLogins: List<SavedLoginEntry>,
-        neverSaveDomains: Set<String>
+        neverSaveDomains: Set<String>,
+        exportedAtMillis: Long? = System.currentTimeMillis()
     ): String {
         val root = JSONObject()
         root.put("format", MASTER_BACKUP_FORMAT_V1)
         root.put("version", MASTER_BACKUP_VERSION)
-        root.put("exportedAtMillis", System.currentTimeMillis())
+        if (exportedAtMillis != null) {
+            root.put("exportedAtMillis", exportedAtMillis)
+        }
         root.put("sections", JSONArray(MasterBackupSection.entries.filter { it in sections }.map { it.key }))
 
         if (MasterBackupSection.BROWSER in sections) {

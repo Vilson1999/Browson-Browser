@@ -504,8 +504,8 @@ fun LazyListScope.dnsSettingsItems(
                                 customAddressInput = it
                                 validationError = null
                             },
-                            label = { Text("DNS IP or DoH URL") },
-                            placeholder = { Text("94.140.14.14 or https://dns.nextdns.io/id") },
+                            label = { Text("DNS IP, DoT, or DoH URL") },
+                            placeholder = { Text("94.140.14.14, tls://dns.quad9.net, or https://...") },
                             singleLine = true,
                             isError = validationError != null,
                             modifier = Modifier

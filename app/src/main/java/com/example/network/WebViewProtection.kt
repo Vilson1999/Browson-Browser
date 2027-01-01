@@ -616,14 +616,34 @@ object WebViewDnsResolver {
         provider: DnsProvider,
         customDns: CustomDnsServer?
     ) {
-        activeConfig = ActiveDnsConfig(
+        val next = ActiveDnsConfig(
             enabled = enabled,
             provider = normalizeBrowserProvider(provider),
             customDns = customDns
         )
+        val changed = activeConfig != next
+        activeConfig = next
+        if (changed) {
+            runCatching { com.example.proxy.ProxyManager.notifyDnsConfigChanged() }
+        }
     }
 
     fun currentActiveConfig(): ActiveDnsConfig = activeConfig
+
+    internal fun staticBootstrapAddresses(hostname: String): List<InetAddress> {
+        val clean = hostname.lowercase(Locale.US).trim().trimEnd('.')
+        val ips = STATIC_BOOTSTRAP_IPS[clean] ?: return emptyList()
+        return ips.mapNotNull { runCatching { InetAddress.getByName(it) }.getOrNull() }
+    }
+
+    fun onNetworkChanged() {
+        endpointBackoffUntil.clear()
+        val now = System.currentTimeMillis()
+        cache.entries.removeIf { (_, entry) ->
+            (entry.ips.isEmpty() && !entry.isBlocked) || (now - entry.timestampMs >= effectiveEntryTtlMs(entry))
+        }
+        runCatching { dohHttpClient.connectionPool.evictAll() }
+    }
 
     fun clearCache() {
         cache.clear()
@@ -1000,10 +1020,10 @@ object WebViewDnsResolver {
         )
         var usedFallback = false
         val result = if (customDns != null) {
-            val resolved = if (customDns.isDoh) {
-                queryCustomDoh(cleanHost, customDns, effectiveProvider, start)
-            } else {
-                queryUdpDns(cleanHost, customDns, effectiveProvider, start)
+            val resolved = when {
+                customDns.isDoh -> queryCustomDoh(cleanHost, customDns, effectiveProvider, start)
+                customDns.isDot -> queryDotDns(cleanHost, customDns, effectiveProvider, start)
+                else -> queryUdpDns(cleanHost, customDns, effectiveProvider, start)
             }
             if (resolved != null) {
                 reconcileCustomNxDomainBlock(cleanHost, resolved) { host ->
@@ -1055,17 +1075,21 @@ object WebViewDnsResolver {
         val start = System.currentTimeMillis()
         if (customDns != null) {
             val serverLabel = customDns.name
-            val protocol = if (customDns.isDoh) "DoH (HTTPS)" else "Custom UDP/TCP DNS"
-            val result = if (customDns.isDoh) {
-                queryCustomDoh(
+            val protocol = when {
+                customDns.isDoh -> "DoH (HTTPS)"
+                customDns.isDot -> "DoT (TLS 853)"
+                else -> "Custom UDP/TCP DNS"
+            }
+            val result = when {
+                customDns.isDoh -> queryCustomDoh(
                     host = cleanHost,
                     customDns = customDns,
                     fallbackProvider = provider,
                     startMs = start,
                     bypassBackoff = true
                 )
-            } else {
-                queryUdpDns(cleanHost, customDns, provider, start)
+                customDns.isDot -> queryDotDns(cleanHost, customDns, provider, start)
+                else -> queryUdpDns(cleanHost, customDns, provider, start)
             }
             return if (result != null && (result.ips.isNotEmpty() || result.isBlocked)) {
                 DnsHealthCheckResult(
@@ -1252,6 +1276,87 @@ object WebViewDnsResolver {
                     treatNxDomainAsBlock = false,
                     customDnsName = customDnsName
                 )
+            }
+        }.getOrNull()
+    }
+
+    /**
+     * Queries a DNS-over-TLS (RFC 7858, port 853) server with SNI and strict hostname verification.
+     */
+    internal fun queryDotDns(
+        host: String,
+        customDns: CustomDnsServer,
+        fallbackProvider: DnsProvider,
+        startMs: Long
+    ): DnsLookupResult? {
+        val (serverHost, port) = customDns.hostPort()
+        if (serverHost.isBlank()) return null
+        val bareHost = serverHost.removePrefix("[").removeSuffix("]")
+        val serverAddr = runCatching {
+            if (isIpLiteral(bareHost)) {
+                InetAddress.getByName(bareHost)
+            } else {
+                dohBootstrapDns.lookup(bareHost).firstOrNull()
+            }
+        }.getOrNull() ?: return null
+
+        val aResult = queryDotSingleType(host, 1, serverHost, serverAddr, port, customDns.name, fallbackProvider, startMs)
+        if (aResult != null && (aResult.ips.isNotEmpty() || aResult.isBlocked || aResult.rcode != 0)) {
+            return aResult
+        }
+        val aaaaResult = queryDotSingleType(host, 28, serverHost, serverAddr, port, customDns.name, fallbackProvider, startMs)
+        return aaaaResult?.takeIf { it.ips.isNotEmpty() || it.isBlocked } ?: aResult
+    }
+
+    private fun queryDotSingleType(
+        host: String,
+        qType: Int,
+        tlsServerName: String,
+        serverAddr: InetAddress,
+        port: Int,
+        customDnsName: String,
+        fallbackProvider: DnsProvider,
+        startMs: Long
+    ): DnsLookupResult? {
+        return runCatching {
+            val txId = ThreadLocalRandom.current().nextInt(1, 0xFFFF)
+            val query = buildDnsQuery(host, qType = qType, txId = txId, includeEdns0 = true)
+            java.net.Socket().use { raw ->
+                raw.connect(java.net.InetSocketAddress(serverAddr, port), TCP_DNS_TIMEOUT_MS)
+                raw.soTimeout = TCP_DNS_TIMEOUT_MS
+                val sslFactory = javax.net.ssl.SSLSocketFactory.getDefault() as javax.net.ssl.SSLSocketFactory
+                val ssl = sslFactory.createSocket(raw, tlsServerName, port, true) as javax.net.ssl.SSLSocket
+                ssl.use { tlsSock ->
+                    runCatching {
+                        val params = tlsSock.sslParameters
+                        params.endpointIdentificationAlgorithm = "HTTPS"
+                        tlsSock.sslParameters = params
+                    }
+                    tlsSock.soTimeout = TCP_DNS_TIMEOUT_MS
+                    tlsSock.startHandshake()
+                    val out = tlsSock.getOutputStream()
+                    out.write((query.size ushr 8) and 0xFF)
+                    out.write(query.size and 0xFF)
+                    out.write(query)
+                    out.flush()
+                    val input = tlsSock.getInputStream()
+                    val lenBuf = ByteArray(2)
+                    if (readFullyBytes(input, lenBuf, 2) < 2) return@use null
+                    val msgLen = ((lenBuf[0].toInt() and 0xFF) shl 8) or (lenBuf[1].toInt() and 0xFF)
+                    if (msgLen < 12 || msgLen > 65535) return@use null
+                    val respBuf = ByteArray(msgLen)
+                    if (readFullyBytes(input, respBuf, msgLen) < 12) return@use null
+                    parseDnsAResponse(
+                        host = host,
+                        data = respBuf,
+                        expectedTxId = txId,
+                        provider = fallbackProvider,
+                        startMs = startMs,
+                        viaDoh = true,
+                        treatNxDomainAsBlock = false,
+                        customDnsName = customDnsName
+                    )
+                }
             }
         }.getOrNull()
     }
@@ -1761,6 +1866,8 @@ object WebViewDnsResolver {
             lower == "::ffff:127.0.0.1" ||
             lower == "::ffff:7f00:1"
     }
+
+    internal fun isIpLiteralHost(host: String): Boolean = isIpLiteral(host)
 
     private fun isIpLiteral(host: String): Boolean {
         val bare = host.trim().removePrefix("[").removeSuffix("]")

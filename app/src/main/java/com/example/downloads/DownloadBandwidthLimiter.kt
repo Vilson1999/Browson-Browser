@@ -67,6 +67,7 @@ class DownloadBandwidthLimiter(
         const val MAX_SLIDER_LIMIT_KBPS = 2048
         const val SLIDER_STEP_KBPS = 64
         const val DEFAULT_READ_CHUNK_BYTES = 64 * 1024
+        const val FAST_READ_CHUNK_BYTES = 128 * 1024
         const val TURTLE_READ_CHUNK_BYTES = 2 * 1024
         private const val BURST_WINDOW_NANOS = 250_000_000L // 250 ms burst allowance
         val SPEED_LIMIT_OPTIONS_KBPS: List<Int> = listOf(0, 512, 1024, 2048, 5120, TURTLE_MODE_KBPS)
@@ -76,6 +77,12 @@ class DownloadBandwidthLimiter(
 
         fun readChunkBytes(turtleEnabled: Boolean): Int =
             if (turtleEnabled) TURTLE_READ_CHUNK_BYTES else DEFAULT_READ_CHUNK_BYTES
+
+        fun readChunkBytes(turtleEnabled: Boolean, rateLimited: Boolean): Int = when {
+            turtleEnabled -> TURTLE_READ_CHUNK_BYTES
+            rateLimited -> DEFAULT_READ_CHUNK_BYTES
+            else -> FAST_READ_CHUNK_BYTES
+        }
 
         fun sanitizeKbps(kbps: Int): Int {
             if (kbps <= 0) return UNLIMITED_KBPS

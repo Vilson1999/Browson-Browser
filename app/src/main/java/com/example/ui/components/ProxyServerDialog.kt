@@ -445,7 +445,7 @@ fun ProxyServerEditorDialog(
                                             )
                                             if (selectedType == ProxyType.SOCKS5 || selectedType == ProxyType.SOCKS5H) {
                                                 Text(
-                                                    text = "SOCKS5 login applies to downloads, suggestions, and DNS. WebView supports login for HTTP/HTTPS proxies.",
+                                                    text = "SOCKS5 login works in WebView, downloads, suggestions, and DNS via the local tunnel.",
                                                     fontSize = 11.sp,
                                                     color = appTheme.onSurfaceVariant
                                                 )

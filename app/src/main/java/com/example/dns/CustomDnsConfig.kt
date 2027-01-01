@@ -14,10 +14,15 @@ data class CustomDnsServer(
     val name: String,
     val address: String,
     val isDoh: Boolean,
-    val createdAtMillis: Long = System.currentTimeMillis()
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val isDot: Boolean = false
 ) {
     val summary: String
-        get() = if (isDoh) "Custom DoH • $address" else "Custom DNS • $address"
+        get() = when {
+            isDoh -> "Custom DoH • $address"
+            isDot -> "Custom DoT • $address"
+            else -> "Custom DNS • $address"
+        }
 
     fun hostPort(): Pair<String, Int> {
         if (isDoh) {
@@ -26,16 +31,27 @@ data class CustomDnsServer(
             val uriPort = uri?.port?.takeIf { it in 1..65535 } ?: 443
             return uriHost.lowercase(Locale.US) to uriPort
         }
-        val trimmed = address.trim()
+        if (isDot) {
+            val stripped = address.trim()
+                .removePrefix("tls://")
+                .removePrefix("TLS://")
+                .substringBefore('/')
+            val (host, port) = parseBareHostPort(stripped, defaultPort = 853)
+            return host.lowercase(Locale.US) to port
+        }
+        return parseBareHostPort(address.trim(), defaultPort = 53)
+    }
+
+    private fun parseBareHostPort(trimmed: String, defaultPort: Int): Pair<String, Int> {
         if (trimmed.startsWith("[")) {
             val closeBracket = trimmed.indexOf(']')
             if (closeBracket > 1) {
                 val host = trimmed.substring(1, closeBracket)
                 val portPart = trimmed.substring(closeBracket + 1)
                 val port = if (portPart.startsWith(":")) {
-                    portPart.drop(1).toIntOrNull()?.takeIf { it in 1..65535 } ?: 53
+                    portPart.drop(1).toIntOrNull()?.takeIf { it in 1..65535 } ?: defaultPort
                 } else {
-                    53
+                    defaultPort
                 }
                 return host to port
             }
@@ -43,10 +59,10 @@ data class CustomDnsServer(
         val colonCount = trimmed.count { it == ':' }
         if (colonCount == 1) {
             val host = trimmed.substringBefore(':')
-            val port = trimmed.substringAfter(':').toIntOrNull()?.takeIf { it in 1..65535 } ?: 53
+            val port = trimmed.substringAfter(':').toIntOrNull()?.takeIf { it in 1..65535 } ?: defaultPort
             return host to port
         }
-        return trimmed to 53
+        return trimmed to defaultPort
     }
 }
 
@@ -69,6 +85,28 @@ object CustomDnsValidator {
         }
         if (trimmedAddr.startsWith("http://", ignoreCase = true)) {
             return Result.failure(IllegalArgumentException("DoH endpoints must use https://"))
+        }
+
+        if (forceDoh != true && trimmedAddr.startsWith("tls://", ignoreCase = true)) {
+            val withoutScheme = trimmedAddr.substring(6).substringBefore('/').trim()
+            val (dotHost, dotPort) = splitHostAndPort(withoutScheme)
+                ?: return Result.failure(IllegalArgumentException("Invalid DoT server address or port"))
+            if (!isValidHostOrIp(dotHost)) {
+                return Result.failure(IllegalArgumentException("Enter a valid DoT hostname or IP address"))
+            }
+            val effectivePort = dotPort ?: 853
+            val normalizedHost = if (dotHost.contains(':') && !dotHost.startsWith("[")) "[$dotHost]" else dotHost
+            val normalizedUrl = if (effectivePort == 853) "tls://$normalizedHost" else "tls://$normalizedHost:$effectivePort"
+            val label = rawName.trim().ifBlank { dotHost }
+            return Result.success(
+                CustomDnsServer(
+                    id = "custom_dns_${UUID.randomUUID().toString().take(8)}",
+                    name = label,
+                    address = normalizedUrl,
+                    isDoh = false,
+                    isDot = true
+                )
+            )
         }
 
         val treatAsDoh = forceDoh ?: (
@@ -124,20 +162,25 @@ object CustomDnsValidator {
         if (!isValidHostOrIp(hostPart)) {
             return Result.failure(IllegalArgumentException("Enter a valid IPv4, IPv6, or DNS hostname"))
         }
-        val normalizedAddress = if (portPart != null) {
+        val isImplicitDot = forceDoh != true && portPart == 853
+        val normalizedAddress = if (isImplicitDot) {
+            val hostWrapped = if (hostPart.contains(':')) "[$hostPart]" else hostPart
+            "tls://$hostWrapped"
+        } else if (portPart != null) {
             if (hostPart.contains(':') && !trimmedAddr.startsWith("[")) "[$hostPart]:$portPart"
             else if (trimmedAddr.startsWith("[")) "[$hostPart]:$portPart"
             else "$hostPart:$portPart"
         } else {
             hostPart
         }
-        val label = rawName.trim().ifBlank { normalizedAddress }
+        val label = rawName.trim().ifBlank { if (isImplicitDot) hostPart else normalizedAddress }
         return Result.success(
             CustomDnsServer(
                 id = "custom_dns_${UUID.randomUUID().toString().take(8)}",
                 name = label,
                 address = normalizedAddress,
-                isDoh = false
+                isDoh = false,
+                isDot = isImplicitDot
             )
         )
     }
@@ -260,7 +303,8 @@ object CustomDnsStore {
                             name = name,
                             address = address,
                             isDoh = obj.optBoolean("isDoh", address.startsWith("https://")),
-                            createdAtMillis = obj.optLong("createdAtMillis", 0L)
+                            createdAtMillis = obj.optLong("createdAtMillis", 0L),
+                            isDot = obj.optBoolean("isDot", address.startsWith("tls://", ignoreCase = true))
                         )
                     )
                 }
@@ -279,6 +323,7 @@ object CustomDnsStore {
                     .put("name", server.name)
                     .put("address", server.address)
                     .put("isDoh", server.isDoh)
+                    .put("isDot", server.isDot)
                     .put("createdAtMillis", server.createdAtMillis)
             )
         }

@@ -287,6 +287,9 @@ fun SettingsScreen(
     onResetDefaultDownloadFolder: () -> Unit = {},
     onToggleSmartCache: (Boolean) -> Unit = {},
     onToggleClearUnnecessaryCacheOnExit: (Boolean) -> Unit = {},
+    onToggleAutoClean24h: (Boolean) -> Unit = {},
+    onToggleAutoClean7d: (Boolean) -> Unit = {},
+    onToggleAutoClean14d: (Boolean) -> Unit = {},
     onCleanUnnecessaryCacheNow: () -> Unit = {},
     onDeepCleanCacheNow: () -> Unit = {},
     onRefreshSmartCacheStats: () -> Unit = {},
@@ -684,7 +687,10 @@ fun SettingsScreen(
                 onToggleSmartCache = onToggleSmartCache,
                 onToggleClearUnnecessaryCacheOnExit = onToggleClearUnnecessaryCacheOnExit,
                 onCleanUnnecessaryCacheNow = onCleanUnnecessaryCacheNow,
-                onDeepCleanCacheNow = onDeepCleanCacheNow
+                onDeepCleanCacheNow = onDeepCleanCacheNow,
+                onToggleAutoClean24h = onToggleAutoClean24h,
+                onToggleAutoClean7d = onToggleAutoClean7d,
+                onToggleAutoClean14d = onToggleAutoClean14d
             )
             SettingsMenuPage.SAVED_LOGINS -> settingsSavedLoginsSubPage(
                 uiState = uiState,

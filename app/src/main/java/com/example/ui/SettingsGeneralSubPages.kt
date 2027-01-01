@@ -542,47 +542,6 @@ internal fun LazyListScope.settingsToolMenuSubPage(
         )
     }
     item {
-        val appTheme = LocalAppTheme.current
-        Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("locked_bottom_tool_menu_card"),
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = appTheme.cardBg),
-            elevation = CardDefaults.cardElevation(defaultElevation = if (appTheme.isDark || appTheme.isAmoled) 0.dp else 1.dp),
-            border = BorderStroke(1.dp, appTheme.cardBorder)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                SettingsIconBadge(
-                    icon = Icons.Filled.Lock,
-                    tint = appTheme.onSurfaceVariant,
-                    size = 34.dp,
-                    iconSize = 18.dp,
-                    cornerRadius = 10.dp
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Locked Bottom Buttons",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = appTheme.onSurface
-                    )
-                    Text(
-                        text = "Settings and Close App are always kept in the bottom row.",
-                        fontSize = 11.sp,
-                        color = appTheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
-    }
-    item {
         ToolCustomizationBox(
             title = "Available Bottom Tools",
             subtitle = "${uiState.availableBottomToolMenuIds.size} available",
@@ -1612,7 +1571,10 @@ internal fun LazyListScope.settingsSmartFeaturesSubPage(
     onToggleSmartCache: (Boolean) -> Unit,
     onToggleClearUnnecessaryCacheOnExit: (Boolean) -> Unit,
     onCleanUnnecessaryCacheNow: () -> Unit,
-    onDeepCleanCacheNow: () -> Unit = {}
+    onDeepCleanCacheNow: () -> Unit = {},
+    onToggleAutoClean24h: (Boolean) -> Unit = {},
+    onToggleAutoClean7d: (Boolean) -> Unit = {},
+    onToggleAutoClean14d: (Boolean) -> Unit = {}
 ) {
     item {
         val appTheme = LocalAppTheme.current
@@ -1649,79 +1611,6 @@ internal fun LazyListScope.settingsSmartFeaturesSubPage(
                 iconTint = Color(0xFF2563EB),
                 modifier = Modifier.testTag("toggle_clear_cache_on_exit")
             )
-            if (stats.cleanList.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(10.dp))
-                Text(
-                    text = "Smart Cache Clean List",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = appTheme.onSurface,
-                    modifier = Modifier.testTag("smart_cache_clean_list_header")
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = appTheme.surfaceVariant.copy(alpha = 0.45f),
-                    border = BorderStroke(0.8.dp, appTheme.cardBorder),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("smart_cache_clean_list")
-                ) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        stats.cleanList.forEachIndexed { index, item ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 10.dp, vertical = 7.dp)
-                                    .testTag("smart_cache_clean_item_${item.id}"),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (item.isDeepCleanOnly) Icons.Filled.CleaningServices else Icons.Filled.DeleteSweep,
-                                    contentDescription = null,
-                                    tint = if (item.isDeepCleanOnly) appTheme.onSurfaceVariant else appTheme.primary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = item.title,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = appTheme.onSurface
-                                    )
-                                    Text(
-                                        text = item.detail,
-                                        fontSize = 10.5.sp,
-                                        lineHeight = 13.sp,
-                                        color = appTheme.onSurfaceVariant
-                                    )
-                                }
-                                Column(horizontalAlignment = Alignment.End) {
-                                    Text(
-                                        text = formatCacheSize(item.sizeBytes),
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = if (item.sizeBytes > 0L) appTheme.onSurface else appTheme.onSurfaceVariant
-                                    )
-                                    Text(
-                                        text = if (item.isDeepCleanOnly) "Deep only" else "On exit",
-                                        fontSize = 9.5.sp,
-                                        color = if (item.isDeepCleanOnly) appTheme.onSurfaceVariant else appTheme.primary
-                                    )
-                                }
-                            }
-                            if (index < stats.cleanList.lastIndex) {
-                                HorizontalDivider(
-                                    thickness = 0.5.dp,
-                                    color = appTheme.cardBorder.copy(alpha = 0.7f),
-                                    modifier = Modifier.padding(horizontal = 10.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
             Spacer(modifier = Modifier.height(10.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1762,6 +1651,42 @@ internal fun LazyListScope.settingsSmartFeaturesSubPage(
                     )
                 }
             }
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        SettingsOptionCard {
+            SettingsIconToggleRow(
+                title = stringResource(R.string.smart_cache_auto_clean_24h_title),
+                subtitle = stringResource(R.string.smart_cache_auto_clean_24h_desc),
+                checked = uiState.autoCleanCache24hEnabled,
+                onCheckedChange = onToggleAutoClean24h,
+                icon = Icons.Filled.Bolt,
+                iconTint = Color(0xFF0EA5E9),
+                modifier = Modifier.testTag("toggle_auto_clean_24h")
+            )
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        SettingsOptionCard {
+            SettingsIconToggleRow(
+                title = stringResource(R.string.smart_cache_auto_clean_7d_title),
+                subtitle = stringResource(R.string.smart_cache_auto_clean_7d_desc),
+                checked = uiState.autoCleanCache7dEnabled,
+                onCheckedChange = onToggleAutoClean7d,
+                icon = Icons.Filled.History,
+                iconTint = Color(0xFFF59E0B),
+                modifier = Modifier.testTag("toggle_auto_clean_7d")
+            )
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        SettingsOptionCard {
+            SettingsIconToggleRow(
+                title = stringResource(R.string.smart_cache_auto_clean_14d_title),
+                subtitle = stringResource(R.string.smart_cache_auto_clean_14d_desc),
+                checked = uiState.autoCleanCache14dEnabled,
+                onCheckedChange = onToggleAutoClean14d,
+                icon = Icons.Filled.CleaningServices,
+                iconTint = Color(0xFF8B5CF6),
+                modifier = Modifier.testTag("toggle_auto_clean_14d")
+            )
         }
 
         pendingCleanIsDeep?.let { isDeep ->

@@ -112,10 +112,12 @@ object SmartCacheManager {
     const val TEMP_FILE_MIN_AGE_MS = 24L * 60L * 60L * 1000L // 24h age threshold for temp files
     const val DAILY_CLEAN_INTERVAL_MS = 24L * 60L * 60L * 1000L // Run light cleanup every 24 hours
     const val WEEKLY_CLEAN_INTERVAL_MS = 7L * 24L * 60L * 60L * 1000L // Run stale cleanup every 7 days
+    const val FORTNIGHTLY_CLEAN_INTERVAL_MS = 14L * 24L * 60L * 60L * 1000L // Run deep cache cleanup every 14 days
     const val WEEKLY_STALE_CACHE_AGE_MS = 3L * 24L * 60L * 60L * 1000L // Delete cache older than 3 days only
     private const val SCHEDULE_PREFS_NAME = "browson_cache_schedule"
     private const val KEY_LAST_DAILY_CLEAN_MS = "last_daily_clean_ms"
     private const val KEY_LAST_WEEKLY_CLEAN_MS = "last_weekly_clean_ms"
+    private const val KEY_LAST_14D_CLEAN_MS = "last_14d_clean_ms"
     private val IMAGE_CACHE_INDEX_FILES = setOf("journal", "journal.tmp", "journal.bkp")
 
     private val lock = Any()
@@ -986,6 +988,145 @@ object SmartCacheManager {
             }
         }
         return report
+    }
+
+    data class TieredCleanupDecision(
+        val clean24hDue: Boolean,
+        val clean7dDue: Boolean,
+        val clean14dDue: Boolean,
+        val init24h: Boolean,
+        val init7d: Boolean,
+        val init14d: Boolean
+    )
+
+    fun evaluateTieredScheduledCleanup(
+        enable24h: Boolean,
+        enable7d: Boolean,
+        enable14d: Boolean,
+        last24hMs: Long,
+        last7dMs: Long,
+        last14dMs: Long,
+        nowMs: Long
+    ): TieredCleanupDecision {
+        val init24h = enable24h && (last24hMs <= 0L || nowMs < last24hMs)
+        val init7d = enable7d && (last7dMs <= 0L || nowMs < last7dMs)
+        val init14d = enable14d && (last14dMs <= 0L || nowMs < last14dMs)
+        return TieredCleanupDecision(
+            clean24hDue = enable24h && !init24h && (nowMs - last24hMs) >= DAILY_CLEAN_INTERVAL_MS,
+            clean7dDue = enable7d && !init7d && (nowMs - last7dMs) >= WEEKLY_CLEAN_INTERVAL_MS,
+            clean14dDue = enable14d && !init14d && (nowMs - last14dMs) >= FORTNIGHTLY_CLEAN_INTERVAL_MS,
+            init24h = init24h,
+            init7d = init7d,
+            init14d = init14d
+        )
+    }
+
+    fun runForegroundTieredCleanupIfDue(
+        context: Context,
+        activeNormalTabIds: Set<String>,
+        retainActiveSmartCache: Boolean,
+        smartCacheEnabled: Boolean,
+        enable24h: Boolean,
+        enable7d: Boolean,
+        enable14d: Boolean,
+        nowMs: Long = System.currentTimeMillis(),
+        onPruneUnsavedSites: (() -> Int)? = null
+    ): CacheCleanupReport? {
+        if (!enable24h && !enable7d && !enable14d) return null
+        val prefs = context.getSharedPreferences(SCHEDULE_PREFS_NAME, Context.MODE_PRIVATE)
+        val decision = evaluateTieredScheduledCleanup(
+            enable24h = enable24h,
+            enable7d = enable7d,
+            enable14d = enable14d,
+            last24hMs = prefs.getLong(KEY_LAST_DAILY_CLEAN_MS, 0L),
+            last7dMs = prefs.getLong(KEY_LAST_WEEKLY_CLEAN_MS, 0L),
+            last14dMs = prefs.getLong(KEY_LAST_14D_CLEAN_MS, 0L),
+            nowMs = nowMs
+        )
+
+        val anyInit = decision.init24h || decision.init7d || decision.init14d
+        val anyDue = decision.clean24hDue || decision.clean7dDue || decision.clean14dDue
+        if (!anyInit && !anyDue) return null
+
+        var deletedFiles = 0
+        var freedBytes = 0L
+        var retainedPages = 0
+
+        if (anyDue) {
+            val buckets = collectCacheTargetBuckets(context, activeNormalTabIds, nowMs)
+            val targets = mutableListOf<File>()
+
+            if (decision.clean24hDue) {
+                targets.addAll(buckets.screenshotTargets)
+                targets.addAll(buckets.blobTempTargets)
+                targets.addAll(buckets.crashAndMetricsTargets)
+                targets.addAll(buckets.oldRootTempTargets)
+                targets.addAll(buckets.orphanPreviewTargets)
+            }
+
+            if (decision.clean7dDue) {
+                val maxPagesPerTab = if (smartCacheEnabled) MAX_WINDOW_PAGES else MINIMAL_WINDOW_PAGES
+                val smartReport = cleanUnnecessaryCacheOnExit(
+                    context = context,
+                    activeNormalTabIds = activeNormalTabIds,
+                    retainActiveSmartCache = retainActiveSmartCache,
+                    clearUnnecessarySystemCache = false,
+                    maxPagesPerTab = maxPagesPerTab,
+                    deepClean = false,
+                    nowMs = nowMs,
+                    maxSnapshotAgeMs = WEEKLY_CLEAN_INTERVAL_MS
+                )
+                deletedFiles += smartReport.deletedFiles
+                freedBytes += smartReport.freedBytes
+                retainedPages = smartReport.retainedPages
+                targets.addAll(buckets.httpTempTargets)
+                val (staleFiles, staleBytes) = cleanStaleCacheFilesOlderThan(
+                    context = context,
+                    maxAgeMs = WEEKLY_CLEAN_INTERVAL_MS,
+                    nowMs = nowMs
+                )
+                deletedFiles += staleFiles
+                freedBytes += staleBytes
+            }
+
+            if (decision.clean14dDue) {
+                targets.addAll(buckets.shaderAndCodeTargets)
+                targets.addAll(buckets.deepOnlyTargets)
+            }
+
+            synchronized(lock) {
+                targets.distinctBy { it.absolutePath }.forEach { target ->
+                    if (target.exists()) {
+                        val (files, bytes) = countFilesAndBytes(target)
+                        if (deleteRecursively(target)) {
+                            deletedFiles += files
+                            freedBytes += bytes
+                        }
+                    }
+                }
+            }
+
+            if (decision.clean7dDue) {
+                onPruneUnsavedSites?.invoke()
+            }
+        }
+
+        prefs.edit().apply {
+            if (decision.init24h || decision.clean24hDue) putLong(KEY_LAST_DAILY_CLEAN_MS, nowMs)
+            if (decision.init7d || decision.clean7dDue) putLong(KEY_LAST_WEEKLY_CLEAN_MS, nowMs)
+            if (decision.init14d || decision.clean14dDue) putLong(KEY_LAST_14D_CLEAN_MS, nowMs)
+        }.apply()
+
+        return if (anyDue) {
+            CacheCleanupReport(
+                deletedFiles = deletedFiles,
+                freedBytes = freedBytes,
+                retainedPages = retainedPages,
+                isDeepClean = decision.clean14dDue
+            )
+        } else {
+            null
+        }
     }
 
     private fun slotPriority(slot: SmartCacheSlot): Int = when (slot) {

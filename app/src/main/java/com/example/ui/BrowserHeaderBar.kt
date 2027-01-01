@@ -93,7 +93,8 @@ internal fun resolvePillAddressBarBackdropColor(
     return when {
         isDark && pageIsLight -> Color.Black
         !isDark && !pageIsLight -> Color.White
-        else -> Color(pageBgColorArgb)
+        pageIsLight -> Color.White
+        else -> Color.Black
     }
 }
 

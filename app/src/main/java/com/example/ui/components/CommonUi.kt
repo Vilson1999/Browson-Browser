@@ -10,6 +10,7 @@ import com.example.model.AnimationType
 import kotlin.math.roundToInt
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -71,6 +72,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntOffset
@@ -146,23 +148,70 @@ fun FaviconImage(
 ) {
     val context = LocalContext.current
     val iconSizePx = with(LocalDensity.current) { iconSize.roundToPx().coerceIn(24, 128) }
-    val pinnedFile = remember(context, url) {
-        BrowserUiCacheManager.resolvePinnedFaviconFile(context, url)
+    val trimmedUrl = url.trim()
+    val domainKey = remember(trimmedUrl) {
+        if (trimmedUrl.isNotEmpty()) BrowserUiCacheManager.domainKeyForUrl(trimmedUrl) else ""
     }
-    val requestData: Any = pinnedFile ?: url
-    val request = remember(context, requestData, url, iconSizePx) {
+    val isHttpUrl = trimmedUrl.startsWith("http://", ignoreCase = true) ||
+        trimmedUrl.startsWith("https://", ignoreCase = true)
+    val isS2Favicon = remember(trimmedUrl) {
+        BrowserUiCacheManager.isGoogleFaviconUrl(trimmedUrl)
+    }
+    val cacheKey = remember(trimmedUrl, domainKey, isS2Favicon) {
+        if (isS2Favicon && domainKey.isNotEmpty()) "favicon:$domainKey" else trimmedUrl
+    }
+    val cachedBitmap = remember(context, trimmedUrl) {
+        if (trimmedUrl.isNotEmpty()) BrowserUiCacheManager.getCachedFaviconBitmap(context, trimmedUrl)
+        else null
+    }
+    val validCachedBitmap = cachedBitmap?.takeIf { !it.isRecycled }
+    if (validCachedBitmap != null) {
+        val imageBitmap = remember(validCachedBitmap) { validCachedBitmap.asImageBitmap() }
+        Box(
+            modifier = modifier.size(iconSize),
+            contentAlignment = Alignment.Center
+        ) {
+            Image(
+                bitmap = imageBitmap,
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.size(iconSize)
+            )
+        }
+        return
+    }
+    val pinnedFile = remember(context, trimmedUrl) {
+        if (trimmedUrl.isNotEmpty()) BrowserUiCacheManager.resolvePinnedFaviconFile(context, trimmedUrl)
+        else null
+    }
+    val requestData: Any? = pinnedFile ?: trimmedUrl.takeIf { isHttpUrl }
+    if (requestData == null) {
+        Box(
+            modifier = modifier.size(iconSize),
+            contentAlignment = Alignment.Center
+        ) {
+            if (fallback != null) {
+                fallback()
+            } else {
+                MonogramBox(fallbackText, fallbackColor, fallbackContentColor, iconSize, fallbackCornerRadius)
+            }
+        }
+        return
+    }
+    val request = remember(context, requestData, cacheKey, iconSizePx) {
         ImageRequest.Builder(context)
             .data(requestData)
             .size(iconSizePx)
-            .memoryCacheKey("${url}_$iconSizePx")
-            .diskCacheKey(url)
+            .memoryCacheKey(cacheKey)
+            .diskCacheKey(cacheKey)
             .memoryCachePolicy(CachePolicy.ENABLED)
             .diskCachePolicy(CachePolicy.ENABLED)
-            .allowRgb565(true)
+            .allowHardware(false)
+            .allowRgb565(false)
             .crossfade(false)
             .build()
     }
-    var isLoaded by remember(url, pinnedFile?.absolutePath) { mutableStateOf(false) }
+    var isLoaded by remember(trimmedUrl, pinnedFile?.absolutePath) { mutableStateOf(false) }
     Box(
         modifier = modifier.size(iconSize),
         contentAlignment = Alignment.Center
@@ -180,8 +229,10 @@ fun FaviconImage(
             contentScale = ContentScale.Fit,
             onSuccess = { state ->
                 isLoaded = true
-                if (pinnedFile == null && (url.startsWith("http://", true) || url.startsWith("https://", true))) {
-                    BrowserUiCacheManager.pinFaviconDrawableAsync(context, url, state.result.drawable)
+                if (pinnedFile == null && isHttpUrl) {
+                    BrowserUiCacheManager.pinFaviconDrawableAsync(context, trimmedUrl, state.result.drawable)
+                } else if (trimmedUrl.isNotEmpty()) {
+                    BrowserUiCacheManager.cacheFaviconDrawableInMemory(trimmedUrl, state.result.drawable)
                 }
             },
             onError = { isLoaded = false },

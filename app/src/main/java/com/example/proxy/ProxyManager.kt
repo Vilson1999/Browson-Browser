@@ -97,6 +97,53 @@ object ProxyManager {
         return if (shouldProxyApply(s)) s.activeServer else null
     }
 
+    internal fun cacheProxyIp(normalizedProxyHost: String, ip: String) {
+        if (normalizedProxyHost.isBlank() || ip.isBlank()) return
+        val existing = proxyHostIpCache[normalizedProxyHost]?.second.orEmpty()
+        proxyHostIpCache[normalizedProxyHost] = System.currentTimeMillis() to (existing + ip.lowercase(Locale.US))
+    }
+
+    internal fun isCachedProxyIp(normalizedProxyHost: String, ip: String): Boolean {
+        if (normalizedProxyHost.isBlank() || ip.isBlank()) return false
+        return ip.lowercase(Locale.US) in proxyHostIpCache[normalizedProxyHost]?.second.orEmpty()
+    }
+
+    fun activeWebViewRoutingLabel(): String {
+        val s = activeSettings
+        val proxy = if (shouldProxyApply(s)) s.activeServer?.takeIf { it.type.requiresEndpoint } else null
+        val dnsCfg = com.example.network.WebViewDnsResolver.currentActiveConfig()
+        val tunnelOn = WebViewLocalTunnelProxy.isRunning
+        return when {
+            proxy != null && tunnelOn -> {
+                val auth = if (proxy.hasAuth && proxy.type.supportsAuth) " + Auth" else ""
+                "WebView Tunnel • ${proxy.type.label}$auth"
+            }
+            proxy != null -> "Proxy • ${proxy.type.label}"
+            dnsCfg.enabled && tunnelOn -> {
+                val label = dnsCfg.effectiveCustomDns?.name ?: dnsCfg.effectiveProvider.label
+                "WebView Tunnel • DNS ($label)"
+            }
+            dnsCfg.enabled -> "DNS (${dnsCfg.effectiveCustomDns?.name ?: dnsCfg.effectiveProvider.label})"
+            else -> "Direct (OS DNS)"
+        }
+    }
+
+    fun notifyDnsConfigChanged() {
+        val settings = activeSettings
+        val targetKey = buildWebViewRuleKey(settings)
+        if (targetKey != lastAppliedWebViewRuleKey ||
+            (shouldUseLocalTunnel(settings) && !webViewOverrideApplied)
+        ) {
+            applyWebViewProxyOverride(settings)
+        }
+    }
+
+    private fun shouldUseLocalTunnel(settings: ProxySettings = activeSettings): Boolean {
+        val proxy = if (shouldProxyApply(settings)) settings.activeServer else null
+        if (proxy != null && proxy.type.requiresEndpoint) return true
+        return com.example.network.WebViewDnsResolver.currentActiveConfig().enabled
+    }
+
     fun matchesProxyAuthChallenge(challengeHost: String?): ProxyServer? {
         val server = activeProxyForWebView() ?: return null
         if (!server.type.requiresEndpoint || !server.hasAuth) return null
@@ -185,13 +232,16 @@ object ProxyManager {
      */
     fun ensureWebViewProxyApplied() {
         val settings = activeSettings
-        val server = if (shouldProxyApply(settings)) settings.activeServer else null
+        val needsTunnel = shouldUseLocalTunnel(settings)
         val targetKey = buildWebViewRuleKey(settings)
-        if (server != null && server.type.requiresEndpoint) {
-            if (!webViewOverrideApplied || lastAppliedWebViewRuleKey != targetKey) {
+        if (needsTunnel) {
+            if (!webViewOverrideApplied ||
+                !WebViewLocalTunnelProxy.isRunning ||
+                lastAppliedWebViewRuleKey != targetKey
+            ) {
                 applyWebViewProxyOverride(settings)
             }
-        } else if (webViewOverrideApplied) {
+        } else if (webViewOverrideApplied || WebViewLocalTunnelProxy.isRunning) {
             applyWebViewProxyOverride(settings)
         }
     }
@@ -205,12 +255,20 @@ object ProxyManager {
 
     private fun buildWebViewRuleKey(settings: ProxySettings): String? {
         val server = if (shouldProxyApply(settings)) settings.activeServer else null
-        if (server == null || !server.type.requiresEndpoint) return null
+        val dnsCfg = com.example.network.WebViewDnsResolver.currentActiveConfig()
+        val hasProxy = server != null && server.type.requiresEndpoint
+        if (!hasProxy && !dnsCfg.enabled) return null
         return listOf(
-            server.webViewRule(),
+            if (hasProxy) server!!.webViewRule() else "dns-only",
+            if (hasProxy) server!!.hasAuth else false,
+            dnsCfg.enabled,
+            dnsCfg.effectiveProvider.id,
+            dnsCfg.effectiveCustomDns?.id.orEmpty(),
+            dnsCfg.effectiveCustomDns?.address.orEmpty(),
             ProxyValidator.normalizeBypassRules(settings.globalBypassRules),
-            ProxyValidator.normalizeBypassRules(server.bypassRules),
-            settings.directFallback
+            if (hasProxy) ProxyValidator.normalizeBypassRules(server!!.bypassRules) else "",
+            settings.directFallback,
+            WebViewLocalTunnelProxy.port
         ).joinToString("|")
     }
 
@@ -238,7 +296,12 @@ object ProxyManager {
                 }
                 val controller = ProxyController.getInstance()
                 val server = if (shouldProxyApply(settings)) settings.activeServer else null
-                if (server == null || !server.type.requiresEndpoint) {
+                val hasUpstreamProxy = server != null && server.type.requiresEndpoint
+                val dnsCfg = com.example.network.WebViewDnsResolver.currentActiveConfig()
+                val needsTunnel = hasUpstreamProxy || dnsCfg.enabled
+
+                if (!needsTunnel) {
+                    WebViewLocalTunnelProxy.stop()
                     if (webViewOverrideApplied || lastAppliedWebViewRuleKey != null || server?.type == ProxyType.DIRECT) {
                         controller.clearProxyOverride(
                             { it.run() },
@@ -254,23 +317,44 @@ object ProxyManager {
                     return@runCatching
                 }
 
-                val builder = ProxyConfig.Builder()
-                    .addProxyRule(server.webViewRule())
+                // Route all WebView traffic through the loopback HTTP/CONNECT tunnel so custom
+                // DoH/DoT/UDP DNS and authenticated HTTP/HTTPS/SOCKS4/4a/5/5h work natively.
+                val tunnelPort = WebViewLocalTunnelProxy.startIfNeeded()
+                val tunnelRule = WebViewLocalTunnelProxy.localProxyRule()
+                if (tunnelPort <= 0 || tunnelRule == null) {
+                    // Fallback to direct ProxyController rule only if loopback bind failed.
+                    if (!hasUpstreamProxy) {
+                        webViewOverrideApplied = false
+                        lastAppliedWebViewRuleKey = null
+                        onComplete?.invoke(false)
+                        return@runCatching
+                    }
+                    val fallbackBuilder = ProxyConfig.Builder().addProxyRule(server!!.webViewRule())
+                    addCommonBypassRules(fallbackBuilder, settings, server)
+                    if (settings.directFallback) fallbackBuilder.addDirect()
+                    val fallbackKey = buildWebViewRuleKey(settings)
+                    controller.setProxyOverride(
+                        fallbackBuilder.build(),
+                        { it.run() },
+                        {
+                            webViewOverrideApplied = true
+                            lastAppliedWebViewRuleKey = fallbackKey
+                            onComplete?.invoke(true)
+                        }
+                    )
+                    return@runCatching
+                }
 
-                val combinedBypass = buildSet {
-                    add("localhost")
-                    add("127.0.0.1")
-                    add("::1")
-                    add("<local>")
-                    addAll(ProxyValidator.parseBypassList(settings.globalBypassRules))
-                    addAll(ProxyValidator.parseBypassList(server.bypassRules))
-                }
-                combinedBypass.forEach { rule ->
-                    runCatching { builder.addBypassRule(rule) }
-                        .onFailure { runCatching { Log.w(TAG, "Ignored unsupported WebView bypass rule '$rule': ${it.message}") } }
-                }
-                if (settings.directFallback) {
-                    builder.addDirect()
+                val builder = ProxyConfig.Builder().addProxyRule(tunnelRule)
+                // Always bypass loopback/local addresses; when DNS is OFF also pass user bypass
+                // rules to Chromium directly. When DNS is ON, WebViewLocalTunnelProxy applies
+                // bypass rules to the upstream proxy while keeping Browson DNS active.
+                if (dnsCfg.enabled) {
+                    listOf("localhost", "127.0.0.1", "::1", "<local>").forEach { rule ->
+                        runCatching { builder.addBypassRule(rule) }
+                    }
+                } else {
+                    addCommonBypassRules(builder, settings, server)
                 }
 
                 val ruleKey = buildWebViewRuleKey(settings)
@@ -288,6 +372,25 @@ object ProxyManager {
                 runCatching { Log.w(TAG, "Failed to apply WebView proxy override: ${err.message}") }
                 onComplete?.invoke(false)
             }
+        }
+    }
+
+    private fun addCommonBypassRules(
+        builder: ProxyConfig.Builder,
+        settings: ProxySettings,
+        server: ProxyServer?
+    ) {
+        val combinedBypass = buildSet {
+            add("localhost")
+            add("127.0.0.1")
+            add("::1")
+            add("<local>")
+            addAll(ProxyValidator.parseBypassList(settings.globalBypassRules))
+            if (server != null) addAll(ProxyValidator.parseBypassList(server.bypassRules))
+        }
+        combinedBypass.forEach { rule ->
+            runCatching { builder.addBypassRule(rule) }
+                .onFailure { runCatching { Log.w(TAG, "Ignored unsupported WebView bypass rule '$rule': ${it.message}") } }
         }
     }
 
@@ -377,12 +480,16 @@ object ProxyManager {
             }
         }
 
-        // Prevent deadlock when DoH client needs to resolve the proxy server's own hostname:
-        // always resolve the proxy server itself via OS DNS and cache its IPs for auth matching.
+        // Prevent deadlock when DoH client needs to resolve the proxy server's own hostname
+        // and avoid leaking built-in DoH provider hostnames to OS DNS when proxying.
         val baseDns = base.dns
         val proxySafeDns = object : Dns {
             override fun lookup(hostname: String): List<InetAddress> {
                 val clean = normalizeChallengeHost(hostname)
+                if (isDohClient && proxyType != Proxy.Type.DIRECT) {
+                    val staticAddrs = com.example.network.WebViewDnsResolver.staticBootstrapAddresses(clean)
+                    if (staticAddrs.isNotEmpty()) return staticAddrs
+                }
                 if (clean == proxyHostClean || (isDohClient && proxyType != Proxy.Type.DIRECT)) {
                     val addrs = runCatching { Dns.SYSTEM.lookup(clean) }.getOrNull().orEmpty()
                     if (addrs.isNotEmpty()) {
@@ -400,8 +507,38 @@ object ProxyManager {
             }
         }
 
+        // For non-DoH OkHttp clients using SOCKS4/4a/5/5h, route through our local loopback
+        // HTTP/CONNECT tunnel when running so remote DNS and RFC 1929 auth work identically.
+        val useLocalTunnelForSocks = !isDohClient &&
+            proxyType == Proxy.Type.SOCKS &&
+            WebViewLocalTunnelProxy.isRunning &&
+            WebViewLocalTunnelProxy.port > 0
+        val effectiveProxy = if (useLocalTunnelForSocks) {
+            Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", WebViewLocalTunnelProxy.port))
+        } else {
+            javaProxy
+        }
+        val effectiveSelector = if (useLocalTunnelForSocks) {
+            object : ProxySelector() {
+                override fun select(uri: URI?): MutableList<Proxy> {
+                    val host = uri?.host?.lowercase(Locale.US).orEmpty()
+                    val port = uri?.port ?: -1
+                    if (host.isEmpty() || shouldBypassHost(host, bypassPatterns, port)) {
+                        return mutableListOf(Proxy.NO_PROXY)
+                    }
+                    return mutableListOf(effectiveProxy)
+                }
+
+                override fun connectFailed(uri: URI?, sa: SocketAddress?, ioe: IOException?) {
+                    runCatching { Log.d(TAG, "Tunnel proxy connectFailed for ${uri?.host}: ${ioe?.message}") }
+                }
+            }
+        } else {
+            selector
+        }
+
         val builder = base.newBuilder()
-            .proxySelector(selector)
+            .proxySelector(effectiveSelector)
             .dns(proxySafeDns)
 
         // Wrap TCP socket in TLS when speaking to an HTTPS proxy server itself.
@@ -438,13 +575,13 @@ object ProxyManager {
         private val sslFactory: SSLSocketFactory = SSLSocketFactory.getDefault() as SSLSocketFactory
         private val normalizedProxyHost = normalizeChallengeHost(proxyHost)
 
-        private fun isProxyEndpoint(address: InetAddress?, port: Int): Boolean {
+        private fun isProxyEndpoint(address: InetAddress?, hostHint: String?, port: Int): Boolean {
             if (port != proxyPort) return false
-            val targetHost = normalizeChallengeHost(address?.hostName)
+            val targetHost = normalizeChallengeHost(address?.hostName ?: hostHint)
             val targetIp = normalizeChallengeHost(address?.hostAddress)
-            if (targetHost == normalizedProxyHost || targetIp == normalizedProxyHost) return true
+            if (targetHost == normalizedProxyHost || (targetIp.isNotEmpty() && targetIp == normalizedProxyHost)) return true
             val cachedIps = proxyHostIpCache[normalizedProxyHost]?.second.orEmpty()
-            return targetIp in cachedIps
+            return targetIp.isNotEmpty() && targetIp in cachedIps
         }
 
         override fun createSocket(): Socket = TlsUpgradingProxySocket(proxyHost, proxyPort, sslFactory, ::isProxyEndpoint)
@@ -452,30 +589,30 @@ object ProxyManager {
         override fun createSocket(host: String?, port: Int): Socket {
             val raw = Socket(host, port)
             val addr = runCatching { InetAddress.getByName(host) }.getOrNull()
-            return if (isProxyEndpoint(addr, port)) upgradeToTls(raw, proxyHost, proxyPort, sslFactory) else raw
+            return if (isProxyEndpoint(addr, host, port)) upgradeToTls(raw, proxyHost, proxyPort, sslFactory) else raw
         }
 
         override fun createSocket(host: String?, port: Int, localHost: InetAddress?, localPort: Int): Socket {
             val raw = Socket(host, port, localHost, localPort)
             val addr = runCatching { InetAddress.getByName(host) }.getOrNull()
-            return if (isProxyEndpoint(addr, port)) upgradeToTls(raw, proxyHost, proxyPort, sslFactory) else raw
+            return if (isProxyEndpoint(addr, host, port)) upgradeToTls(raw, proxyHost, proxyPort, sslFactory) else raw
         }
 
         override fun createSocket(host: InetAddress?, port: Int): Socket {
             val raw = Socket(host, port)
-            return if (isProxyEndpoint(host, port)) upgradeToTls(raw, proxyHost, proxyPort, sslFactory) else raw
+            return if (isProxyEndpoint(host, host?.hostName, port)) upgradeToTls(raw, proxyHost, proxyPort, sslFactory) else raw
         }
 
         override fun createSocket(address: InetAddress?, port: Int, localAddress: InetAddress?, localPort: Int): Socket {
             val raw = Socket(address, port, localAddress, localPort)
-            return if (isProxyEndpoint(address, port)) upgradeToTls(raw, proxyHost, proxyPort, sslFactory) else raw
+            return if (isProxyEndpoint(address, address?.hostName, port)) upgradeToTls(raw, proxyHost, proxyPort, sslFactory) else raw
         }
 
         private class TlsUpgradingProxySocket(
             private val proxyHost: String,
             private val proxyPort: Int,
             private val sslFactory: SSLSocketFactory,
-            private val matchesProxy: (InetAddress?, Int) -> Boolean
+            private val matchesProxy: (InetAddress?, String?, Int) -> Boolean
         ) : Socket() {
             @Volatile
             private var delegate: Socket? = null
@@ -488,7 +625,7 @@ object ProxyManager {
                 val raw = Socket()
                 raw.connect(endpoint, timeout)
                 val inet = endpoint as? InetSocketAddress
-                delegate = if (inet != null && matchesProxy(inet.address, inet.port)) {
+                delegate = if (inet != null && matchesProxy(inet.address, inet.hostString, inet.port)) {
                     upgradeToTls(raw, proxyHost, proxyPort, sslFactory)
                 } else {
                     raw

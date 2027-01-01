@@ -119,7 +119,7 @@ fun PerSiteSettingsStorageCard(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = "Manage site permissions, content overrides, hidden elements, cookies, and storage.",
+                text = "Saved only for bookmarked and speed dial sites. Other visited sites are cleared with Smart Clean.",
                 fontSize = 12.sp,
                 color = appTheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f)

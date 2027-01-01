@@ -403,6 +403,9 @@ class SmartCacheManagerTest {
     fun `privacy settings exposes Smart Cache Builder and Cleaner controls`() {
         var smartToggleValue: Boolean? = null
         var exitCleanValue: Boolean? = null
+        var auto24hValue: Boolean? = null
+        var auto7dValue: Boolean? = null
+        var auto14dValue: Boolean? = null
         var cleanNowClicks = 0
         var deepCleanClicks = 0
 
@@ -457,6 +460,9 @@ class SmartCacheManagerTest {
                     onResetAllSettings = {},
                     onToggleSmartCache = { smartToggleValue = it },
                     onToggleClearUnnecessaryCacheOnExit = { exitCleanValue = it },
+                    onToggleAutoClean24h = { auto24hValue = it },
+                    onToggleAutoClean7d = { auto7dValue = it },
+                    onToggleAutoClean14d = { auto14dValue = it },
                     onCleanUnnecessaryCacheNow = { cleanNowClicks++ },
                     onDeepCleanCacheNow = { deepCleanClicks++ }
                 )
@@ -487,8 +493,18 @@ class SmartCacheManagerTest {
         composeRule.onNodeWithTag("cache_clean_dialog_items_list").assertIsDisplayed()
         composeRule.onNodeWithTag("deep_clean_confirm_btn").assertIsDisplayed().performClick()
 
+        listNode.performScrollToNode(hasTestTag("toggle_auto_clean_24h"))
+        composeRule.onNodeWithTag("toggle_auto_clean_24h").assertIsDisplayed().performClick()
+        listNode.performScrollToNode(hasTestTag("toggle_auto_clean_7d"))
+        composeRule.onNodeWithTag("toggle_auto_clean_7d").assertIsDisplayed().performClick()
+        listNode.performScrollToNode(hasTestTag("toggle_auto_clean_14d"))
+        composeRule.onNodeWithTag("toggle_auto_clean_14d").assertIsDisplayed().performClick()
+
         assertEquals(false, smartToggleValue)
         assertEquals(false, exitCleanValue)
+        assertEquals(false, auto24hValue)
+        assertEquals(false, auto7dValue)
+        assertEquals(true, auto14dValue)
         assertEquals(1, cleanNowClicks)
         assertEquals(1, deepCleanClicks)
     }
@@ -560,5 +576,151 @@ class SmartCacheManagerTest {
         assertTrue("4-day-old image cache must be preserved for UI fast startup", staleImg.exists())
         assertTrue("1-day-old blob temp must be kept", freshBlob.exists())
         assertFalse("4-day-old blob temp must be deleted", staleBlob.exists())
+    }
+
+    @Test
+    fun `evaluateTieredScheduledCleanup initializes first run and respects individual intervals`() {
+        val base = 1_900_000_000_000L
+        val init = SmartCacheManager.evaluateTieredScheduledCleanup(
+            enable24h = true,
+            enable7d = true,
+            enable14d = false,
+            last24hMs = 0L,
+            last7dMs = 0L,
+            last14dMs = 0L,
+            nowMs = base
+        )
+        assertTrue(init.init24h)
+        assertTrue(init.init7d)
+        assertFalse(init.init14d)
+        assertFalse(init.clean24hDue)
+        assertFalse(init.clean7dDue)
+        assertFalse(init.clean14dDue)
+
+        val day1 = SmartCacheManager.evaluateTieredScheduledCleanup(
+            enable24h = true,
+            enable7d = true,
+            enable14d = true,
+            last24hMs = base,
+            last7dMs = base,
+            last14dMs = base,
+            nowMs = base + SmartCacheManager.DAILY_CLEAN_INTERVAL_MS
+        )
+        assertTrue(day1.clean24hDue)
+        assertFalse(day1.clean7dDue)
+        assertFalse(day1.clean14dDue)
+
+        val day7 = SmartCacheManager.evaluateTieredScheduledCleanup(
+            enable24h = false,
+            enable7d = true,
+            enable14d = true,
+            last24hMs = base,
+            last7dMs = base,
+            last14dMs = base,
+            nowMs = base + SmartCacheManager.WEEKLY_CLEAN_INTERVAL_MS
+        )
+        assertFalse(day7.clean24hDue)
+        assertTrue(day7.clean7dDue)
+        assertFalse(day7.clean14dDue)
+
+        val day14 = SmartCacheManager.evaluateTieredScheduledCleanup(
+            enable24h = true,
+            enable7d = true,
+            enable14d = true,
+            last24hMs = base + SmartCacheManager.DAILY_CLEAN_INTERVAL_MS * 14,
+            last7dMs = base + SmartCacheManager.WEEKLY_CLEAN_INTERVAL_MS * 2,
+            last14dMs = base,
+            nowMs = base + SmartCacheManager.FORTNIGHTLY_CLEAN_INTERVAL_MS
+        )
+        assertFalse(day14.clean24hDue)
+        assertFalse(day14.clean7dDue)
+        assertTrue(day14.clean14dDue)
+    }
+
+    @Test
+    fun `runForegroundTieredCleanupIfDue cleans only the due tier buckets`() {
+        val prefs = context.getSharedPreferences("browson_cache_schedule", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+        val now = 2_000_000_000_000L
+
+        val screenshotsDir = File(context.cacheDir, "screenshots").apply { mkdirs() }
+        val shotFile = File(screenshotsDir, "tmp_shot.png").apply { writeText("png") }
+        val httpTempDir = File(context.cacheDir, "WebView/Default/Cache/Cache_Data/temp").apply { mkdirs() }
+        val httpTempFile = File(httpTempDir, "stage.tmp").apply { writeText("http") }
+        val swDir = File(context.dataDir, "app_webview/Default/Service Worker/CacheStorage").apply { mkdirs() }
+        val swFile = File(swDir, "asset.bin").apply { writeText("sw") }
+
+        // First run only initializes timestamps without wiping files.
+        val first = SmartCacheManager.runForegroundTieredCleanupIfDue(
+            context = context,
+            activeNormalTabIds = emptySet(),
+            retainActiveSmartCache = true,
+            smartCacheEnabled = true,
+            enable24h = true,
+            enable7d = true,
+            enable14d = true,
+            nowMs = now,
+            onPruneUnsavedSites = { error("Should not prune on init") }
+        )
+        assertNull(first)
+        assertTrue(shotFile.exists())
+        assertTrue(httpTempFile.exists())
+        assertTrue(swFile.exists())
+
+        // 24h elapsed -> only 24h targets deleted; 7d and 14d untouched.
+        var prunedCount = 0
+        val after24h = SmartCacheManager.runForegroundTieredCleanupIfDue(
+            context = context,
+            activeNormalTabIds = emptySet(),
+            retainActiveSmartCache = true,
+            smartCacheEnabled = true,
+            enable24h = true,
+            enable7d = true,
+            enable14d = true,
+            nowMs = now + SmartCacheManager.DAILY_CLEAN_INTERVAL_MS,
+            onPruneUnsavedSites = {
+                prunedCount++
+                1
+            }
+        )
+        assertNotNull(after24h)
+        assertFalse(shotFile.exists())
+        assertTrue(httpTempFile.exists())
+        assertTrue(swFile.exists())
+        assertEquals(0, prunedCount)
+
+        // 7d elapsed -> HTTP temp cleaned and unsaved-sites callback invoked; 14d untouched.
+        val after7d = SmartCacheManager.runForegroundTieredCleanupIfDue(
+            context = context,
+            activeNormalTabIds = emptySet(),
+            retainActiveSmartCache = true,
+            smartCacheEnabled = true,
+            enable24h = true,
+            enable7d = true,
+            enable14d = true,
+            nowMs = now + SmartCacheManager.WEEKLY_CLEAN_INTERVAL_MS,
+            onPruneUnsavedSites = {
+                prunedCount++
+                1
+            }
+        )
+        assertNotNull(after7d)
+        assertFalse(httpTempFile.exists())
+        assertTrue(swFile.exists())
+        assertEquals(1, prunedCount)
+
+        // 14d elapsed -> shader/code & Service Worker CacheStorage cleaned.
+        val after14d = SmartCacheManager.runForegroundTieredCleanupIfDue(
+            context = context,
+            activeNormalTabIds = emptySet(),
+            retainActiveSmartCache = true,
+            smartCacheEnabled = true,
+            enable24h = true,
+            enable7d = true,
+            enable14d = true,
+            nowMs = now + SmartCacheManager.FORTNIGHTLY_CLEAN_INTERVAL_MS
+        )
+        assertNotNull(after14d)
+        assertFalse(swFile.exists())
     }
 }

@@ -337,15 +337,6 @@ fun MenuBottomSheet(
                             .background(gradientMenuBrush)
                     )
                 }
-                if (isIncognito || appTheme.isIncognito) {
-                    IncognitoLogoWatermark(
-                        color = incognitoSheetWatermarkColor(isDark = appTheme.isDark),
-                        modifier = Modifier
-                            .matchParentSize()
-                            .padding(vertical = 16.dp, horizontal = 24.dp)
-                            .testTag("tool_menu_incognito_watermark")
-                    )
-                }
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally
