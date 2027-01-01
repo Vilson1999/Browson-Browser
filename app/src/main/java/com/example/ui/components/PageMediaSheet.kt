@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LiveTv
@@ -71,6 +72,7 @@ import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import com.example.downloads.DownloadMetadataUtils
 import com.example.ui.theme.LocalAppTheme
+import com.example.webview.MediaFilterConfig
 import com.example.webview.PageMediaSniffer
 import com.example.webview.SniffedMediaItem
 import com.example.webview.SniffedMediaKind
@@ -101,12 +103,18 @@ fun PageMediaSheet(
     isBlacklisted: Boolean = false,
     onToggleWishlist: (() -> Unit)? = null,
     onToggleBlacklist: (() -> Unit)? = null,
-    onCopyUrl: ((label: String, url: String) -> Unit)? = null
+    onCopyUrl: ((label: String, url: String) -> Unit)? = null,
+    mediaFilterConfig: MediaFilterConfig = MediaFilterConfig()
 ) {
     val appTheme = LocalAppTheme.current
     val clipboardManager = LocalClipboardManager.current
-    val eligibleItems = remember(items) {
-        items.filterNot { PageMediaSniffer.isBelowMinVisibleSize(it) }
+    val eligibleItems = remember(items, mediaFilterConfig) {
+        items
+            .filter { PageMediaSniffer.matchesMediaFilter(it, mediaFilterConfig) }
+            .map { PageMediaSniffer.applyQualityLimitToItem(it, mediaFilterConfig) }
+    }
+    val hiddenByFilterCount = remember(items, eligibleItems, mediaFilterConfig) {
+        if (mediaFilterConfig.enabled) (items.size - eligibleItems.size).coerceAtLeast(0) else 0
     }
     val videoCount = remember(eligibleItems) {
         eligibleItems.count { it.toMediaCategory() == PageMediaCategory.VIDEO }
@@ -243,6 +251,46 @@ fun PageMediaSheet(
                         }
                     }
                 }
+                if (!isBlacklisted && mediaFilterConfig.enabled) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = appTheme.primary.copy(alpha = 0.10f),
+                        border = BorderStroke(1.dp, appTheme.primary.copy(alpha = 0.25f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("page_media_active_filter_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.FilterList,
+                                contentDescription = "Active media filter",
+                                tint = appTheme.primary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = buildString {
+                                    append(PageMediaSniffer.formatMediaFilterSummary(mediaFilterConfig))
+                                    if (hiddenByFilterCount > 0) {
+                                        append(" • ")
+                                        append(hiddenByFilterCount)
+                                        append(" hidden")
+                                    }
+                                },
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = appTheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
                 if (!isBlacklisted && eligibleItems.isNotEmpty()) {
                     Row(
                         modifier = Modifier
@@ -327,7 +375,11 @@ fun PageMediaSheet(
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Text(
-                                text = "Scan Media does not auto-run. Play a video or audio on the page, then tap Scan to find downloadable streams.",
+                                text = if (hiddenByFilterCount > 0) {
+                                    "$hiddenByFilterCount detected media item${if (hiddenByFilterCount == 1) "" else "s"} hidden by your active Media Filter. Adjust limits in Media Grabber settings or tap Scan Page."
+                                } else {
+                                    "Scan Media does not auto-run. Play a video or audio on the page, then tap Scan to find downloadable streams."
+                                },
                                 fontSize = 13.sp,
                                 color = appTheme.onSurfaceVariant,
                                 modifier = Modifier.testTag("page_media_empty_text")

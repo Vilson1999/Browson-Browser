@@ -69,14 +69,384 @@ data class ParsedStreamManifestMetadata(
     val firstVariantUrl: String? = null
 )
 
+data class MediaFilterConfig(
+    val enabled: Boolean = false,
+    val minDurationSeconds: Int = PageMediaSniffer.DEFAULT_MEDIA_FILTER_MIN_DURATION_SEC,
+    val minSizeBytes: Long = PageMediaSniffer.DEFAULT_MEDIA_FILTER_MIN_SIZE_BYTES,
+    val maxQualityHeight: Int = PageMediaSniffer.DEFAULT_MEDIA_FILTER_MAX_QUALITY_P
+)
+
 object PageMediaSniffer {
     const val MIN_VISIBLE_MEDIA_SIZE_BYTES = 1024L * 1024L
 
-    fun isBelowMinVisibleSize(item: SniffedMediaItem): Boolean {
+    val TIME_FILTER_OPTIONS_SECONDS: List<Int> = listOf(
+        15, 30, 45, 60, 120, 180, 300, 600, 900, 1200
+    )
+    val SIZE_FILTER_OPTIONS_BYTES: List<Long> = listOf(
+        500L * 1024L,
+        1L * 1024L * 1024L,
+        2L * 1024L * 1024L,
+        3L * 1024L * 1024L,
+        5L * 1024L * 1024L,
+        10L * 1024L * 1024L,
+        15L * 1024L * 1024L,
+        20L * 1024L * 1024L,
+        30L * 1024L * 1024L,
+        40L * 1024L * 1024L
+    )
+    val QUALITY_LIMIT_OPTIONS: List<Int> = listOf(240, 360, 480, 560, 720, 1080)
+
+    const val DEFAULT_MEDIA_FILTER_MIN_DURATION_SEC = 60
+    const val DEFAULT_MEDIA_FILTER_MIN_SIZE_BYTES = 1L * 1024L * 1024L
+    const val DEFAULT_MEDIA_FILTER_MAX_QUALITY_P = 1080
+
+    private val FILTER_P_RES_REGEX = Regex("""(?i)(?:^|[^a-z0-9])(\d{3,4})p(?:[^a-z0-9]|$)""")
+
+    fun sanitizeMediaFilterMinDurationSec(value: Int): Int =
+        if (value in TIME_FILTER_OPTIONS_SECONDS) value else DEFAULT_MEDIA_FILTER_MIN_DURATION_SEC
+
+    fun sanitizeMediaFilterMinSizeBytes(value: Long): Long =
+        if (value in SIZE_FILTER_OPTIONS_BYTES) value else DEFAULT_MEDIA_FILTER_MIN_SIZE_BYTES
+
+    fun sanitizeMediaFilterMaxQualityP(value: Int): Int =
+        if (value in QUALITY_LIMIT_OPTIONS) value else DEFAULT_MEDIA_FILTER_MAX_QUALITY_P
+
+    fun formatTimeFilterLabel(seconds: Int): String = when {
+        seconds < 60 -> "$seconds sec"
+        seconds % 60 == 0 -> "${seconds / 60} min"
+        else -> "${seconds}s"
+    }
+
+    fun formatSizeFilterLabel(bytes: Long): String = when {
+        bytes < 1024L * 1024L -> "${bytes / 1024L} KB"
+        else -> "${bytes / (1024L * 1024L)} MB"
+    }
+
+    fun formatQualityLimitLabel(heightP: Int): String = "${heightP}p"
+
+    fun formatMediaFilterSummary(filter: MediaFilterConfig): String =
+        "Filter: ≥${formatTimeFilterLabel(filter.minDurationSeconds)} • ≥${formatSizeFilterLabel(filter.minSizeBytes)} • ≤${formatQualityLimitLabel(filter.maxQualityHeight)}"
+
+    fun minVisibleBytesForFilter(filter: MediaFilterConfig): Long =
+        if (filter.enabled) minOf(MIN_VISIBLE_MEDIA_SIZE_BYTES, filter.minSizeBytes) else MIN_VISIBLE_MEDIA_SIZE_BYTES
+
+    fun isBelowMinVisibleSize(
+        item: SniffedMediaItem,
+        minBytes: Long = MIN_VISIBLE_MEDIA_SIZE_BYTES
+    ): Boolean {
         val knownSize = item.sizeBytes?.takeIf { it > 0L }
             ?: item.estimatedSizeBytes?.takeIf { it > 0L }
             ?: return false
-        return knownSize < MIN_VISIBLE_MEDIA_SIZE_BYTES
+        return knownSize < minBytes
+    }
+
+    fun parseQualityHeight(label: String?): Int {
+        val text = label?.trim().orEmpty()
+        if (text.isEmpty()) return 0
+        DIMENSIONS_REGEX.find(text)?.let { match ->
+            val w = match.groupValues[1].toIntOrNull() ?: 0
+            val h = match.groupValues[2].toIntOrNull() ?: 0
+            if (w >= 100 && h >= 100) return minOf(w, h)
+        }
+        FILTER_P_RES_REGEX.find(text)?.let { match ->
+            val p = match.groupValues[1].toIntOrNull() ?: 0
+            if (p in 100..4320) return p
+        }
+        KEYWORD_RES_REGEX.find(text)?.let { match ->
+            return when (match.groupValues[1].lowercase(Locale.US).replace(" ", "")) {
+                "8k" -> 4320
+                "4k", "uhd" -> 2160
+                "qhd", "2k" -> 1440
+                "fullhd", "fhd" -> 1080
+                "hd" -> 720
+                "sd" -> 480
+                else -> 0
+            }
+        }
+        return 0
+    }
+
+    fun matchesMediaFilter(item: SniffedMediaItem, filter: MediaFilterConfig): Boolean {
+        if (!filter.enabled) return !isBelowMinVisibleSize(item)
+
+        val isLive = item.hasManifestMetadata && item.isLiveStream
+        if (!isLive && item.durationSeconds > 0.0 && item.durationSeconds < filter.minDurationSeconds.toDouble()) {
+            return false
+        }
+
+        if (isBelowMinVisibleSize(item, filter.minSizeBytes)) {
+            return false
+        }
+
+        if (item.kind != SniffedMediaKind.AUDIO) {
+            if (item.availableQualities.isNotEmpty()) {
+                val knownHeights = item.availableQualities.map { parseQualityHeight(it) }.filter { it > 0 }
+                if (knownHeights.isNotEmpty() && knownHeights.none { it <= filter.maxQualityHeight }) {
+                    return false
+                }
+            } else {
+                val h = parseQualityHeight(item.qualityLabel)
+                if (h > 0 && h > filter.maxQualityHeight) {
+                    return false
+                }
+            }
+        }
+        return true
+    }
+
+    fun applyQualityLimitToItem(item: SniffedMediaItem, filter: MediaFilterConfig): SniffedMediaItem {
+        if (!filter.enabled || item.kind == SniffedMediaKind.AUDIO || item.availableQualities.isEmpty()) {
+            return item
+        }
+        val filteredQuals = item.availableQualities.filter { q ->
+            val h = parseQualityHeight(q)
+            h <= 0 || h <= filter.maxQualityHeight
+        }
+        if (filteredQuals.isEmpty() || filteredQuals.size == item.availableQualities.size) {
+            return item
+        }
+        val currentH = parseQualityHeight(item.qualityLabel)
+        val nextQualityLabel = if (currentH > filter.maxQualityHeight) {
+            filteredQuals.firstOrNull()
+        } else {
+            item.qualityLabel
+        }
+        return item.copy(
+            availableQualities = filteredQuals,
+            qualityLabel = nextQualityLabel
+        )
+    }
+
+    fun filterStreamQualityOptions(
+        options: List<com.example.model.StreamQualityOption>,
+        filter: MediaFilterConfig
+    ): List<com.example.model.StreamQualityOption> {
+        if (!filter.enabled) return options
+        return options.filter { opt ->
+            if (opt.isAudioOnly) {
+                true
+            } else {
+                val h = if (opt.height > 0) opt.height else parseQualityHeight(opt.label)
+                h <= 0 || h <= filter.maxQualityHeight
+            }
+        }
+    }
+
+    private val GENERIC_MEDIA_TITLES = setOf(
+        "video", "audio", "stream", "media", "hls stream", "dash stream",
+        "hls", "dash", "playlist", "master", "index", "manifest", "chunklist",
+        "videoplayback", "player", "video player", "html5 video", "media player",
+        "embed", "embedded", "embedded video", "iframe", "play", "play video",
+        "pause", "watch", "watch video", "loading", "untitled", "no title",
+        "unknown", "default", "error", "404", "not found", "just a moment",
+        "cloudflare", "download", "click to play", "fullscreen", "mute",
+        "unmute", "live", "source", "file", "prog_index", "mono", "muxed",
+        "blob", "seg", "segment", "chunk", "init", "hd", "sd", "fhd", "uhd",
+        "auto", "1080p", "720p", "560p", "540p", "480p", "360p", "240p",
+        "144p", "4k", "2k", "youtube", "vimeo", "dailymotion", "twitch",
+        "embed player", "embedded player", "video embed", "audio player",
+        "online player", "web player", "jw player", "stream player",
+        "live stream", "iframe player", "please wait", "buffering",
+        "no video", "media not found", "watch online"
+    )
+    private val GENERIC_CHROME_WORDS = setOf(
+        "video", "audio", "media", "stream", "player", "embed", "embedded",
+        "html5", "iframe", "hls", "dash", "playlist", "master", "index",
+        "manifest", "live", "play", "loading", "untitled", "unknown", "default"
+    )
+    private val HEX_OR_UUID_ONLY_REGEX = Regex(
+        """^(?:[0-9a-f]{16,}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9_\-.]{5,})$""",
+        RegexOption.IGNORE_CASE
+    )
+    private val NOTIFICATION_PREFIX_REGEX = Regex("""^(?:\(\d+\)|\[\d+\])\s+""")
+    private val PLATFORM_SUFFIX_REGEX = Regex(
+        """\s*(?:[-–—|•·])\s*(?:YouTube(?:\s+Music)?|Vimeo|Dailymotion|Twitch|TikTok|SoundCloud|Streamable|Facebook|Instagram|Reddit|Twitter|X|Bilibili)\s*$""",
+        RegexOption.IGNORE_CASE
+    )
+    private val HTML_ENTITY_NUM_REGEX = Regex("""&#(x?[0-9a-fA-F]+);""")
+    private val INVISIBLE_CHARS_REGEX = Regex("""[\u200B-\u200F\u202A-\u202E\uFEFF]""")
+    private val MEDIA_EXT_SUFFIX_REGEX = Regex(
+        """\.(?:m3u8?|mpd|mp4|webm|mkv|m4v|mov|avi|flv|3gp|mp3|m4a|aac|opus|flac|ogg|wav|weba)$""",
+        RegexOption.IGNORE_CASE
+    )
+    private val MULTI_SPACE_REGEX = Regex("""\s+""")
+
+    fun decodeHtmlEntities(raw: String): String {
+        if (!raw.contains('&')) return raw
+        var out = raw
+            .replace("&amp;", "&")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+            .replace("&apos;", "'")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&nbsp;", " ")
+            .replace("&ndash;", "–")
+            .replace("&mdash;", "—")
+            .replace("&hellip;", "...")
+            .replace("&rsquo;", "'")
+            .replace("&lsquo;", "'")
+            .replace("&rdquo;", "\"")
+            .replace("&ldquo;", "\"")
+        out = HTML_ENTITY_NUM_REGEX.replace(out) { m ->
+            val token = m.groupValues[1]
+            val code = if (token.startsWith("x", ignoreCase = true)) {
+                token.substring(1).toIntOrNull(16)
+            } else {
+                token.toIntOrNull(10)
+            }
+            if (code != null && code in 32..0x10FFFF) {
+                String(Character.toChars(code))
+            } else {
+                m.value
+            }
+        }
+        return out
+    }
+
+    fun cleanMediaTitle(raw: String?, pageUrl: String? = null): String? {
+        if (raw.isNullOrBlank()) return null
+        var text = INVISIBLE_CHARS_REGEX.replace(raw, "")
+        text = decodeHtmlEntities(text)
+        text = MULTI_SPACE_REGEX.replace(text, " ").trim()
+        if (text.isEmpty()) return null
+        val rawLower = text.lowercase(Locale.ROOT)
+        if (rawLower.startsWith("http://") ||
+            rawLower.startsWith("https://") ||
+            rawLower.startsWith("blob:") ||
+            rawLower.startsWith("about:") ||
+            rawLower.startsWith("stream from ") ||
+            rawLower.startsWith("video from ") ||
+            rawLower.startsWith("audio from ")
+        ) {
+            return null
+        }
+
+        text = NOTIFICATION_PREFIX_REGEX.replaceFirst(text, "").trim()
+        // Strip known platform suffix at the end only (never removes episode titles like "Show - Ep 1").
+        val withoutPlatform = PLATFORM_SUFFIX_REGEX.replaceFirst(text, "").trim()
+        if (withoutPlatform.length >= 3) text = withoutPlatform
+
+        // Strip trailing hostname suffix if it matches the page host (e.g. "My Video - example.com").
+        val pageHost = runCatching { pageUrl?.let { Uri.parse(it).host } }.getOrNull()
+            ?.lowercase(Locale.ROOT)
+            ?.removePrefix("www.")
+            ?.removePrefix("m.")
+        if (!pageHost.isNullOrBlank()) {
+            val hostStem = pageHost.substringBefore('.').takeIf { it.length >= 3 }
+            val sepIdx = maxOf(
+                text.lastIndexOf(" - "),
+                text.lastIndexOf(" – "),
+                text.lastIndexOf(" — "),
+                text.lastIndexOf(" | ")
+            )
+            if (sepIdx >= 3) {
+                val tail = text.substring(sepIdx + 3).trim().lowercase(Locale.ROOT)
+                    .removePrefix("www.")
+                if (tail == pageHost || (hostStem != null && tail == hostStem)) {
+                    text = text.substring(0, sepIdx).trim()
+                }
+            }
+        }
+
+        text = text.trim(' ', '-', '–', '—', '|', '•', '·', ':', '_')
+        // Strip trailing media file extension if the entire title looks like a filename.
+        if (!text.contains(' ') && MEDIA_EXT_SUFFIX_REGEX.containsMatchIn(text)) {
+            text = MEDIA_EXT_SUFFIX_REGEX.replace(text, "").trim()
+        }
+        val normalizedCheck = text.trimEnd('.', '…').trim().lowercase(Locale.ROOT)
+        if (normalizedCheck.isEmpty() ||
+            normalizedCheck in GENERIC_MEDIA_TITLES ||
+            HEX_OR_UUID_ONLY_REGEX.matches(normalizedCheck)
+        ) {
+            return null
+        }
+        val words = normalizedCheck.split(' ').filter { it.isNotBlank() }
+        if (words.size in 1..3 && words.all { it in GENERIC_CHROME_WORDS }) {
+            return null
+        }
+        if (!pageHost.isNullOrBlank() && normalizedCheck == pageHost) {
+            return null
+        }
+        if (text.length > 180) {
+            val cut = text.substring(0, 180)
+            val spaceIdx = cut.lastIndexOf(' ')
+            text = (if (spaceIdx >= 100) cut.substring(0, spaceIdx) else cut).trim()
+        }
+        return text.takeIf { it.isNotBlank() }
+    }
+
+    private fun extractReadableFileNameTitle(uri: Uri?): String? {
+        val rawSeg = uri?.lastPathSegment?.trim().orEmpty()
+        if (rawSeg.isEmpty() || rawSeg == "/") return null
+        val decoded = runCatching { Uri.decode(rawSeg) }.getOrDefault(rawSeg).trim()
+        val stem = decoded.substringBeforeLast('.').trim()
+            .takeIf { it.isNotBlank() }
+            ?: decoded
+        val humanized = stem
+            .replace('_', ' ')
+            .replace('+', ' ')
+            .replace(MULTI_SPACE_REGEX, " ")
+            .trim(' ', '-', '.', '_')
+        return cleanMediaTitle(humanized)
+    }
+
+    fun mediaTitleQualityScore(raw: String?, mediaUrl: String? = null, pageUrl: String? = null): Int {
+        val cleaned = cleanMediaTitle(raw, pageUrl) ?: return 0
+        val urlStem = runCatching {
+            mediaUrl?.let { Uri.parse(it).lastPathSegment }
+                ?.let { runCatching { Uri.decode(it) }.getOrDefault(it) }
+                ?.substringBeforeLast('.')
+                ?.replace('_', ' ')
+                ?.replace('+', ' ')
+                ?.trim()
+                ?.lowercase(Locale.ROOT)
+        }.getOrNull()
+        val cleanedLower = cleaned.lowercase(Locale.ROOT)
+        if (!urlStem.isNullOrBlank() && cleanedLower == urlStem) {
+            return if (cleaned.length <= 3) 10 else 25
+        }
+        val hasSpaces = cleaned.contains(' ')
+        if (cleaned.length <= 2) return 15
+        if (cleaned.length <= 5 && !hasSpaces) return 30
+        return 50 + minOf(cleaned.length, 60) + (if (hasSpaces) 20 else 0)
+    }
+
+    fun pickBestMediaTitle(
+        existing: String?,
+        candidate: String?,
+        mediaUrl: String? = null,
+        pageUrl: String? = null
+    ): String {
+        val existingClean = cleanMediaTitle(existing, pageUrl)
+        val candidateClean = cleanMediaTitle(candidate, pageUrl)
+        if (existingClean == null && candidateClean == null) {
+            return existing?.trim()?.takeIf { it.isNotBlank() && it != mediaUrl }
+                ?: candidate?.trim()?.takeIf { it.isNotBlank() && it != mediaUrl }
+                ?: ""
+        }
+        if (existingClean == null) return candidateClean.orEmpty()
+        if (candidateClean == null) return existingClean
+        val existingScore = mediaTitleQualityScore(existingClean, mediaUrl, pageUrl)
+        val candidateScore = mediaTitleQualityScore(candidateClean, mediaUrl, pageUrl)
+        return if (candidateScore > existingScore) candidateClean else existingClean
+    }
+
+    fun resolveBestMediaTitle(
+        item: SniffedMediaItem,
+        pageTitle: String?,
+        pageUrl: String? = null
+    ): String {
+        val best = pickBestMediaTitle(
+            existing = item.title,
+            candidate = pageTitle,
+            mediaUrl = item.url,
+            pageUrl = pageUrl ?: item.refererUrl
+        )
+        if (best.isNotBlank()) return best
+        return item.title.takeIf { it.isNotBlank() }
+            ?: cleanMediaTitle(pageTitle, pageUrl)
+            ?: "${item.kind.label} file"
     }
 
     private val VIDEO_EXTENSIONS = setOf("mp4", "webm", "mov", "m4v", "mkv", "3gp", "avi", "flv")
@@ -1274,31 +1644,16 @@ object PageMediaSniffer {
             ?: requestHeaders?.headerIgnoreCase("Referer")
             ?: requestHeaders?.headerIgnoreCase("Origin")
 
-        val rawLastSegment = uri?.lastPathSegment?.trim().orEmpty()
-        val streamFileNameFallback = rawLastSegment
-            .takeIf { it.isNotBlank() && it != "/" }
-            ?.substringBeforeLast('.')
-            ?.trim()
-            ?.takeIf { it.isNotBlank() }
-            ?: rawLastSegment.takeIf { it.isNotBlank() && it != "/" }
-        val cleanTitleHint = titleHint?.trim()?.takeIf { candidate ->
-            val lower = candidate.lowercase(Locale.ROOT)
-            candidate.isNotBlank() &&
-                candidate != cleanUrl &&
-                !lower.startsWith("http://") &&
-                !lower.startsWith("https://") &&
-                lower !in setOf(
-                    "video", "audio", "stream", "media",
-                    "hls stream", "dash stream", "playlist", "master"
-                ) &&
-                !lower.startsWith("stream from ") &&
-                !lower.startsWith("video from ") &&
-                !lower.startsWith("audio from ")
+        val streamFileNameFallback = extractReadableFileNameTitle(uri)
+        val cleanTitleHint = cleanMediaTitle(titleHint, resolvedReferer)
+        val derivedTitle = when {
+            cleanTitleHint != null && streamFileNameFallback != null ->
+                pickBestMediaTitle(cleanTitleHint, streamFileNameFallback, cleanUrl, resolvedReferer)
+            cleanTitleHint != null -> cleanTitleHint
+            streamFileNameFallback != null -> streamFileNameFallback
+            uri?.host?.isNotBlank() == true -> "${kind.label} from ${uri.host}"
+            else -> "${kind.label} file"
         }
-        val derivedTitle = cleanTitleHint
-            ?: streamFileNameFallback
-            ?: uri?.host?.takeIf { it.isNotBlank() }?.let { host -> "${kind.label} from $host" }
-            ?: "${kind.label} file"
         val resolvedThumbnail = thumbnailUrl?.trim()?.takeIf {
             it.regionMatches(0, "https://", 0, 8, ignoreCase = true) ||
                 it.regionMatches(0, "http://", 0, 7, ignoreCase = true)
@@ -1409,9 +1764,10 @@ object PageMediaSniffer {
     fun mergeMediaLists(
         existing: List<SniffedMediaItem>,
         incoming: List<SniffedMediaItem>,
-        maxItems: Int = 40
+        maxItems: Int = 40,
+        minVisibleSizeBytes: Long = MIN_VISIBLE_MEDIA_SIZE_BYTES
     ): List<SniffedMediaItem> {
-        if (incoming.isEmpty()) return existing.filterNot { isBelowMinVisibleSize(it) }
+        if (incoming.isEmpty()) return existing.filterNot { isBelowMinVisibleSize(it, minVisibleSizeBytes) }
         val byKey = LinkedHashMap<String, SniffedMediaItem>()
 
         fun mergePair(prev: SniffedMediaItem, item: SniffedMediaItem): SniffedMediaItem {
@@ -1470,7 +1826,12 @@ object PageMediaSniffer {
             }
             return prev.copy(
                 url = mergedUrl,
-                title = item.title.takeIf { it.isNotBlank() && it != prev.url } ?: prev.title,
+                title = pickBestMediaTitle(
+                    existing = prev.title,
+                    candidate = item.title,
+                    mediaUrl = mergedUrl,
+                    pageUrl = item.refererUrl ?: prev.refererUrl
+                ).ifBlank { prev.title },
                 kind = if (prev.kind == SniffedMediaKind.VIDEO && item.kind == SniffedMediaKind.STREAM) {
                     SniffedMediaKind.STREAM
                 } else {
@@ -1556,7 +1917,7 @@ object PageMediaSniffer {
             .toSet()
 
         val filtered = mergedValues.filter { item ->
-            if (isBelowMinVisibleSize(item)) return@filter false
+            if (isBelowMinVisibleSize(item, minVisibleSizeBytes)) return@filter false
             val isVideoOrStreamBlob = item.isMseBlob ||
                 (item.url.startsWith("blob:", ignoreCase = true) &&
                     (item.kind == SniffedMediaKind.VIDEO || item.kind == SniffedMediaKind.STREAM))
@@ -1575,11 +1936,13 @@ object PageMediaSniffer {
                     }
                     val ref = item.refererUrl?.trim().orEmpty()
                     val title = item.title.trim()
-                    if (ref.isNotEmpty() && title.length >= 6 &&
+                    val normalizedItemTitle = cleanMediaTitle(title, ref) ?: title
+                    if (ref.isNotEmpty() && normalizedItemTitle.length >= 6 &&
                         strongMasterStreams.any { master ->
+                            val normalizedMasterTitle = cleanMediaTitle(master.title, master.refererUrl ?: ref) ?: master.title.trim()
                             master.url != item.url &&
                                 master.refererUrl?.trim().equals(ref, ignoreCase = true) &&
-                                master.title.trim().equals(title, ignoreCase = true)
+                                normalizedMasterTitle.equals(normalizedItemTitle, ignoreCase = true)
                         }
                     ) {
                         return@filter false
@@ -1734,7 +2097,80 @@ object PageMediaSniffer {
                 return '';
             }
 
-            function reportItem(url, kind, mime, quality, sizeBytes, audioLang, isMseBlob, isVariantPlaylist, isPlaying, availableQualities, hasManifestMetadata, durationSec, extra) {
+            var reportedTitles = Object.create(null);
+
+            function isJunkMediaTitle(raw) {
+                var t = String(raw || '').replace(/[\u200B-\u200F\u202A-\u202E\uFEFF]/g, '').replace(/\s+/g, ' ').trim();
+                if (!t) return true;
+                var l = t.replace(/[.…]+$/, '').trim().toLowerCase();
+                if (!l || l.indexOf('http://') === 0 || l.indexOf('https://') === 0 || l.indexOf('blob:') === 0) return true;
+                if (/^(?:video|audio|stream|media|hls|dash|hls stream|dash stream|playlist|master|index|manifest|chunklist|videoplayback|player|video player|audio player|online player|web player|jw player|stream player|html5 video|media player|embed|embedded|embed player|embedded player|embedded video|iframe|iframe player|play|play video|pause|watch|watch video|watch online|loading|please wait|buffering|untitled|no title|no video|unknown|default|error|404|not found|media not found|just a moment|cloudflare|download|click to play|fullscreen|mute|unmute|live|live stream|source|file|prog_index|mono|muxed|blob|seg|segment|chunk|init|hd|sd|fhd|uhd|auto|\d{3,4}p|4k|2k)$/.test(l)) return true;
+                var w = l.split(' ').filter(Boolean);
+                if (w.length >= 1 && w.length <= 3 && w.every(function(tok) { return /^(?:video|audio|media|stream|player|embed|embedded|html5|iframe|hls|dash|playlist|master|index|manifest|live|play|loading|untitled|unknown|default)$/.test(tok); })) return true;
+                if (/^(?:[0-9a-f]{16,}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9_\-.]{5,})$/i.test(l)) return true;
+                return false;
+            }
+
+            function decodeJsTitleEntities(raw) {
+                return String(raw || '')
+                    .replace(/\\u0026/gi, '&')
+                    .replace(/&amp;/gi, '&')
+                    .replace(/&quot;/gi, '"')
+                    .replace(/&#0?39;/g, "'")
+                    .replace(/&apos;/gi, "'")
+                    .replace(/&lt;/gi, '<')
+                    .replace(/&gt;/gi, '>')
+                    .replace(/&nbsp;/gi, ' ')
+                    .replace(/&ndash;/gi, '-')
+                    .replace(/&mdash;/gi, '-')
+                    .replace(/&rsquo;|&lsquo;/gi, "'")
+                    .replace(/&rdquo;|&ldquo;/gi, '"')
+                    .replace(/\s+/g, ' ')
+                    .trim();
+            }
+
+            function extractBestPageTitle(root, fallbackTitle) {
+                try {
+                    if (root && root.querySelectorAll) {
+                        var ldScripts = root.querySelectorAll('script[type="application/ld+json"]');
+                        for (var s = 0; s < ldScripts.length; s++) {
+                            var txt = ldScripts[s].textContent || '';
+                            if (!txt) continue;
+                            var mLd = txt.match(/"@type"\s*:\s*"(?:VideoObject|Movie|TVEpisode|AudioObject|MediaObject)"[\s\S]{0,600}?"name"\s*:\s*"((?:\\.|[^"\\]){3,180})"/i) ||
+                                txt.match(/"name"\s*:\s*"((?:\\.|[^"\\]){3,180})"[\s\S]{0,400}?"@type"\s*:\s*"(?:VideoObject|Movie|TVEpisode|AudioObject|MediaObject)"/i);
+                            if (mLd && mLd[1]) {
+                                var ldName = decodeJsTitleEntities(mLd[1].replace(/\\"/g, '"').replace(/\\\//g, '/'));
+                                if (!isJunkMediaTitle(ldName)) return ldName;
+                            }
+                        }
+                        var metas = root.querySelectorAll('meta[property="og:title"], meta[name="twitter:title"], meta[itemprop="name"], meta[name="title"]');
+                        for (var m = 0; m < metas.length; m++) {
+                            var mv = decodeJsTitleEntities(metas[m].getAttribute('content') || '');
+                            if (!isJunkMediaTitle(mv)) return mv;
+                        }
+                        var headings = root.querySelectorAll('.jw-title-primary, .ytp-title-link, .plyr__title, .art-info-title, .video-title, .media-title, [itemprop="name"], h1');
+                        for (var h = 0; h < headings.length && h < 8; h++) {
+                            var hv = decodeJsTitleEntities(headings[h].textContent || '');
+                            if (hv.length >= 3 && hv.length <= 180 && !isJunkMediaTitle(hv)) return hv;
+                        }
+                    }
+                } catch (_) {}
+                var dt = decodeJsTitleEntities(fallbackTitle || '');
+                return isJunkMediaTitle(dt) ? '' : dt;
+            }
+
+            function pickElementTitle(el, docTitle) {
+                if (el && el.getAttribute) {
+                    var attrs = ['data-title', 'data-video-title', 'data-media-title', 'data-name', 'data-filename', 'title', 'aria-label'];
+                    for (var ai = 0; ai < attrs.length; ai++) {
+                        var av = decodeJsTitleEntities(el.getAttribute(attrs[ai]) || '');
+                        if (av.length >= 2 && av.length <= 180 && !isJunkMediaTitle(av)) return av;
+                    }
+                }
+                return docTitle || '';
+            }
+
+            function reportItem(url, kind, mime, quality, sizeBytes, audioLang, isMseBlob, isVariantPlaylist, isPlaying, availableQualities, hasManifestMetadata, durationSec, extra, titleHint) {
                 var u = (url || '').trim();
                 if (!u || u.indexOf('data:') === 0) return;
                 if (u.indexOf('blob:') === 0 && mseBlobMap[u]) {
@@ -1745,18 +2181,23 @@ object PageMediaSniffer {
                 var quals = Array.isArray(availableQualities) ? availableQualities.filter(Boolean) : [];
                 var manifestFlag = !!hasManifestMetadata;
                 var drmFlag = !!ex.isDrmProtected;
+                var bestDocTitle = '';
+                try { bestDocTitle = extractBestPageTitle(document, document.title || ''); } catch (_) {}
+                var cleanHint = decodeJsTitleEntities(titleHint || '');
+                var title = (!isJunkMediaTitle(cleanHint) ? cleanHint : bestDocTitle) || '';
+                var hasBetterTitle = !!title && reportedTitles[u] !== title;
                 var key = u + '|' + (mime || '') + '|' + (quality || '') + '|' + (audioLang || '') + '|' + quals.join(',') + '|' + (playingFlag ? '1' : '0') + '|' + (manifestFlag ? '1' : '0') + '|' + (isVariantPlaylist ? 'v' : 'm') + '|' + (drmFlag ? 'd' : 'c');
-                if (reportedUrls[key]) return;
+                if (reportedUrls[key] && !hasBetterTitle) return;
                 if (reportedCount >= 500) {
                     reportedUrls = Object.create(null);
+                    reportedTitles = Object.create(null);
                     reportedCount = 0;
                 }
                 reportedUrls[key] = true;
+                if (title) reportedTitles[u] = title;
                 reportedCount++;
                 var ref = '';
                 try { ref = location.href || ''; } catch (_) {}
-                var title = '';
-                try { title = document.title || ''; } catch (_) {}
                 sendToBridge([{
                     url: u,
                     kind: kind || '',
@@ -2300,10 +2741,11 @@ object PageMediaSniffer {
             function scanLocalMediaElements(includeScripts) {
                 try {
                     var els = document.querySelectorAll('video, audio');
+                    var docTitle = extractBestPageTitle(document, document.title || '');
                     for (var i = 0; i < els.length; i++) {
                         var el = els[i];
                         var tagKind = el.tagName.toLowerCase();
-                        var title = el.getAttribute('title') || el.getAttribute('aria-label') || document.title || '';
+                        var title = pickElementTitle(el, docTitle);
                         var vw = el.videoWidth || 0;
                         var vh = el.videoHeight || 0;
                         var q = (vw > 0 && vh > 0) ? (vw + 'x' + vh) : (el.getAttribute('data-quality') || el.getAttribute('data-res') || '');
@@ -2315,8 +2757,8 @@ object PageMediaSniffer {
                                 (!el.paused && !el.ended && el.readyState >= 2) ||
                                 (el.currentTime > 0 && !el.ended);
                         } catch (_) {}
-                        if (el.currentSrc) reportItem(el.currentSrc, tagKind, '', q, sz, lang, !!mseBlobMap[el.currentSrc], false, elPlaying);
-                        if (el.src) reportItem(el.src, tagKind, '', q, sz, lang, !!mseBlobMap[el.src], false, elPlaying);
+                        if (el.currentSrc) reportItem(el.currentSrc, tagKind, '', q, sz, lang, !!mseBlobMap[el.currentSrc], false, elPlaying, null, false, 0, null, title);
+                        if (el.src) reportItem(el.src, tagKind, '', q, sz, lang, !!mseBlobMap[el.src], false, elPlaying, null, false, 0, null, title);
                         var srcs = el.querySelectorAll('source');
                         for (var j = 0; j < srcs.length; j++) {
                             var s = srcs[j];
@@ -2330,7 +2772,12 @@ object PageMediaSniffer {
                                     s.getAttribute('srclang') || s.getAttribute('lang') || lang,
                                     !!mseBlobMap[s.src],
                                     false,
-                                    elPlaying
+                                    elPlaying,
+                                    null,
+                                    false,
+                                    0,
+                                    null,
+                                    pickElementTitle(s, title)
                                 );
                             }
                         }
@@ -2525,7 +2972,8 @@ object PageMediaSniffer {
                                 try {
                                     if (typeof val === 'string' && val.trim()) {
                                         var tag = (this.tagName || 'video').toLowerCase();
-                                        reportItem(val.trim(), tag, '', '', 0, '', !!mseBlobMap[val.trim()], false);
+                                        var srcTitle = pickElementTitle(this, extractBestPageTitle(document, document.title || ''));
+                                        reportItem(val.trim(), tag, '', '', 0, '', !!mseBlobMap[val.trim()], false, false, null, false, 0, null, srcTitle);
                                     }
                                 } catch (_) {}
                             }
@@ -2555,8 +3003,9 @@ object PageMediaSniffer {
                             (!el.paused && !el.ended && el.readyState >= 2) ||
                             (el.currentTime > 0 && !el.ended);
                     } catch (_) {}
-                    if (el.currentSrc) reportItem(el.currentSrc, tag, '', q, 0, '', !!mseBlobMap[el.currentSrc], false, isPlayingNow);
-                    if (el.src) reportItem(el.src, tag, '', q, 0, '', !!mseBlobMap[el.src], false, isPlayingNow);
+                    var evtTitle = pickElementTitle(el, extractBestPageTitle(document, document.title || ''));
+                    if (el.currentSrc) reportItem(el.currentSrc, tag, '', q, 0, '', !!mseBlobMap[el.currentSrc], false, isPlayingNow, null, false, 0, null, evtTitle);
+                    if (el.src) reportItem(el.src, tag, '', q, 0, '', !!mseBlobMap[el.src], false, isPlayingNow, null, false, 0, null, evtTitle);
                 };
                 document.addEventListener('loadedmetadata', onMediaEvent, true);
                 document.addEventListener('play', onMediaEvent, true);
@@ -2713,6 +3162,73 @@ object PageMediaSniffer {
                     } catch (_) {}
                     return { langs: langs, quals: quals };
                 }
+                function isJunkDomTitle(raw) {
+                    var t = String(raw || '').replace(/[\u200B-\u200F\u202A-\u202E\uFEFF]/g, '').replace(/\s+/g, ' ').trim();
+                    if (!t) return true;
+                    var l = t.replace(/[.…]+$/, '').trim().toLowerCase();
+                    if (!l || l.indexOf('http://') === 0 || l.indexOf('https://') === 0 || l.indexOf('blob:') === 0) return true;
+                    if (/^(?:video|audio|stream|media|hls|dash|hls stream|dash stream|playlist|master|index|manifest|chunklist|videoplayback|player|video player|audio player|online player|web player|jw player|stream player|html5 video|media player|embed|embedded|embed player|embedded player|embedded video|iframe|iframe player|play|play video|pause|watch|watch video|watch online|loading|please wait|buffering|untitled|no title|no video|unknown|default|error|404|not found|media not found|just a moment|cloudflare|download|click to play|fullscreen|mute|unmute|live|live stream|source|file|prog_index|mono|muxed|blob|seg|segment|chunk|init|hd|sd|fhd|uhd|auto|\d{3,4}p|4k|2k)$/.test(l)) return true;
+                    var w = l.split(' ').filter(Boolean);
+                    if (w.length >= 1 && w.length <= 3 && w.every(function(tok) { return /^(?:video|audio|media|stream|player|embed|embedded|html5|iframe|hls|dash|playlist|master|index|manifest|live|play|loading|untitled|unknown|default)$/.test(tok); })) return true;
+                    if (/^(?:[0-9a-f]{16,}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9_\-.]{5,})$/i.test(l)) return true;
+                    return false;
+                }
+                function decodeDomTitle(raw) {
+                    return String(raw || '')
+                        .replace(/\\u0026/gi, '&')
+                        .replace(/&amp;/gi, '&')
+                        .replace(/&quot;/gi, '"')
+                        .replace(/&#0?39;/g, "'")
+                        .replace(/&apos;/gi, "'")
+                        .replace(/&lt;/gi, '<')
+                        .replace(/&gt;/gi, '>')
+                        .replace(/&nbsp;/gi, ' ')
+                        .replace(/&ndash;/gi, '-')
+                        .replace(/&mdash;/gi, '-')
+                        .replace(/&rsquo;|&lsquo;/gi, "'")
+                        .replace(/&rdquo;|&ldquo;/gi, '"')
+                        .replace(/\s+/g, ' ')
+                        .trim();
+                }
+                function extractDomBestPageTitle(root, fallbackTitle) {
+                    try {
+                        if (root && root.querySelectorAll) {
+                            var ldScripts = root.querySelectorAll('script[type="application/ld+json"]');
+                            for (var s = 0; s < ldScripts.length; s++) {
+                                var txt = ldScripts[s].textContent || '';
+                                if (!txt) continue;
+                                var mLd = txt.match(/"@type"\s*:\s*"(?:VideoObject|Movie|TVEpisode|AudioObject|MediaObject)"[\s\S]{0,600}?"name"\s*:\s*"((?:\\.|[^"\\]){3,180})"/i) ||
+                                    txt.match(/"name"\s*:\s*"((?:\\.|[^"\\]){3,180})"[\s\S]{0,400}?"@type"\s*:\s*"(?:VideoObject|Movie|TVEpisode|AudioObject|MediaObject)"/i);
+                                if (mLd && mLd[1]) {
+                                    var ldName = decodeDomTitle(mLd[1].replace(/\\"/g, '"').replace(/\\\//g, '/'));
+                                    if (!isJunkDomTitle(ldName)) return ldName;
+                                }
+                            }
+                            var metas = root.querySelectorAll('meta[property="og:title"], meta[name="twitter:title"], meta[itemprop="name"], meta[name="title"]');
+                            for (var m = 0; m < metas.length; m++) {
+                                var mv = decodeDomTitle(metas[m].getAttribute('content') || '');
+                                if (!isJunkDomTitle(mv)) return mv;
+                            }
+                            var headings = root.querySelectorAll('.jw-title-primary, .ytp-title-link, .plyr__title, .art-info-title, .video-title, .media-title, [itemprop="name"], h1');
+                            for (var h = 0; h < headings.length && h < 8; h++) {
+                                var hv = decodeDomTitle(headings[h].textContent || '');
+                                if (hv.length >= 3 && hv.length <= 180 && !isJunkDomTitle(hv)) return hv;
+                            }
+                        }
+                    } catch (_) {}
+                    var dt = decodeDomTitle(fallbackTitle || '');
+                    return isJunkDomTitle(dt) ? '' : dt;
+                }
+                function pickDomElTitle(el, docTitle) {
+                    if (el && el.getAttribute) {
+                        var attrs = ['data-title', 'data-video-title', 'data-media-title', 'data-name', 'data-filename', 'title', 'aria-label'];
+                        for (var ai = 0; ai < attrs.length; ai++) {
+                            var av = decodeDomTitle(el.getAttribute(attrs[ai]) || '');
+                            if (av.length >= 2 && av.length <= 180 && !isJunkDomTitle(av)) return av;
+                        }
+                    }
+                    return docTitle || '';
+                }
                 function pushItem(url, kind, title, mime, quality, sizeBytes, audioLang, referer, thumbnailUrl, isPlaying, availableQualities, durationSec) {
                     if (!url || typeof url !== 'string') return;
                     var u = url.trim()
@@ -2723,8 +3239,13 @@ object PageMediaSniffer {
                     var playingFlag = !!isPlaying;
                     var quals = Array.isArray(availableQualities) ? availableQualities.filter(Boolean) : [];
                     var durVal = (typeof durationSec === 'number' && isFinite(durationSec) && durationSec > 0) ? durationSec : 0;
+                    var cleanT = decodeDomTitle(title || '');
+                    if (isJunkDomTitle(cleanT)) cleanT = '';
                     if (seen[u]) {
                         if (playingFlag) seen[u].isPlaying = true;
+                        if (cleanT && (!seen[u].title || isJunkDomTitle(seen[u].title) || (cleanT.indexOf(' ') !== -1 && seen[u].title.indexOf(' ') === -1))) {
+                            seen[u].title = cleanT;
+                        }
                         if (quality && !seen[u].quality) seen[u].quality = String(quality).trim();
                         if (durVal > 0 && !(seen[u].durationSeconds > 0)) seen[u].durationSeconds = durVal;
                         if (sizeBytes > 0 && !(seen[u].sizeBytes > 0)) seen[u].sizeBytes = sizeBytes;
@@ -2755,7 +3276,7 @@ object PageMediaSniffer {
                     var itemObj = {
                         url: u,
                         kind: kind || '',
-                        title: (title || '').trim(),
+                        title: cleanT,
                         mime: (mime || '').trim(),
                         quality: (quality || '').trim(),
                         sizeBytes: sizeBytes > 0 ? sizeBytes : 0,
@@ -2775,9 +3296,10 @@ object PageMediaSniffer {
                     var lang = '';
                     var size = 0;
                     var dur = 0;
+                    var sTitle = '';
                     try {
-                        var lo = Math.max(0, startIdx - 140);
-                        var hi = Math.min(text.length, endIdx + 220);
+                        var lo = Math.max(0, startIdx - 220);
+                        var hi = Math.min(text.length, endIdx + 240);
                         var ctx = text.slice(lo, hi);
                         var mq = ctx.match(/(?:"|'|)(?:label|quality|res|resolution|height)(?:"|'|)\s*[:=]\s*(?:"([^"]{1,24})"|'([^']{1,24})'|(\d{3,4}))/i);
                         if (mq) q = (mq[1] || mq[2] || mq[3] || '').trim();
@@ -2787,11 +3309,17 @@ object PageMediaSniffer {
                         if (ms) size = parseInt(ms[1] || ms[2] || '0', 10) || 0;
                         var md = ctx.match(/(?:"|'|)(?:duration|lengthSeconds|dur)(?:"|'|)\s*[:=]\s*(?:"(\d+(?:\.\d+)?)"|(\d+(?:\.\d+)?))/i);
                         if (md) dur = parseFloat(md[1] || md[2] || '0') || 0;
+                        var mt = ctx.match(/(?:"|'|)(?:video_title|videoTitle|mediaTitle|fileName|filename|title|headline)(?:"|'|)\s*[:=]\s*(?:"((?:\\.|[^"\\]){3,140})"|'((?:\\.|[^'\\]){3,140})')/i);
+                        if (mt) {
+                            var rawMt = decodeDomTitle((mt[1] || mt[2] || '').replace(/\\"/g, '"').replace(/\\'/g, "'").replace(/\\\//g, '/'));
+                            if (!isJunkDomTitle(rawMt)) sTitle = rawMt;
+                        }
                     } catch (_) {}
-                    return { quality: q, audioLang: lang, sizeBytes: size, durationSec: dur };
+                    return { quality: q, audioLang: lang, sizeBytes: size, durationSec: dur, title: sTitle };
                 }
                 function scanRoot(root, docRef, docTitle, fallbackPoster) {
                     if (!root) return;
+                    var bestDocTitle = extractDomBestPageTitle(root, docTitle);
                     var docPoster = extractPagePoster(root, docRef) || fallbackPoster || '';
                     var els = root.querySelectorAll('video, audio');
                     var docMenuHints = extractPlayerMenuHints(els.length > 0 ? els[0] : null, root);
@@ -2800,7 +3328,7 @@ object PageMediaSniffer {
                     for (var i = 0; i < els.length; i++) {
                         var el = els[i];
                         var tagKind = el.tagName.toLowerCase();
-                        var title = el.getAttribute('title') || el.getAttribute('aria-label') || docTitle || '';
+                        var title = pickDomElTitle(el, bestDocTitle);
                         var elPoster = resolveAbsUrl(
                             el.getAttribute('poster') || el.poster || el.getAttribute('data-poster') ||
                                 el.getAttribute('data-thumb') || el.getAttribute('data-thumbnail') || '',
@@ -2866,7 +3394,16 @@ object PageMediaSniffer {
                     var links = root.querySelectorAll('a[href*=".mp4"], a[href*=".m3u8"], a[href*=".mpd"], a[href*=".webm"], a[href*=".mkv"], a[href*=".mp3"], a[href*=".m4a"]');
                     for (var l = 0; l < links.length && l < 20; l++) {
                         var href = links[l].href || '';
-                        if (href) pushItem(href, '', links[l].textContent || docTitle || '', '', '', 0, '', docRef, docPoster);
+                        var linkTitle = decodeDomTitle(
+                            links[l].getAttribute('download') ||
+                            links[l].getAttribute('data-title') ||
+                            links[l].getAttribute('title') ||
+                            links[l].getAttribute('aria-label') ||
+                            links[l].textContent ||
+                            ''
+                        );
+                        if (isJunkDomTitle(linkTitle)) linkTitle = bestDocTitle || '';
+                        if (href) pushItem(href, '', linkTitle, '', '', 0, '', docRef, docPoster);
                     }
                     try {
                         var perfView = (root.defaultView && root.defaultView.performance) ? root.defaultView.performance : (root === document ? window.performance : null);
@@ -2892,7 +3429,7 @@ object PageMediaSniffer {
                                     pushItem(
                                         ru,
                                         isPerfStream ? 'stream' : '',
-                                        docTitle || '',
+                                        bestDocTitle || '',
                                         '',
                                         isPerfStream ? docQualLabel : '',
                                         perfSize,
@@ -2929,7 +3466,8 @@ object PageMediaSniffer {
                                 var sHints = extractScriptNearbyHints(slice, match.index, match.index + match[0].length);
                                 var scriptQual = sHints.quality || (kindHint === 'stream' ? docQualLabel : '');
                                 var scriptLang = sHints.audioLang || (kindHint === 'stream' ? docLangLabel : '');
-                                pushItem(cand, kindHint, docTitle || '', '', scriptQual, sHints.sizeBytes, scriptLang, docRef, docPoster, false, kindHint === 'stream' ? docMenuHints.quals : [], sHints.durationSec);
+                                var scriptTitle = sHints.title || bestDocTitle || '';
+                                pushItem(cand, kindHint, scriptTitle, '', scriptQual, sHints.sizeBytes, scriptLang, docRef, docPoster, false, kindHint === 'stream' ? docMenuHints.quals : [], sHints.durationSec);
                             }
                         }
                     }
@@ -3010,7 +3548,14 @@ object PageMediaSniffer {
                 val url = obj.optString("url").trim()
                 if (url.isBlank()) continue
                 val tagKind = obj.optString("kind").lowercase(Locale.ROOT)
-                val title = obj.optString("title").ifBlank { pageTitle.orEmpty() }
+                val refererForTitle = obj.optString("refererUrl").trim().ifBlank { null }
+                val rawItemTitle = obj.optString("title")
+                val title = pickBestMediaTitle(
+                    existing = rawItemTitle,
+                    candidate = pageTitle,
+                    mediaUrl = url,
+                    pageUrl = refererForTitle
+                )
                 val mime = obj.optString("mime").ifBlank {
                     when (tagKind) {
                         "audio" -> "audio/*"

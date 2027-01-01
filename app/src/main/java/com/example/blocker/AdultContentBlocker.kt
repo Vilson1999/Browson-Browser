@@ -284,16 +284,15 @@ object AdultContentBlocker {
     )
 
     private val HIGH_WEIGHT_CONTENT_TOKENS = setOf(
-        "porn", "porno", "pornography", "pornstar", "xxx", "hentai", "nsfw",
+        "porn", "porno", "pornography", "pornstar", "xxx", "hentai",
         "chudai", "chodai", "chudwa", "chudwana", "chut", "choot", "lund", "lauda", "loda",
-        "gaand", "gand", "bhosdi", "bhosda", "randi", "ashleel", "suhagrat",
+        "gaand", "gand", "bhosdi", "bhosda", "randi", "ashleel",
         "blowjob", "handjob", "footjob", "deepthroat", "creampie", "cumshot", "gangbang",
-        "bukkake", "threesome", "cuckold", "doggystyle", "squirt", "squirting",
-        "milf", "gilf", "bdsm", "femdom", "camgirl", "camgirls", "sexchat", "livesex",
-        "sexcam", "onlyfans", "fansly", "chaturbate", "stripchat", "bongacams", "livejasmin",
+        "bukkake", "cuckold", "doggystyle", "squirt", "squirting",
+        "camgirl", "camgirls", "sexchat", "livesex", "sexcam",
+        "chaturbate", "stripchat", "bongacams", "livejasmin",
         "xvideos", "pornhub", "xnxx", "xhamster", "redtube", "youporn", "spankbang",
-        "brazzers", "bangbros", "fap", "fapello", "nudify", "deepnude", "fuck", "fucking",
-        "pussy", "cock", "dick", "cunt", "slut", "whore", "erotica"
+        "brazzers", "bangbros", "fapello", "nudify", "deepnude"
     )
 
     // Medium-weight terms (score +2; trigger when combined with another term, age-gate, or title/h1)
@@ -309,8 +308,11 @@ object AdultContentBlocker {
     )
 
     private val MEDIUM_WEIGHT_CONTENT_TOKENS = setOf(
-        "18+", "18plus", "nude", "nudes", "naked", "boobs", "tits", "titties",
+        "18+", "18plus", "nsfw", "nude", "nudes", "naked", "boobs", "tits", "titties",
         "dildo", "asshole", "escort", "escorts", "striptease", "topless",
+        "milf", "gilf", "bdsm", "femdom", "threesome", "erotica", "suhagrat",
+        "onlyfans", "fansly", "fap", "fuck", "fucking", "pussy", "cock", "dick",
+        "cunt", "slut", "whore",
         "nangi", "nanga", "desisex", "desixxx", "bhabhisex", "indiansex", "hindisex"
     )
 
@@ -323,7 +325,7 @@ object AdultContentBlocker {
     private val AGE_GATE_PHRASES = listOf(
         "i am 18", "i am over 18", "are you 18", "are you over 18", "must be 18",
         "18+ only", "18 years or older", "adults only", "confirm your age",
-        "verify your age", "enter site", "this site contains adult", "this website contains adult",
+        "verify your age", "this site contains adult", "this website contains adult",
         "warning: adults only", "parental warning", "rta-5042-1996-1400-1577-rta"
     )
 
@@ -331,7 +333,12 @@ object AdultContentBlocker {
         "sexual health", "sex education", "adult education", "adult learning",
         "reproductive health", "breast cancer", "sexually transmitted", "addiction recovery",
         "privacy policy", "terms of service", "university", "college", "department of health",
-        "world health organization", "medical advice", "mental health"
+        "world health organization", "medical advice", "mental health",
+        "movie review", "film review", "book review", "parental guidance", "rated r",
+        "age restriction", "hospital", "clinic", "research", "journal", "encyclopedia",
+        "dictionary", "history of", "literature", "psychology", "therapy",
+        "alcohol", "brewery", "winery", "spirits", "gambling", "casino", "lipstick",
+        "cosmetics", "skincare", "makeup", "fashion"
     )
 
     private val STRICT_NSFW_SUBREDDITS = setOf(
@@ -492,9 +499,7 @@ object AdultContentBlocker {
         if (host.isEmpty() || matchesDomainSet(host, SAFE_ALLOWLIST_DOMAINS) != null) return null
 
         val rating = payload.rating.trim().lowercase(Locale.US)
-        if (rating == "adult" || rating == "mature" || rating == "restricted" ||
-            rating.contains("rta-5042-1996-1400-1577-rta") || rating.contains("18+")
-        ) {
+        if (rating == "adult" || rating.contains("rta-5042-1996-1400-1577-rta") || rating.contains("18+")) {
             return "meta-rating"
         }
 
@@ -528,61 +533,81 @@ object AdultContentBlocker {
         val bodyHas18Plus = contains18PlusMarker(sanitizedBody)
 
         // 1. Instant trigger: unambiguous high-weight phrase/token in title, OG text, or headings
-        findFirstPhrase(sanitizedTitleHead, HIGH_WEIGHT_CONTENT_PHRASES)?.let { return "page-text:$it" }
-        findFirstToken(titleTokens, HIGH_WEIGHT_CONTENT_TOKENS)?.let { return "page-text:$it" }
+        if (!hasBenignContext) {
+            findFirstPhrase(sanitizedTitleHead, HIGH_WEIGHT_CONTENT_PHRASES)?.let { return "page-text:$it" }
+            findFirstToken(titleTokens, HIGH_WEIGHT_CONTENT_TOKENS)?.let { return "page-text:$it" }
+        }
 
-        // 2. High-weight phrase/token in meta keywords/description
-        findFirstPhrase(sanitizedMeta, HIGH_WEIGHT_CONTENT_PHRASES)?.let { return "page-text:$it" }
-        findFirstToken(metaTokens, HIGH_WEIGHT_CONTENT_TOKENS)?.let { return "page-text:$it" }
+        // 2. High-weight phrase/token in meta keywords/description (when not in benign context)
+        if (!hasBenignContext) {
+            findFirstPhrase(sanitizedMeta, HIGH_WEIGHT_CONTENT_PHRASES)?.let { return "page-text:$it" }
+            findFirstToken(metaTokens, HIGH_WEIGHT_CONTENT_TOKENS)?.let { return "page-text:$it" }
+        }
 
-        // 3. Age-gate prompt combined with any explicit/adult/18+ signal
+        // 3. Explicit adult age-gate prompt combined with explicit/18+ cue (ignores alcohol/gaming/etc. gates)
         val detectedAgeGate = payload.hasAgeGate || AGE_GATE_PHRASES.any { combinedAll.contains(it) }
-        if (detectedAgeGate) {
+        val hasExplicitAdultGatePhrase = combinedAll.contains("this site contains adult") ||
+            combinedAll.contains("this website contains adult") ||
+            combinedAll.contains("adults only") ||
+            combinedAll.contains("warning: adults only")
+        if (detectedAgeGate && !hasBenignContext) {
             val cue = findFirstPhrase(sanitizedAll, HIGH_WEIGHT_CONTENT_PHRASES)
-                ?: findFirstToken(titleTokens, MEDIUM_WEIGHT_CONTENT_TOKENS)
+                ?: findFirstToken(titleTokens, HIGH_WEIGHT_CONTENT_TOKENS)
                 ?: findFirstToken(bodyTokens, HIGH_WEIGHT_CONTENT_TOKENS)
-                ?: findFirstToken(bodyTokens, MEDIUM_WEIGHT_CONTENT_TOKENS)
                 ?: findFirstPhrase(sanitizedAll, MEDIUM_WEIGHT_CONTENT_PHRASES)
-                ?: (if (titleHas18Plus || metaHas18Plus || bodyHas18Plus) "18+" else null)
-                ?: findFirstToken(titleTokens, LOW_WEIGHT_CONTENT_TOKENS)
-                ?: (if (!hasBenignContext) findFirstToken(bodyTokens, LOW_WEIGHT_CONTENT_TOKENS) else null)
+                ?: (if (hasExplicitAdultGatePhrase && (titleHas18Plus || metaHas18Plus || bodyHas18Plus)) "18+" else null)
             if (cue != null) {
                 return "age-gate:$cue"
             }
         }
 
-        // 4. Instant trigger: unambiguous high-weight phrase/token in body text (single hit suffices for explicit words)
-        findFirstPhrase(sanitizedBody, HIGH_WEIGHT_CONTENT_PHRASES)?.let { return "page-text:$it" }
-        findFirstToken(bodyTokens, HIGH_WEIGHT_CONTENT_TOKENS)?.let { return "page-text:$it" }
-
-        // 5. Medium-weight phrase/token directly in title/headings/OG
-        findFirstPhrase(sanitizedTitleHead, MEDIUM_WEIGHT_CONTENT_PHRASES)?.let { return "page-text:$it" }
-        findFirstToken(titleTokens, MEDIUM_WEIGHT_CONTENT_TOKENS)?.let { return "page-text:$it" }
-        if (titleHas18Plus && !hasBenignContext) {
-            val companion = findFirstToken(titleTokens, LOW_WEIGHT_CONTENT_TOKENS)
-                ?: findFirstToken(metaTokens, LOW_WEIGHT_CONTENT_TOKENS)
-                ?: findFirstToken(bodyTokens, LOW_WEIGHT_CONTENT_TOKENS)
-            if (companion != null) return "page-text:18+"
+        // 4. Unambiguous high-weight phrase/token in body text (only when not in benign context)
+        if (!hasBenignContext) {
+            findFirstPhrase(sanitizedBody, HIGH_WEIGHT_CONTENT_PHRASES)?.let { return "page-text:$it" }
+            findFirstToken(bodyTokens, HIGH_WEIGHT_CONTENT_TOKENS)?.let { return "page-text:$it" }
         }
 
-        // 6. Weighted scoring across metadata + body text + explicit DOM link/alt signals
+        // 5. Medium-weight phrase (multi-word explicit phrase like "sex videos", "nude girls") in title/headings/OG
+        if (!hasBenignContext) {
+            findFirstPhrase(sanitizedTitleHead, MEDIUM_WEIGHT_CONTENT_PHRASES)?.let { return "page-text:$it" }
+        }
+
+        // 6. Weighted scoring across metadata + body text + explicit DOM link/alt signals.
+        // Requires a higher threshold (score >= 6) plus at least one genuine medium/high signal
+        // or strong explicit link cluster so harmless words alone never trigger a false positive.
         var score = 0
+        var hasStrongOrMediumSignal = false
         var primaryTerm: String? = null
         val matchedMedium = LinkedHashSet<String>()
         val matchedLow = LinkedHashSet<String>()
 
+        for (phrase in HIGH_WEIGHT_CONTENT_PHRASES) {
+            if (sanitizedAll.contains(phrase)) {
+                score += 3
+                hasStrongOrMediumSignal = true
+                if (primaryTerm == null) primaryTerm = phrase
+            }
+        }
         for (phrase in MEDIUM_WEIGHT_CONTENT_PHRASES) {
             if (sanitizedAll.contains(phrase)) {
                 matchedMedium.add(phrase)
                 score += 2
+                hasStrongOrMediumSignal = true
                 if (primaryTerm == null) primaryTerm = phrase
             }
         }
         val allTokens = titleTokens + metaTokens + bodyTokens
         for (token in allTokens) {
-            if (token in MEDIUM_WEIGHT_CONTENT_TOKENS) {
+            if (token in HIGH_WEIGHT_CONTENT_TOKENS) {
+                if (matchedMedium.add(token)) {
+                    score += 3
+                    hasStrongOrMediumSignal = true
+                    if (primaryTerm == null) primaryTerm = token
+                }
+            } else if (token in MEDIUM_WEIGHT_CONTENT_TOKENS) {
                 if (matchedMedium.add(token)) {
                     score += 2
+                    hasStrongOrMediumSignal = true
                     if (primaryTerm == null) primaryTerm = token
                 }
             } else if (!hasBenignContext && token in LOW_WEIGHT_CONTENT_TOKENS) {
@@ -592,18 +617,23 @@ object AdultContentBlocker {
                 }
             }
         }
-        if ((metaHas18Plus || bodyHas18Plus) && matchedMedium.add("18+")) {
+        if ((metaHas18Plus || bodyHas18Plus || titleHas18Plus) && !hasBenignContext && matchedMedium.add("18+")) {
             score += 2
             if (primaryTerm == null) primaryTerm = "18+"
         }
-        if (payload.explicitSignalCount >= 3) {
+        if (payload.explicitSignalCount >= 4) {
             score += 3
+            hasStrongOrMediumSignal = true
+            if (primaryTerm == null) primaryTerm = "explicit-links"
+        } else if (payload.explicitSignalCount >= 3) {
+            score += 2
+            hasStrongOrMediumSignal = true
             if (primaryTerm == null) primaryTerm = "explicit-links"
         } else if (payload.explicitSignalCount >= 2) {
-            score += 2
+            score += 1
         }
 
-        if (score >= 4 && primaryTerm != null) {
+        if (score >= 6 && hasStrongOrMediumSignal && primaryTerm != null) {
             return "page-text:$primaryTerm"
         }
         return null
@@ -628,9 +658,9 @@ object AdultContentBlocker {
                     bodyRaw = (document.body.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 4000);
                 }
                 var lowerBody = bodyRaw.toLowerCase();
-                var hasAgeGate = /(i am (over )?18|are you (over )?18|must be 18|18\+\s*only|18 years or older|adults? only|confirm your age|verify your age|enter site|contains adult|rta-5042-1996-1400-1577-rta)/i.test(lowerBody);
+                var hasAgeGate = /(i am (over )?18|are you (over )?18|must be 18|18\+\s*only|18 years or older|adults? only|confirm your age|verify your age|contains adult|rta-5042-1996-1400-1577-rta)/i.test(lowerBody);
                 var explicitSignalCount = 0;
-                var linkRe = /(\bporn\b|\bxxx\b|xnxx|xvideos|xhamster|hentai|chudai|chodai|\bchut\b|\blund\b|\bgaand\b|blowjob|creampie|onlyfans|chaturbate|stripchat|\bnude\b|\bnaked\b|\b18\+|\bnsfw\b|bhabhisex|desisex)/i;
+                var linkRe = /(\bporn\b|\bxxx\b|xnxx|xvideos|xhamster|hentai|chudai|chodai|\bchut\b|\blund\b|\bgaand\b|blowjob|creampie|chaturbate|stripchat|bhabhisex|desisex)/i;
                 var links = document.querySelectorAll('a[href],img[alt]');
                 for (var j = 0; j < links.length && j < 80; j++) {
                     var el = links[j];

@@ -107,6 +107,16 @@ internal object DownloadHttpCompat {
         """(?i)(?:[?&](?:res|resolution|quality|q|height|h)=)(4320|2160|1440|1080|720|540|480|360|240|144)p?(?:$|&)"""
     )
     private val http1Cache = WeakHashMap<OkHttpClient, OkHttpClient>()
+    private val http1FreshCache = WeakHashMap<OkHttpClient, OkHttpClient>()
+    private val MULTI_PART_PUBLIC_SUFFIXES = setOf(
+        "co.uk", "org.uk", "ac.uk", "gov.uk",
+        "com.au", "net.au", "org.au", "edu.au",
+        "co.in", "net.in", "org.in", "gen.in",
+        "co.jp", "ne.jp", "or.jp",
+        "com.br", "net.br", "org.br",
+        "co.nz", "net.nz", "org.nz",
+        "co.za", "com.mx", "com.tr", "com.sg", "com.hk", "com.tw", "co.kr"
+    )
 
     val redirectCookieInterceptor = Interceptor { chain ->
         val req = chain.request()
@@ -122,13 +132,7 @@ internal object DownloadHttpCompat {
             when (state.crossHostRedirectRefererMode) {
                 CrossHostRedirectRefererMode.KEEP -> {
                     if (req.header("Sec-Fetch-Site") != null) {
-                        val refOrigin = deriveOriginHeader(req.header("Referer"))
-                        val hopOrigin = deriveOriginHeader(hopUrl)
-                        val updatedFetchSite = when {
-                            refOrigin.isNullOrBlank() -> "none"
-                            refOrigin.equals(hopOrigin, ignoreCase = true) -> "same-origin"
-                            else -> "cross-site"
-                        }
+                        val updatedFetchSite = deriveSecFetchSite(hopUrl, req.header("Referer"))
                         builder.header("Sec-Fetch-Site", updatedFetchSite)
                     }
                 }
@@ -188,8 +192,21 @@ internal object DownloadHttpCompat {
             http1Cache[base]?.let { return it }
             val derived = base.newBuilder()
                 .protocols(listOf(Protocol.HTTP_1_1))
+                .connectionPool(okhttp3.ConnectionPool(4, 30L, java.util.concurrent.TimeUnit.SECONDS))
                 .build()
             http1Cache[base] = derived
+            return derived
+        }
+    }
+
+    fun http1FreshClientFor(base: OkHttpClient): OkHttpClient {
+        synchronized(http1FreshCache) {
+            http1FreshCache[base]?.let { return it }
+            val derived = base.newBuilder()
+                .protocols(listOf(Protocol.HTTP_1_1))
+                .connectionPool(okhttp3.ConnectionPool(0, 1L, java.util.concurrent.TimeUnit.SECONDS))
+                .build()
+            http1FreshCache[base] = derived
             return derived
         }
     }
@@ -204,6 +221,53 @@ internal object DownloadHttpCompat {
         val authority = rest.substringBefore('/').substringBefore('?').substringBefore('#')
         if (authority.isBlank()) return null
         return "$scheme://$authority"
+    }
+
+    fun deriveSecFetchSite(targetUrl: String?, refererUrl: String?): String {
+        val refOrigin = deriveOriginHeader(refererUrl) ?: return "none"
+        val targetOrigin = deriveOriginHeader(targetUrl) ?: return "cross-site"
+        if (targetOrigin.equals(refOrigin, ignoreCase = true)) return "same-origin"
+        val targetHost = extractHostLower(targetUrl)
+        val refHost = extractHostLower(refererUrl)
+        if (targetHost != null && refHost != null && isSameSiteHost(targetHost, refHost)) {
+            return "same-site"
+        }
+        return "cross-site"
+    }
+
+    private fun extractHostLower(url: String?): String? {
+        val trimmed = url?.trim().orEmpty()
+        if (trimmed.isEmpty()) return null
+        val httpHost = trimmed.toHttpUrlOrNull()?.host?.lowercase(Locale.US)?.trimEnd('.')
+        if (!httpHost.isNullOrBlank()) return httpHost
+        val origin = deriveOriginHeader(trimmed) ?: return null
+        val authority = origin.substringAfter("://")
+        return if (authority.startsWith("[")) {
+            authority.substringBefore("]") + "]"
+        } else {
+            authority.substringBefore(':')
+        }.lowercase(Locale.US).trimEnd('.').takeIf { it.isNotBlank() }
+    }
+
+    private fun isSameSiteHost(hostA: String, hostB: String): Boolean {
+        if (hostA == hostB) return true
+        val regA = registrableDomain(hostA) ?: return false
+        val regB = registrableDomain(hostB) ?: return false
+        return regA == regB
+    }
+
+    private fun registrableDomain(host: String): String? {
+        if (host.isBlank() || host.contains(':') || host.all { it.isDigit() || it == '.' }) {
+            return null
+        }
+        val labels = host.split('.').filter { it.isNotBlank() }
+        if (labels.size < 2) return null
+        val lastTwo = "${labels[labels.size - 2]}.${labels.last()}"
+        return if (labels.size >= 3 && lastTwo in MULTI_PART_PUBLIC_SUFFIXES) {
+            "${labels[labels.size - 3]}.$lastTwo"
+        } else {
+            lastTwo
+        }
     }
 
     fun hasNonRootPath(url: String?): Boolean {
@@ -352,11 +416,7 @@ internal object DownloadHttpCompat {
             }
         }
         if (profile.useCorsHeaders) {
-            val fetchSite = when {
-                resolvedReferer.isNullOrBlank() -> "none"
-                deriveOriginHeader(url).equals(deriveOriginHeader(resolvedReferer), ignoreCase = true) -> "same-origin"
-                else -> "cross-site"
-            }
+            val fetchSite = deriveSecFetchSite(url, resolvedReferer)
             builder.header("Sec-Fetch-Dest", "empty")
             builder.header("Sec-Fetch-Mode", "cors")
             builder.header("Sec-Fetch-Site", fetchSite)

@@ -238,7 +238,11 @@ object WebViewSessionBinder {
             }
             if (filtered.isEmpty() || session.isDestroyed) return
             val merged = pool.sniffedMediaByTab.compute(tabKey) { _, existing ->
-                PageMediaSniffer.mergeMediaLists(existing.orEmpty(), filtered)
+                PageMediaSniffer.mergeMediaLists(
+                    existing.orEmpty(),
+                    filtered,
+                    minVisibleSizeBytes = PageMediaSniffer.minVisibleBytesForFilter(liveCfg.mediaFilterConfig)
+                )
             }.orEmpty()
             val curTab = isCurrentTab()
             if (curTab) {
@@ -376,7 +380,9 @@ object WebViewSessionBinder {
                 return@setMediaBridgeHandler
             }
             val pageContextUrl = session.currentDisplayUrl.ifBlank { session.pageUrlRef.get() }
-            val titleSnapshot = session.pageTitle.ifBlank { session.webView.title.orEmpty() }.ifBlank { pageContextUrl }
+            val titleSnapshot = session.pageTitle.ifBlank { session.webView.title.orEmpty() }
+                .takeUnless { it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true) }
+                .orEmpty()
             val bridgeItems = PageMediaSniffer.parseFrameBridgeMediaJson(rawJson, titleSnapshot)
             mergeAndNotifyMediaItems(
                 rawItems = bridgeItems,
@@ -1868,7 +1874,23 @@ object WebViewSessionBinder {
 
                 val p = persistent()
                 if (p != null) {
-                    val handled = p.onEnqueueDownload(cleanUrl, userAgent.orEmpty(), contentDisposition, mimetype, contentLength)
+                    val actualReferer = this.url?.trim()?.takeIf {
+                        (it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)) &&
+                            !it.equals(cleanUrl, ignoreCase = true)
+                    } ?: session.currentDisplayUrl.trim().takeIf {
+                        (it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)) &&
+                            !it.equals(cleanUrl, ignoreCase = true)
+                    }
+                    val handled = p.onEnqueueMediaDownload(
+                        url = cleanUrl,
+                        userAgent = userAgent.orEmpty(),
+                        contentDisposition = contentDisposition,
+                        mimeType = mimetype,
+                        contentLength = contentLength,
+                        refererUrl = actualReferer,
+                        thumbnailUrl = null,
+                        streamHint = com.example.model.DownloadStreamHint.NORMAL
+                    ) || p.onEnqueueDownload(cleanUrl, userAgent.orEmpty(), contentDisposition, mimetype, contentLength)
                     if (!handled) {
                         p.onDownloadStarted(fileName, cleanUrl, contentLength.coerceAtLeast(0L), ext)
                         ui()?.onNotifyDownloadFallback("Downloading $fileName")
@@ -4242,6 +4264,7 @@ object WebViewSessionBinder {
                         }
                         var inspectorHandled = false
                         var postDownloadInFlight = false
+                        var inspectorLastPageUrl = ""
                         fun destroyInspector(target: WebView) {
                             target.post {
                                 runCatching {
@@ -4267,7 +4290,26 @@ object WebViewSessionBinder {
                             } else {
                                 val p = persistent()
                                 if (p != null) {
-                                    val handled = p.onEnqueueDownload(
+                                    val popupReferer = inspectorLastPageUrl.trim().takeIf {
+                                        (it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)) &&
+                                            !it.equals(cleanDl, ignoreCase = true)
+                                    } ?: this.url?.trim()?.takeIf {
+                                        (it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)) &&
+                                            !it.equals(cleanDl, ignoreCase = true)
+                                    } ?: session.currentDisplayUrl.trim().takeIf {
+                                        (it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)) &&
+                                            !it.equals(cleanDl, ignoreCase = true)
+                                    }
+                                    val handled = p.onEnqueueMediaDownload(
+                                        url = cleanDl,
+                                        userAgent = userAgent.orEmpty(),
+                                        contentDisposition = contentDisposition,
+                                        mimeType = mimetype,
+                                        contentLength = contentLength,
+                                        refererUrl = popupReferer,
+                                        thumbnailUrl = null,
+                                        streamHint = com.example.model.DownloadStreamHint.NORMAL
+                                    ) || p.onEnqueueDownload(
                                         cleanDl,
                                         userAgent.orEmpty(),
                                         contentDisposition,
@@ -4356,8 +4398,11 @@ object WebViewSessionBinder {
                             }
 
                             override fun onPageStarted(v: WebView?, url: String?, favicon: Bitmap?) {
-                                if (!postDownloadInFlight && url?.startsWith("http", ignoreCase = true) == true) {
-                                    inspectAndRoute(url)
+                                if (url?.startsWith("http", ignoreCase = true) == true) {
+                                    inspectorLastPageUrl = url
+                                    if (!postDownloadInFlight) {
+                                        inspectAndRoute(url)
+                                    }
                                 }
                             }
 

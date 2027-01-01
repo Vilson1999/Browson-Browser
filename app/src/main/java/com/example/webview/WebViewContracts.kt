@@ -45,6 +45,7 @@ data class TabWebViewHostConfig(
     val pageMediaSniffingEnabled: Boolean = false,
     val detectHlsStreamsEnabled: Boolean = true,
     val detectAudioMediaEnabled: Boolean = true,
+    val mediaFilterConfig: MediaFilterConfig = MediaFilterConfig(),
     val mediaGrabberWishlist: List<String> = emptyList(),
     val mediaGrabberBlacklist: List<String> = emptyList(),
     val saveLoginDetailsEnabled: Boolean = true,

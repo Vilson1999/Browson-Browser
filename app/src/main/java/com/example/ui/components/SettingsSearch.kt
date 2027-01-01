@@ -189,12 +189,12 @@ private val SETTINGS_SEARCH_INDEX: List<SettingsSearchEntry> = listOf(
     SettingsSearchEntry(
         id = "media_videos",
         title = "Video/Media Grabber",
-        subtitle = "Media sniffing, HLS streams, audio & background play",
+        subtitle = "Media sniffing, HLS streams, audio, media filter & background play",
         categoryLabel = "Media",
         icon = Icons.Filled.VideoLibrary,
         iconTint = Color(0xFF7C3AED),
         targetPage = SettingsMenuPage.MEDIA_VIDEOS,
-        keywords = "video audio grabber sniff m3u8 hls youtube background playback"
+        keywords = "video audio grabber sniff m3u8 hls youtube background playback media filter duration time size quality limit"
     ),
     SettingsSearchEntry(
         id = "media_wishlist",
@@ -434,7 +434,7 @@ internal fun SettingsSearchTopBar(
             )
     ) {
     if (appTheme.allowBlur) {
-        val frostedBrush = appTheme.uiGradientFrostedBarBrush(enabled = true, alphaFactor = 0.80f)
+        val frostedBrush = appTheme.uiGradientFrostedBarBrush(enabled = true, alphaFactor = 0.50f)
         Box(
             modifier = Modifier
                 .matchParentSize()
@@ -443,7 +443,7 @@ internal fun SettingsSearchTopBar(
                     if (frostedBrush != null) {
                         Modifier.background(frostedBrush)
                     } else {
-                        Modifier.background(appTheme.topBarBg.frostedSurface(enabled = true, alphaFactor = 0.80f))
+                        Modifier.background(appTheme.topBarBg.frostedSurface(enabled = true, alphaFactor = 0.50f))
                     }
                 )
         )

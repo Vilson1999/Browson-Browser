@@ -543,13 +543,13 @@ fun TabsBottomSheet(
                 .testTag("tabs_menu_panel"),
             color = if (useTransparentPanel) Color.Transparent else panelBgColor,
             shape = panelShape,
-            border = BorderStroke(1.dp, panelBorderColor),
+            border = if (useTransparentPanel) null else BorderStroke(1.dp, panelBorderColor),
             tonalElevation = 0.dp,
             shadowElevation = 0.dp
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 if (appTheme.allowBlur) {
-                    val frostedMenuBrush = appTheme.uiGradientFrostedMenuBrush(enabled = true, alphaFactor = 0.84f)
+                    val frostedMenuBrush = appTheme.uiGradientFrostedMenuBrush(enabled = true, alphaFactor = 0.55f)
                     Box(
                         modifier = Modifier
                             .matchParentSize()
@@ -559,7 +559,7 @@ fun TabsBottomSheet(
                                 if (frostedMenuBrush != null) {
                                     Modifier.background(frostedMenuBrush)
                                 } else {
-                                    Modifier.background(panelBgColor.frostedSurface(enabled = true, alphaFactor = 0.84f))
+                                    Modifier.background(panelBgColor.frostedSurface(enabled = true, alphaFactor = 0.55f))
                                 }
                             )
                     )
@@ -1186,7 +1186,7 @@ fun TabsBottomSheet(
                     .testTag("closed_tabs_list_panel"),
                 shape = closedTabsShape,
                 color = if (closedTabsBrush != null) Color.Transparent else panelBgColor,
-                border = BorderStroke(1.dp, panelBorderColor),
+                border = if (closedTabsBrush != null || appTheme.allowBlur) null else BorderStroke(1.dp, panelBorderColor),
                 tonalElevation = 0.dp,
                 shadowElevation = 0.dp
             ) {

@@ -304,7 +304,7 @@ fun MenuBottomSheet(
             shape = sheetShape,
             color = if (useTransparentSurface) Color.Transparent else containerColor,
             tonalElevation = 0.dp,
-            shadowElevation = 4.dp,
+            shadowElevation = if (useTransparentSurface) 0.dp else 4.dp,
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 390.dp)
@@ -315,7 +315,7 @@ fun MenuBottomSheet(
         ) {
             Box(modifier = Modifier.fillMaxWidth()) {
                 if (appTheme.allowBlur) {
-                    val frostedMenuBrush = appTheme.uiGradientFrostedMenuBrush(enabled = true, alphaFactor = 0.84f)
+                    val frostedMenuBrush = appTheme.uiGradientFrostedMenuBrush(enabled = true, alphaFactor = 0.55f)
                     Box(
                         modifier = Modifier
                             .matchParentSize()
@@ -325,7 +325,7 @@ fun MenuBottomSheet(
                                 if (frostedMenuBrush != null) {
                                     Modifier.background(frostedMenuBrush)
                                 } else {
-                                    Modifier.background(containerColor.frostedSurface(enabled = true, alphaFactor = 0.84f))
+                                    Modifier.background(containerColor.frostedSurface(enabled = true, alphaFactor = 0.55f))
                                 }
                             )
                     )

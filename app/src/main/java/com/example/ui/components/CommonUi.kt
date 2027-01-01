@@ -37,7 +37,10 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ButtonElevation
-import androidx.compose.material3.DropdownMenu
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -70,6 +73,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -646,7 +656,7 @@ fun LiteTopAppBar(
             )
     ) {
     if (appTheme.allowBlur) {
-        val frostedBrush = appTheme.uiGradientFrostedBarBrush(enabled = true, alphaFactor = 0.80f)
+        val frostedBrush = appTheme.uiGradientFrostedBarBrush(enabled = true, alphaFactor = 0.50f)
         Box(
             modifier = Modifier
                 .matchParentSize()
@@ -655,7 +665,7 @@ fun LiteTopAppBar(
                     if (frostedBrush != null) {
                         Modifier.background(frostedBrush)
                     } else {
-                        Modifier.background(appTheme.topBarBg.frostedSurface(enabled = true, alphaFactor = 0.80f))
+                        Modifier.background(appTheme.topBarBg.frostedSurface(enabled = true, alphaFactor = 0.50f))
                     }
                 )
         )
@@ -856,49 +866,85 @@ fun BrowsonDropdownMenu(
     border: BorderStroke? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    if (!expanded) return
     val appTheme = LocalAppTheme.current
-    val resolvedContainerColor = containerColor ?: appTheme.surface.frostedSurface(appTheme.allowBlur, 0.86f)
-    val resolvedBorder = border ?: if (appTheme.allowBlur || appTheme.hasExplicitUiGradient) {
-        BorderStroke(1.dp, appTheme.cardBorder)
-    } else {
-        null
-    }
-    val gradientMenuBrush = appTheme.uiGradientFrostedMenuBrush(enabled = appTheme.allowBlur, alphaFactor = 0.88f)
-    if (gradientMenuBrush != null) {
-        val menuShape = MaterialTheme.shapes.extraSmall
-        DropdownMenu(
-            expanded = expanded,
-            onDismissRequest = onDismissRequest,
-            offset = offset,
-            containerColor = Color.Transparent,
-            tonalElevation = 0.dp,
-            shadowElevation = 0.dp,
-            border = null
-        ) {
-            Surface(
-                shape = menuShape,
-                color = Color.Transparent,
-                border = resolvedBorder,
-                shadowElevation = 4.dp,
-                tonalElevation = 0.dp,
-                modifier = modifier
-                    .clip(menuShape)
-                    .background(gradientMenuBrush)
-            ) {
-                Column(modifier = Modifier.padding(vertical = 4.dp)) {
-                    content()
+    val density = LocalDensity.current
+    val resolvedContainerColor = containerColor ?: appTheme.surface.frostedSurface(appTheme.allowBlur, 0.58f)
+    val gradientMenuBrush = appTheme.uiGradientFrostedMenuBrush(enabled = appTheme.allowBlur, alphaFactor = 0.60f)
+    val menuShape = MaterialTheme.shapes.extraSmall
+    val offsetX = with(density) { offset.x.roundToPx() }
+    val offsetY = with(density) { offset.y.roundToPx() }
+    val positionProvider = remember(offsetX, offsetY) {
+        object : PopupPositionProvider {
+            override fun calculatePosition(
+                anchorBounds: IntRect,
+                windowSize: IntSize,
+                layoutDirection: LayoutDirection,
+                popupContentSize: IntSize
+            ): IntOffset {
+                val maxX = (windowSize.width - popupContentSize.width).coerceAtLeast(0)
+                val maxY = (windowSize.height - popupContentSize.height).coerceAtLeast(0)
+                val preferredX = if (layoutDirection == LayoutDirection.Ltr) {
+                    val startX = anchorBounds.left + offsetX
+                    if (startX + popupContentSize.width <= windowSize.width) {
+                        startX
+                    } else {
+                        anchorBounds.right - popupContentSize.width + offsetX
+                    }
+                } else {
+                    val endX = anchorBounds.right - popupContentSize.width - offsetX
+                    if (endX >= 0) {
+                        endX
+                    } else {
+                        anchorBounds.left - offsetX
+                    }
                 }
+                val belowY = anchorBounds.bottom + offsetY
+                val preferredY = if (belowY + popupContentSize.height <= windowSize.height) {
+                    belowY
+                } else {
+                    anchorBounds.top - popupContentSize.height + offsetY
+                }
+                return IntOffset(
+                    x = preferredX.coerceIn(0, maxX),
+                    y = preferredY.coerceIn(0, maxY)
+                )
             }
         }
-    } else {
-        DropdownMenu(
-            expanded = expanded,
-            onDismissRequest = onDismissRequest,
-            modifier = modifier,
-            offset = offset,
-            containerColor = resolvedContainerColor,
-            border = resolvedBorder,
-            content = content
+    }
+    Popup(
+        popupPositionProvider = positionProvider,
+        onDismissRequest = onDismissRequest,
+        properties = PopupProperties(
+            focusable = true,
+            dismissOnBackPress = true,
+            dismissOnClickOutside = true,
+            clippingEnabled = true
         )
+    ) {
+        Surface(
+            shape = menuShape,
+            color = if (gradientMenuBrush != null) Color.Transparent else resolvedContainerColor,
+            border = if (gradientMenuBrush != null || appTheme.allowBlur) null else border,
+            shadowElevation = 0.dp,
+            tonalElevation = 0.dp,
+            modifier = modifier
+                .clip(menuShape)
+                .then(
+                    if (gradientMenuBrush != null) {
+                        Modifier.background(gradientMenuBrush)
+                    } else {
+                        Modifier
+                    }
+                )
+        ) {
+            Column(
+                modifier = Modifier
+                    .width(IntrinsicSize.Max)
+                    .widthIn(min = 112.dp)
+                    .verticalScroll(rememberScrollState()),
+                content = content
+            )
+        }
     }
 }

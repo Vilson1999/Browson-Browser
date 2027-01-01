@@ -312,6 +312,10 @@ fun SettingsScreen(
     onToggleDetectHlsStreams: (Boolean) -> Unit = {},
     onToggleDetectAudioMedia: (Boolean) -> Unit = {},
     onToggleBackgroundMediaPlayback: (Boolean) -> Unit = {},
+    onToggleMediaFilter: (Boolean) -> Unit = {},
+    onMediaFilterMinDurationChange: (Int) -> Unit = {},
+    onMediaFilterMinSizeChange: (Long) -> Unit = {},
+    onMediaFilterMaxQualityChange: (Int) -> Unit = {},
     onAddMediaGrabberWishlistSite: (String) -> Result<String> = { Result.failure(IllegalStateException()) },
     onRemoveMediaGrabberWishlistSite: (String) -> Unit = {},
     onClearMediaGrabberWishlist: () -> Unit = {},
@@ -739,6 +743,10 @@ fun SettingsScreen(
                 onToggleDetectHlsStreams = onToggleDetectHlsStreams,
                 onToggleDetectAudioMedia = onToggleDetectAudioMedia,
                 onToggleBackgroundMediaPlayback = onToggleBackgroundMediaPlayback,
+                onToggleMediaFilter = onToggleMediaFilter,
+                onMediaFilterMinDurationChange = onMediaFilterMinDurationChange,
+                onMediaFilterMinSizeChange = onMediaFilterMinSizeChange,
+                onMediaFilterMaxQualityChange = onMediaFilterMaxQualityChange,
                 onOpenFolderPage = { folderPage -> currentSubPage = folderPage }
             )
             SettingsMenuPage.MEDIA_GRABBER_WISHLIST -> settingsMediaGrabberSiteListSubPage(
@@ -862,7 +870,7 @@ fun SettingsScreen(
                 val detailParent = parentSubPageFor(detailPage)
                 val detailContentMaxWidth = adaptiveMaxContentWidth(widthClass, compactFallback = 860.dp)
                 val settingsBgBrush = appTheme.uiGradientBrush
-                val settingsFrostedBgBrush = appTheme.uiGradientFrostedVerticalBrush(enabled = true, alphaFactor = 0.86f)
+                val settingsFrostedBgBrush = appTheme.uiGradientFrostedVerticalBrush(enabled = true, alphaFactor = 0.58f)
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -881,7 +889,7 @@ fun SettingsScreen(
                                     colors = listOf(
                                         appTheme.primary.copy(alpha = if (appTheme.isDark) 0.14f else 0.10f),
                                         appTheme.surfaceVariant.copy(alpha = if (appTheme.isDark) 0.18f else 0.22f),
-                                        appTheme.background.frostedSurface(enabled = true, alphaFactor = 0.86f)
+                                        appTheme.background.frostedSurface(enabled = true, alphaFactor = 0.58f)
                                     )
                                 )
                             )
@@ -987,7 +995,7 @@ fun SettingsScreen(
                                 )
                         ) {
                             if (appTheme.allowBlur) {
-                                val frostedDetailBar = appTheme.uiGradientFrostedBarBrush(enabled = true, alphaFactor = 0.80f)
+                                val frostedDetailBar = appTheme.uiGradientFrostedBarBrush(enabled = true, alphaFactor = 0.50f)
                                 Box(
                                     modifier = Modifier
                                         .matchParentSize()
@@ -996,7 +1004,7 @@ fun SettingsScreen(
                                             if (frostedDetailBar != null) {
                                                 Modifier.background(frostedDetailBar)
                                             } else {
-                                                Modifier.background(appTheme.topBarBg.frostedSurface(enabled = true, alphaFactor = 0.80f))
+                                                Modifier.background(appTheme.topBarBg.frostedSurface(enabled = true, alphaFactor = 0.50f))
                                             }
                                         )
                                 )
@@ -1102,7 +1110,7 @@ fun SettingsScreen(
                     val backTag = if (targetPage != null) "settings_subpage_back_button" else "settings_back_button"
 
                     val compactSettingsBgBrush = appTheme.uiGradientBrush
-                    val compactFrostedBgBrush = appTheme.uiGradientFrostedVerticalBrush(enabled = true, alphaFactor = 0.86f)
+                    val compactFrostedBgBrush = appTheme.uiGradientFrostedVerticalBrush(enabled = true, alphaFactor = 0.58f)
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -1121,7 +1129,7 @@ fun SettingsScreen(
                                         colors = listOf(
                                             appTheme.primary.copy(alpha = if (appTheme.isDark) 0.14f else 0.10f),
                                             appTheme.surfaceVariant.copy(alpha = if (appTheme.isDark) 0.18f else 0.22f),
-                                            appTheme.background.frostedSurface(enabled = true, alphaFactor = 0.86f)
+                                            appTheme.background.frostedSurface(enabled = true, alphaFactor = 0.58f)
                                         )
                                     )
                                 )

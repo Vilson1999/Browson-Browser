@@ -163,7 +163,11 @@ internal object BrowserBackupDelegate {
                 smartCacheEnabled = payload.smartCacheEnabled,
                 clearUnnecessaryCacheOnExit = payload.clearUnnecessaryCacheOnExit,
                 mediaGrabberWishlist = payload.mediaGrabberWishlist,
-                mediaGrabberBlacklist = payload.mediaGrabberBlacklist
+                mediaGrabberBlacklist = payload.mediaGrabberBlacklist,
+                mediaFilterEnabled = payload.mediaFilterEnabled,
+                mediaFilterMinDurationSec = com.example.webview.PageMediaSniffer.sanitizeMediaFilterMinDurationSec(payload.mediaFilterMinDurationSec),
+                mediaFilterMinSizeBytes = com.example.webview.PageMediaSniffer.sanitizeMediaFilterMinSizeBytes(payload.mediaFilterMinSizeBytes),
+                mediaFilterMaxQualityP = com.example.webview.PageMediaSniffer.sanitizeMediaFilterMaxQualityP(payload.mediaFilterMaxQualityP)
             ).let { imported ->
                 recomputeTabPolicy(imported, imported.activeTabId)
             }
@@ -342,6 +346,10 @@ internal object BrowserBackupDelegate {
                     clearUnnecessaryCacheOnExit = bp.clearUnnecessaryCacheOnExit,
                     mediaGrabberWishlist = bp.mediaGrabberWishlist,
                     mediaGrabberBlacklist = bp.mediaGrabberBlacklist,
+                    mediaFilterEnabled = bp.mediaFilterEnabled,
+                    mediaFilterMinDurationSec = com.example.webview.PageMediaSniffer.sanitizeMediaFilterMinDurationSec(bp.mediaFilterMinDurationSec),
+                    mediaFilterMinSizeBytes = com.example.webview.PageMediaSniffer.sanitizeMediaFilterMinSizeBytes(bp.mediaFilterMinSizeBytes),
+                    mediaFilterMaxQualityP = com.example.webview.PageMediaSniffer.sanitizeMediaFilterMaxQualityP(bp.mediaFilterMaxQualityP),
                     activeToolMenuIds = nextActiveMenu,
                     availableToolMenuIds = nextAvailableMenu,
                     activeToolbarToolIds = nextActiveToolbar,

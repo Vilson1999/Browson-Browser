@@ -2879,6 +2879,29 @@ class BrowserViewModel(
         persistSettings()
     }
 
+    fun setMediaFilterEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(mediaFilterEnabled = enabled) }
+        persistSettings()
+    }
+
+    fun setMediaFilterMinDurationSec(seconds: Int) {
+        val sanitized = com.example.webview.PageMediaSniffer.sanitizeMediaFilterMinDurationSec(seconds)
+        _uiState.update { it.copy(mediaFilterMinDurationSec = sanitized) }
+        persistSettings()
+    }
+
+    fun setMediaFilterMinSizeBytes(bytes: Long) {
+        val sanitized = com.example.webview.PageMediaSniffer.sanitizeMediaFilterMinSizeBytes(bytes)
+        _uiState.update { it.copy(mediaFilterMinSizeBytes = sanitized) }
+        persistSettings()
+    }
+
+    fun setMediaFilterMaxQualityP(qualityP: Int) {
+        val sanitized = com.example.webview.PageMediaSniffer.sanitizeMediaFilterMaxQualityP(qualityP)
+        _uiState.update { it.copy(mediaFilterMaxQualityP = sanitized) }
+        persistSettings()
+    }
+
     fun setBackgroundMediaPlaybackEnabled(enabled: Boolean) {
         val pausedBgIds = mutableListOf<String>()
         _uiState.update { state ->
@@ -3170,12 +3193,22 @@ class BrowserViewModel(
         if (shouldProbeStreamQualities) {
             val activeMgr = mgr ?: return
             viewModelScope.launch(Dispatchers.IO) {
-                val options = runCatching {
+                val rawOptions = runCatching {
                     activeMgr.probeStreamQualities(trimmedUrl, userAgent, referer, mimeType = initialMime)
                 }.getOrDefault(emptyList())
                 _uiState.update { state ->
                     val current = state.pendingDownloadRequest
                     if (current?.id == reqId) {
+                        val activeFilter = com.example.webview.MediaFilterConfig(
+                            enabled = state.mediaFilterEnabled,
+                            minDurationSeconds = state.mediaFilterMinDurationSec,
+                            minSizeBytes = state.mediaFilterMinSizeBytes,
+                            maxQualityHeight = state.mediaFilterMaxQualityP
+                        )
+                        val options = com.example.webview.PageMediaSniffer.filterStreamQualityOptions(
+                            rawOptions,
+                            activeFilter
+                        )
                         val defaultAudioId = current.selectedAudioOptionId
                             ?: options.firstOrNull { !it.isAudioOnly }?.let { opt ->
                                 opt.selectedAudioOption?.id
@@ -3187,7 +3220,7 @@ class BrowserViewModel(
                                     ?: opt.audioOptions.firstOrNull { it.isDefault }?.id
                                     ?: opt.audioOptions.firstOrNull()?.id
                             }
-                        val probedDuration = options.firstOrNull { it.durationSeconds > 0.0 }?.durationSeconds ?: 0.0
+                        val probedDuration = (options.ifEmpty { rawOptions }).firstOrNull { it.durationSeconds > 0.0 }?.durationSeconds ?: 0.0
                         state.copy(
                             pendingDownloadRequest = current.copy(
                                 streamQualityOptions = options,
@@ -6288,6 +6321,10 @@ class BrowserViewModel(
                 pageMediaSniffingEnabled = false,
                 detectHlsStreamsEnabled = true,
                 detectAudioMediaEnabled = true,
+                mediaFilterEnabled = false,
+                mediaFilterMinDurationSec = com.example.webview.PageMediaSniffer.DEFAULT_MEDIA_FILTER_MIN_DURATION_SEC,
+                mediaFilterMinSizeBytes = com.example.webview.PageMediaSniffer.DEFAULT_MEDIA_FILTER_MIN_SIZE_BYTES,
+                mediaFilterMaxQualityP = com.example.webview.PageMediaSniffer.DEFAULT_MEDIA_FILTER_MAX_QUALITY_P,
                 backgroundMediaPlaybackEnabled = true,
                 mediaGrabberWishlist = emptyList(),
                 mediaGrabberBlacklist = emptyList(),

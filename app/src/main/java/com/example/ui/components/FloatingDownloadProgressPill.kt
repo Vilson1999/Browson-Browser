@@ -162,12 +162,13 @@ fun FloatingDownloadProgressPill(
 
             val pillShape = RoundedCornerShape(20.dp)
             val pillBaseColor = appTheme.surfaceVariant.copy(alpha = 0.97f)
+            val useCleanPill = appTheme.allowBlur || appTheme.hasExplicitUiGradient
             Surface(
                 shape = pillShape,
                 color = if (appTheme.allowBlur) Color.Transparent else pillBaseColor,
-                border = BorderStroke(1.dp, appTheme.cardBorder),
-                tonalElevation = if (appTheme.allowBlur) 0.dp else 3.dp,
-                shadowElevation = 6.dp,
+                border = if (useCleanPill) null else BorderStroke(1.dp, appTheme.cardBorder),
+                tonalElevation = if (useCleanPill) 0.dp else 3.dp,
+                shadowElevation = if (useCleanPill) 0.dp else 6.dp,
                 modifier = Modifier
                     .widthIn(max = 420.dp)
                     .fillMaxWidth()
@@ -208,7 +209,7 @@ fun FloatingDownloadProgressPill(
                             .matchParentSize()
                             .clip(pillShape)
                             .browsonBackdropBlur(enabled = true, radius = 14.dp)
-                            .background(pillBaseColor.frostedSurface(enabled = true, alphaFactor = 0.82f))
+                            .background(pillBaseColor.frostedSurface(enabled = true, alphaFactor = 0.52f))
                     )
                 }
                 Row(

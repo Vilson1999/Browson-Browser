@@ -162,11 +162,11 @@ internal fun BrowserSecurityBlockedOverlay(
             when {
                 detail.startsWith("page-text:") -> {
                     val term = detail.removePrefix("page-text:")
-                    "$blockedHostLabel contains explicit adult text or content (\"$term\"). Proceed only if you intend to view mature material."
+                    "$blockedHostLabel contains explicit adult text or content (\"$term\")."
                 }
                 detail.startsWith("age-gate:") -> {
                     val term = detail.removePrefix("age-gate:")
-                    "$blockedHostLabel shows an adult age warning with explicit content (\"$term\"). Proceed only if you intend to view mature material."
+                    "$blockedHostLabel shows an adult age warning with explicit content (\"$term\")."
                 }
                 detail == "meta-rating" || detail == "meta-rta" -> {
                     "$blockedHostLabel declares itself as adult or 18+ rated content."
@@ -266,49 +266,78 @@ internal fun BrowserSecurityBlockedOverlay(
                     textAlign = TextAlign.Center
                 )
                 Spacer(modifier = Modifier.height(22.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    BouncyButton(
-                        onClick = onCloseTab,
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = warningAccent,
-                            contentColor = Color.White
-                        ),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("security_close_tab_btn")
+                if (isAdultBlocked) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            text = stringResource(R.string.privacy_warning_close),
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 14.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        BouncyButton(
+                            onClick = onCloseTab,
+                            shape = RoundedCornerShape(999.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = warningAccent,
+                                contentColor = Color.White
+                            ),
+                            contentPadding = PaddingValues(horizontal = 32.dp, vertical = 12.dp),
+                            modifier = Modifier
+                                .widthIn(min = 148.dp)
+                                .heightIn(min = 48.dp)
+                                .testTag("security_close_tab_btn")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.privacy_warning_close),
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 14.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
-                    BouncyOutlinedButton(
-                        onClick = onProceedAnyway,
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.2.dp, appTheme.cardBorder),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("security_proceed_anyway_btn")
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Text(
-                            text = stringResource(R.string.privacy_warning_open_anyway),
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 13.sp,
-                            color = appTheme.onSurface,
-                            maxLines = 2,
-                            textAlign = TextAlign.Center
-                        )
+                        BouncyButton(
+                            onClick = onCloseTab,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = warningAccent,
+                                contentColor = Color.White
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("security_close_tab_btn")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.privacy_warning_close),
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 14.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        BouncyOutlinedButton(
+                            onClick = onProceedAnyway,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.2.dp, appTheme.cardBorder),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("security_proceed_anyway_btn")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.privacy_warning_open_anyway),
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 13.sp,
+                                color = appTheme.onSurface,
+                                maxLines = 2,
+                                textAlign = TextAlign.Center
+                            )
+                        }
                     }
                 }
             }

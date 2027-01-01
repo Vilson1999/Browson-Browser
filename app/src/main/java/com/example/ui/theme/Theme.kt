@@ -114,17 +114,17 @@ data class AppThemeColors(
             Brush.linearGradient(it)
         }
 
-    fun uiGradientFrostedBarBrush(enabled: Boolean, alphaFactor: Float = 0.80f): Brush? =
+    fun uiGradientFrostedBarBrush(enabled: Boolean, alphaFactor: Float = 0.50f): Brush? =
         explicitUiGradientColors?.takeIf { it.size >= 2 }?.let { cols ->
             Brush.horizontalGradient(cols.map { it.frostedSurface(enabled, alphaFactor) })
         }
 
-    fun uiGradientFrostedMenuBrush(enabled: Boolean, alphaFactor: Float = 0.86f): Brush? =
+    fun uiGradientFrostedMenuBrush(enabled: Boolean, alphaFactor: Float = 0.58f): Brush? =
         explicitUiGradientColors?.takeIf { it.size >= 2 }?.let { cols ->
             Brush.linearGradient(cols.map { it.frostedSurface(enabled, alphaFactor) })
         }
 
-    fun uiGradientFrostedVerticalBrush(enabled: Boolean, alphaFactor: Float = 0.86f): Brush? =
+    fun uiGradientFrostedVerticalBrush(enabled: Boolean, alphaFactor: Float = 0.58f): Brush? =
         explicitUiGradientColors?.takeIf { it.size >= 2 }?.let { cols ->
             Brush.verticalGradient(cols.map { it.frostedSurface(enabled, alphaFactor) })
         }
@@ -900,6 +900,6 @@ fun Modifier.browsonBackdropBlur(
  */
 fun Color.frostedSurface(
     enabled: Boolean,
-    alphaFactor: Float = 0.80f
+    alphaFactor: Float = 0.50f
 ): Color = if (enabled) this.copy(alpha = (this.alpha * alphaFactor).coerceIn(0f, 1f)) else this
 

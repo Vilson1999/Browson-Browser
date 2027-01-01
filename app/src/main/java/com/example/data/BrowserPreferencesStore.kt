@@ -114,6 +114,10 @@ object BrowserPreferencesStore {
     private const val KEY_PAGE_MEDIA_SNIFFING_ENABLED = "page_media_sniffing_enabled"
     private const val KEY_DETECT_HLS_STREAMS_ENABLED = "detect_hls_streams_enabled"
     private const val KEY_DETECT_AUDIO_MEDIA_ENABLED = "detect_audio_media_enabled"
+    private const val KEY_MEDIA_FILTER_ENABLED = "media_filter_enabled"
+    private const val KEY_MEDIA_FILTER_MIN_DURATION_SEC = "media_filter_min_duration_sec"
+    private const val KEY_MEDIA_FILTER_MIN_SIZE_BYTES = "media_filter_min_size_bytes"
+    private const val KEY_MEDIA_FILTER_MAX_QUALITY_P = "media_filter_max_quality_p"
     private const val KEY_BACKGROUND_MEDIA_PLAYBACK_ENABLED = "background_media_playback_enabled"
     private const val KEY_MEDIA_GRABBER_WISHLIST = "media_grabber_wishlist"
     private const val KEY_MEDIA_GRABBER_BLACKLIST = "media_grabber_blacklist"
@@ -442,6 +446,20 @@ object BrowserPreferencesStore {
                 KEY_DETECT_AUDIO_MEDIA_ENABLED,
                 current.detectAudioMediaEnabled
             ),
+            mediaFilterEnabled = safeBoolean(
+                p,
+                KEY_MEDIA_FILTER_ENABLED,
+                current.mediaFilterEnabled
+            ),
+            mediaFilterMinDurationSec = com.example.webview.PageMediaSniffer.sanitizeMediaFilterMinDurationSec(
+                safeInt(p, KEY_MEDIA_FILTER_MIN_DURATION_SEC, current.mediaFilterMinDurationSec)
+            ),
+            mediaFilterMinSizeBytes = com.example.webview.PageMediaSniffer.sanitizeMediaFilterMinSizeBytes(
+                safeLong(p, KEY_MEDIA_FILTER_MIN_SIZE_BYTES, current.mediaFilterMinSizeBytes)
+            ),
+            mediaFilterMaxQualityP = com.example.webview.PageMediaSniffer.sanitizeMediaFilterMaxQualityP(
+                safeInt(p, KEY_MEDIA_FILTER_MAX_QUALITY_P, current.mediaFilterMaxQualityP)
+            ),
             backgroundMediaPlaybackEnabled = safeBoolean(
                 p,
                 KEY_BACKGROUND_MEDIA_PLAYBACK_ENABLED,
@@ -664,6 +682,19 @@ object BrowserPreferencesStore {
             putBoolean(KEY_PAGE_MEDIA_SNIFFING_ENABLED, state.pageMediaSniffingEnabled)
             putBoolean(KEY_DETECT_HLS_STREAMS_ENABLED, state.detectHlsStreamsEnabled)
             putBoolean(KEY_DETECT_AUDIO_MEDIA_ENABLED, state.detectAudioMediaEnabled)
+            putBoolean(KEY_MEDIA_FILTER_ENABLED, state.mediaFilterEnabled)
+            putInt(
+                KEY_MEDIA_FILTER_MIN_DURATION_SEC,
+                com.example.webview.PageMediaSniffer.sanitizeMediaFilterMinDurationSec(state.mediaFilterMinDurationSec)
+            )
+            putLong(
+                KEY_MEDIA_FILTER_MIN_SIZE_BYTES,
+                com.example.webview.PageMediaSniffer.sanitizeMediaFilterMinSizeBytes(state.mediaFilterMinSizeBytes)
+            )
+            putInt(
+                KEY_MEDIA_FILTER_MAX_QUALITY_P,
+                com.example.webview.PageMediaSniffer.sanitizeMediaFilterMaxQualityP(state.mediaFilterMaxQualityP)
+            )
             putBoolean(KEY_BACKGROUND_MEDIA_PLAYBACK_ENABLED, state.backgroundMediaPlaybackEnabled)
             putString(KEY_MEDIA_GRABBER_WISHLIST, encodeStringList(state.mediaGrabberWishlist))
             putString(KEY_MEDIA_GRABBER_BLACKLIST, encodeStringList(state.mediaGrabberBlacklist))

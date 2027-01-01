@@ -956,7 +956,11 @@ class MainActivity : FragmentActivity() {
                     val sharedBottomBarBgTarget = when {
                         uiState.showTabsSheet -> appTheme.toolbarBg
                         !uiState.isViewingWeb && hasActiveHomeWallpaper && activeHomeWallpaperColorArgb != null ->
-                            Color(activeHomeWallpaperColorArgb).copy(alpha = 0.10f)
+                            if (effectiveFloatingToolbar && !uiState.blurUiEnabled) {
+                                appTheme.toolbarBg
+                            } else {
+                                Color(activeHomeWallpaperColorArgb).copy(alpha = 0.10f)
+                            }
                         bottomSiteBarColorArgb != null -> Color(bottomSiteBarColorArgb)
                         else -> appTheme.toolbarBg
                     }
@@ -1235,6 +1239,12 @@ class MainActivity : FragmentActivity() {
                                         pageMediaSniffingEnabled = uiState.pageMediaSniffingEnabled,
                                         detectHlsStreamsEnabled = uiState.detectHlsStreamsEnabled,
                                         detectAudioMediaEnabled = uiState.detectAudioMediaEnabled,
+                                        mediaFilterConfig = com.example.webview.MediaFilterConfig(
+                                            enabled = uiState.mediaFilterEnabled,
+                                            minDurationSeconds = uiState.mediaFilterMinDurationSec,
+                                            minSizeBytes = uiState.mediaFilterMinSizeBytes,
+                                            maxQualityHeight = uiState.mediaFilterMaxQualityP
+                                        ),
                                         mediaGrabberWishlist = uiState.mediaGrabberWishlist,
                                         mediaGrabberBlacklist = uiState.mediaGrabberBlacklist,
                                         onAddMediaGrabberWishlistSite = { site ->

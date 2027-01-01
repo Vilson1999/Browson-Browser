@@ -78,6 +78,10 @@ data class BackupPayload(
     val homeRecentOrder: List<String> = emptyList(),
     val mediaGrabberWishlist: List<String> = emptyList(),
     val mediaGrabberBlacklist: List<String> = emptyList(),
+    val mediaFilterEnabled: Boolean = false,
+    val mediaFilterMinDurationSec: Int = com.example.webview.PageMediaSniffer.DEFAULT_MEDIA_FILTER_MIN_DURATION_SEC,
+    val mediaFilterMinSizeBytes: Long = com.example.webview.PageMediaSniffer.DEFAULT_MEDIA_FILTER_MIN_SIZE_BYTES,
+    val mediaFilterMaxQualityP: Int = com.example.webview.PageMediaSniffer.DEFAULT_MEDIA_FILTER_MAX_QUALITY_P,
     val antiTrackingStrictEnabled: Boolean = false
 )
 
@@ -404,6 +408,19 @@ object BackupRestoreManager {
             put("clearUnnecessaryCacheOnExit", uiState.clearUnnecessaryCacheOnExit)
             put("mediaGrabberWishlist", JSONArray(uiState.mediaGrabberWishlist))
             put("mediaGrabberBlacklist", JSONArray(uiState.mediaGrabberBlacklist))
+            put("mediaFilterEnabled", uiState.mediaFilterEnabled)
+            put(
+                "mediaFilterMinDurationSec",
+                com.example.webview.PageMediaSniffer.sanitizeMediaFilterMinDurationSec(uiState.mediaFilterMinDurationSec)
+            )
+            put(
+                "mediaFilterMinSizeBytes",
+                com.example.webview.PageMediaSniffer.sanitizeMediaFilterMinSizeBytes(uiState.mediaFilterMinSizeBytes)
+            )
+            put(
+                "mediaFilterMaxQualityP",
+                com.example.webview.PageMediaSniffer.sanitizeMediaFilterMaxQualityP(uiState.mediaFilterMaxQualityP)
+            )
         })
 
         return root.toString(2)
@@ -635,7 +652,26 @@ object BackupRestoreManager {
                 .distinct(),
             mediaGrabberBlacklist = decodePlainStringList(s.optJSONArray("mediaGrabberBlacklist"))
                 .mapNotNull { com.example.webview.PageMediaSniffer.normalizeSiteDomain(it).takeIf(String::isNotBlank) }
-                .distinct()
+                .distinct(),
+            mediaFilterEnabled = s.optBoolean("mediaFilterEnabled", false),
+            mediaFilterMinDurationSec = com.example.webview.PageMediaSniffer.sanitizeMediaFilterMinDurationSec(
+                s.optInt(
+                    "mediaFilterMinDurationSec",
+                    com.example.webview.PageMediaSniffer.DEFAULT_MEDIA_FILTER_MIN_DURATION_SEC
+                )
+            ),
+            mediaFilterMinSizeBytes = com.example.webview.PageMediaSniffer.sanitizeMediaFilterMinSizeBytes(
+                s.optLong(
+                    "mediaFilterMinSizeBytes",
+                    com.example.webview.PageMediaSniffer.DEFAULT_MEDIA_FILTER_MIN_SIZE_BYTES
+                )
+            ),
+            mediaFilterMaxQualityP = com.example.webview.PageMediaSniffer.sanitizeMediaFilterMaxQualityP(
+                s.optInt(
+                    "mediaFilterMaxQualityP",
+                    com.example.webview.PageMediaSniffer.DEFAULT_MEDIA_FILTER_MAX_QUALITY_P
+                )
+            )
         )
     }
 

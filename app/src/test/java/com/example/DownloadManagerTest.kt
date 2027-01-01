@@ -1527,5 +1527,103 @@ class DownloadManagerTest {
         )
         assertEquals("close", h1FreshReq.header("Connection"))
     }
+
+    @Test
+    fun `deriveSecFetchSite distinguishes same-origin, same-site subdomains, cross-site, and none`() {
+        val compat = com.example.downloads.DownloadHttpCompat
+        assertEquals("none", compat.deriveSecFetchSite("https://cdn.example.com/v.mp4", null))
+        assertEquals("none", compat.deriveSecFetchSite("https://cdn.example.com/v.mp4", ""))
+        assertEquals("same-origin", compat.deriveSecFetchSite("https://site.example/dl/1", "https://site.example/watch/1"))
+        assertEquals("same-site", compat.deriveSecFetchSite("https://dl1.stream-site.com/file.mp4", "https://stream-site.com/watch/1"))
+        assertEquals("same-site", compat.deriveSecFetchSite("https://edge.video.co.uk/file.mp4", "https://www.video.co.uk/ep/2"))
+        assertEquals("cross-site", compat.deriveSecFetchSite("https://other.co.uk/file.mp4", "https://www.video.co.uk/ep/2"))
+        assertEquals("cross-site", compat.deriveSecFetchSite("https://cdn.other.net/file.mp4", "https://stream-site.com/watch/1"))
+        assertEquals("cross-site", compat.deriveSecFetchSite("http://127.0.0.1:8080/a", "http://127.0.0.2:8080/b"))
+    }
+
+    @Test
+    fun `video fetch fallback profile emits media Sec-Fetch headers and same-site Sec-Fetch-Site`() {
+        val url = "https://dl.stream-site.com/video/ep1.mp4"
+        val referer = "https://stream-site.com/watch/ep1"
+        val order = BrowserDownloadManager.buildDownloadHeaderFallbackOrder(referer = referer, hasCookies = true)
+        val videoProfile = order.firstOrNull { it.useVideoFetchHeaders && it.includeReferer }
+        assertNotNull("Expected video fetch fallback profile", videoProfile)
+        assertTrue(
+            "Expected HTTP/1.1 video fetch fallback",
+            order.any { it.useVideoFetchHeaders && it.forceHttp1 }
+        )
+        val req = BrowserDownloadManager.buildDownloadHttpRequest(
+            url = url,
+            userAgent = "Mozilla/5.0 (Linux; Android 15) Chrome/131.0.0.0 Mobile Safari/537.36",
+            referer = referer,
+            cookies = "tok=abc",
+            headerProfile = videoProfile!!
+        )
+        assertEquals("video", req.header("Sec-Fetch-Dest"))
+        assertEquals("no-cors", req.header("Sec-Fetch-Mode"))
+        assertEquals("same-site", req.header("Sec-Fetch-Site"))
+        assertTrue(req.header("Accept").orEmpty().contains("video/"))
+        assertEquals(null, req.header("Origin"))
+    }
+
+    @Test
+    fun `probeContentLength does not follow 403 or 502 HEAD with a second Range request`() = runBlocking {
+        for (status in listOf("403 Forbidden", "429 Too Many Requests", "502 Bad Gateway")) {
+            val hitCount = java.util.concurrent.atomic.AtomicInteger(0)
+            val server = ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"))
+            val port = server.localPort
+            val running = java.util.concurrent.atomic.AtomicBoolean(true)
+            val thread = thread(isDaemon = true) {
+                while (running.get()) {
+                    val sock = try {
+                        server.accept()
+                    } catch (_: Exception) {
+                        break
+                    }
+                    sock.use { s ->
+                        val r = s.getInputStream().bufferedReader(Charsets.US_ASCII)
+                        r.readLine() ?: return@use
+                        while (true) {
+                            val line = r.readLine() ?: break
+                            if (line.isEmpty()) break
+                        }
+                        hitCount.incrementAndGet()
+                        val out = s.getOutputStream()
+                        out.write("HTTP/1.1 $status\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray(Charsets.US_ASCII))
+                        out.flush()
+                    }
+                }
+            }
+            val manager = BrowserDownloadManager(context, repository)
+            try {
+                val (len, cd) = manager.probeContentLength(
+                    url = "http://127.0.0.1:$port/direct.mp4",
+                    userAgent = "TestUA",
+                    referer = "https://stream-site.com/watch"
+                )
+                assertEquals(-1L, len)
+                assertEquals(null, cd)
+                assertEquals("HEAD $status must not trigger a second Range GET", 1, hitCount.get())
+            } finally {
+                running.set(false)
+                manager.release()
+                runCatching { server.close() }
+                runCatching { thread.join(1000L) }
+            }
+        }
+    }
+
+    @Test
+    fun `http1FreshClientFor uses isolated HTTP 1_1 pool`() {
+        val base = okhttp3.OkHttpClient.Builder().build()
+        val pooledH1 = com.example.downloads.DownloadHttpCompat.http1ClientFor(base)
+        val freshH1 = com.example.downloads.DownloadHttpCompat.http1FreshClientFor(base)
+        assertEquals(listOf(okhttp3.Protocol.HTTP_1_1), pooledH1.protocols)
+        assertEquals(listOf(okhttp3.Protocol.HTTP_1_1), freshH1.protocols)
+        assertTrue(pooledH1.connectionPool !== base.connectionPool)
+        assertTrue(freshH1.connectionPool !== pooledH1.connectionPool)
+        assertTrue(freshH1.connectionPool !== base.connectionPool)
+    }
 }
+
 

@@ -113,14 +113,20 @@ fun BottomToolbar(
     SideEffect {
         lastForceSolidThemeBar.value = forceSolidThemeBar
     }
-    // Animate the full resolved color (including 0.10f alpha for wallpaper tint) so switching
-    // Home -> Web transitions smoothly without ever flashing the wallpaper color at full opacity.
+    val isFloating = isFloatingOverride ?: appTheme.usesFloatingToolbar
+    val forceOpaqueFloating = isFloating && !appTheme.allowBlur
+    // Animate the full resolved color so switching Home -> Web transitions smoothly.
+    // When floating toolbar has Blur UI off, keep it completely opaque with no transparency.
     val targetSolidBarBg = overrideBarBgColor ?: when {
         forceSolidThemeBar -> appTheme.toolbarBg
-        hasWallpaperTint -> wallpaperTintColorArgb?.let { Color(it).copy(alpha = 0.10f) } ?: appTheme.toolbarBg
+        hasWallpaperTint -> if (forceOpaqueFloating) {
+            appTheme.toolbarBg
+        } else {
+            wallpaperTintColorArgb?.let { Color(it).copy(alpha = 0.10f) } ?: appTheme.toolbarBg
+        }
         else -> siteBarColorArgb?.let { Color(it) } ?: appTheme.toolbarBg
     }
-    val solidBarBg = if (overrideBarBgColor != null) {
+    val rawSolidBarBg = if (overrideBarBgColor != null) {
         overrideBarBgColor
     } else {
         rememberThemeAwareColor(
@@ -130,6 +136,7 @@ fun BottomToolbar(
             snapImmediately = forceSolidJustToggled
         )
     }
+    val solidBarBg = if (forceOpaqueFloating) rawSolidBarBg.copy(alpha = 1f) else rawSolidBarBg
     val animatedFloatingBackdrop = rememberThemeAwareColor(
         targetValue = floatingBackdropColor ?: Color.Transparent,
         animationSpec = colorAnimSpec,
@@ -168,7 +175,6 @@ fun BottomToolbar(
         }
     }
 
-    val isFloating = isFloatingOverride ?: appTheme.usesFloatingToolbar
     val isNarrow = appTheme.usesNarrowBars
     val geometrySpec = appTheme.motionSpec<androidx.compose.ui.unit.Dp>(
         baseMs = 260,
@@ -267,7 +273,7 @@ fun BottomToolbar(
 
         val effectiveBorderColor = rememberThemeAwareColor(
             targetValue = when {
-                !hasSiteBarColor -> if (appTheme.allowTransparency) {
+                !hasSiteBarColor -> if (appTheme.allowTransparency && !forceOpaqueFloating) {
                     appTheme.toolbarBorder.copy(alpha = if (isFloating) 0.80f else 0.65f)
                 } else {
                     appTheme.toolbarBorder
@@ -305,7 +311,7 @@ fun BottomToolbar(
                         .clipToBounds()
                 ) {
                     val frostedBarBrush = if (useGradientBackdrop) {
-                        appTheme.uiGradientFrostedBarBrush(enabled = appTheme.allowBlur, alphaFactor = 0.80f)
+                        appTheme.uiGradientFrostedBarBrush(enabled = appTheme.allowBlur, alphaFactor = 0.50f)
                     } else {
                         null
                     }
@@ -317,7 +323,7 @@ fun BottomToolbar(
                                 if (frostedBarBrush != null) {
                                     Modifier.background(frostedBarBrush)
                                 } else {
-                                    Modifier.background(backdropColor.frostedSurface(enabled = appTheme.allowBlur, alphaFactor = 0.80f))
+                                    Modifier.background(backdropColor.frostedSurface(enabled = appTheme.allowBlur, alphaFactor = 0.50f))
                                 }
                             )
                     )
@@ -332,7 +338,7 @@ fun BottomToolbar(
                     else -> Color.Transparent
                 },
                 border = BorderStroke(animatedBorderWidth.coerceAtLeast(0.dp), effectiveBorderColor),
-                tonalElevation = if (isFloating && !hasSiteBarColor && !hasWallpaperTint && !appTheme.isAmoled && appTheme.allowTransparency) 2.dp else 0.dp,
+                tonalElevation = if (isFloating && !hasSiteBarColor && !hasWallpaperTint && !appTheme.isAmoled && appTheme.allowTransparency && appTheme.allowBlur) 2.dp else 0.dp,
                 shadowElevation = animatedShadowElevation.coerceAtLeast(0.dp),
                 modifier = Modifier
                     .fillMaxWidth()

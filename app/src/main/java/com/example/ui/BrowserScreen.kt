@@ -196,6 +196,7 @@ fun BrowserScreen(
     pageMediaSniffingEnabled: Boolean = false,
     detectHlsStreamsEnabled: Boolean = true,
     detectAudioMediaEnabled: Boolean = true,
+    mediaFilterConfig: com.example.webview.MediaFilterConfig = com.example.webview.MediaFilterConfig(),
     mediaGrabberWishlist: List<String> = emptyList(),
     mediaGrabberBlacklist: List<String> = emptyList(),
     onAddMediaGrabberWishlistSite: (String) -> Result<String> = { Result.success(it) },
@@ -386,6 +387,7 @@ fun BrowserScreen(
     val latestPageMediaSniffingEnabled by rememberUpdatedState(pageMediaSniffingEnabled)
     val latestDetectHlsStreamsEnabled by rememberUpdatedState(detectHlsStreamsEnabled)
     val latestDetectAudioMediaEnabled by rememberUpdatedState(detectAudioMediaEnabled)
+    val latestMediaFilterConfig by rememberUpdatedState(mediaFilterConfig)
     val latestMediaGrabberWishlist by rememberUpdatedState(mediaGrabberWishlist)
     val latestMediaGrabberBlacklist by rememberUpdatedState(mediaGrabberBlacklist)
     val latestOnAdBlocked by rememberUpdatedState(onAdBlocked)
@@ -668,7 +670,11 @@ fun BrowserScreen(
                     }
                 if (domItems.isNotEmpty()) {
                     val merged = pool.sniffedMediaByTab.compute(tabKeySnapshot) { _, existing ->
-                        PageMediaSniffer.mergeMediaLists(existing.orEmpty(), domItems)
+                        PageMediaSniffer.mergeMediaLists(
+                            existing.orEmpty(),
+                            domItems,
+                            minVisibleSizeBytes = PageMediaSniffer.minVisibleBytesForFilter(latestMediaFilterConfig)
+                        )
                     }.orEmpty()
                     val currentTabKey = latestActiveTabId.ifBlank { "default-single-tab" }
                     if (tabKeySnapshot == currentTabKey) {
@@ -1034,6 +1040,7 @@ fun BrowserScreen(
         pageMediaSniffingEnabled = pageMediaSniffingEnabled,
         detectHlsStreamsEnabled = detectHlsStreamsEnabled,
         detectAudioMediaEnabled = detectAudioMediaEnabled,
+        mediaFilterConfig = mediaFilterConfig,
         mediaGrabberWishlist = mediaGrabberWishlist,
         mediaGrabberBlacklist = mediaGrabberBlacklist,
         saveLoginDetailsEnabled = saveLoginDetailsEnabled,
@@ -2724,7 +2731,7 @@ fun BrowserScreen(
             ) {
                 if (appTheme.allowBlur) {
                     val frostedStatusBrush = if (useStatusGradient) {
-                        appTheme.uiGradientFrostedBarBrush(enabled = true, alphaFactor = 0.80f)
+                        appTheme.uiGradientFrostedBarBrush(enabled = true, alphaFactor = 0.50f)
                     } else {
                         null
                     }
@@ -2736,7 +2743,7 @@ fun BrowserScreen(
                                 if (frostedStatusBrush != null) {
                                     Modifier.background(frostedStatusBrush)
                                 } else {
-                                    Modifier.background(statusBarSpacerBg.frostedSurface(enabled = true, alphaFactor = 0.80f))
+                                    Modifier.background(statusBarSpacerBg.frostedSurface(enabled = true, alphaFactor = 0.50f))
                                 }
                             )
                     )
@@ -4069,6 +4076,12 @@ fun BrowserScreen(
                             current.url == enriched.url -> {
                                 val useEnrichedManifest = enriched.hasManifestMetadata
                                 current.copy(
+                                    title = PageMediaSniffer.pickBestMediaTitle(
+                                        existing = current.title,
+                                        candidate = enriched.title,
+                                        mediaUrl = current.url,
+                                        pageUrl = current.refererUrl ?: currentDisplayUrl
+                                    ).ifBlank { current.title },
                                     kind = enriched.kind,
                                     isLiveStream = enriched.isLiveStream,
                                     isDrmProtected = current.isDrmProtected || enriched.isDrmProtected,
@@ -4131,13 +4144,19 @@ fun BrowserScreen(
                             current.url in remainingLoading -> current.copy(isMetadataLoading = true)
                             else -> current
                         }
-                    }.filterNot { PageMediaSniffer.isBelowMinVisibleSize(it) }
+                    }.filterNot {
+                        PageMediaSniffer.isBelowMinVisibleSize(
+                            it,
+                            PageMediaSniffer.minVisibleBytesForFilter(latestMediaFilterConfig)
+                        )
+                    }
                 }
             }
         }
         PageMediaSheet(
             host = mediaHost,
             items = if (currentIsBlacklisted) emptyList() else pageMediaSheetItems,
+            mediaFilterConfig = mediaFilterConfig,
             isWishlisted = currentIsWishlisted,
             isBlacklisted = currentIsBlacklisted,
             onToggleWishlist = if (mediaHost.isNotBlank()) {
@@ -4182,7 +4201,11 @@ fun BrowserScreen(
             },
             onDownloadItem = { item ->
                 val isStreamHint = item.isLiveStream || item.kind == SniffedMediaKind.STREAM
-                val preferredTitle = item.title.takeIf { it.isNotBlank() } ?: pageTitle
+                val preferredTitle = PageMediaSniffer.resolveBestMediaTitle(
+                    item = item,
+                    pageTitle = pageTitle,
+                    pageUrl = currentDisplayUrl
+                )
                 val scannedThumb = item.thumbnailUrl?.takeIf {
                     it.startsWith("http://", true) || it.startsWith("https://", true)
                 }

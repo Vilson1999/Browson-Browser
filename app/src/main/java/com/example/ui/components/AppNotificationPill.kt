@@ -95,16 +95,17 @@ fun GlobalStatusNotificationPill(
             val scale = data.sizeScale.coerceIn(1f, 1.5f)
             val pillShape = RoundedCornerShape(999.dp)
             val pillBaseColor = appTheme.surfaceVariant.copy(alpha = 0.96f)
+            val useCleanPill = appTheme.allowBlur || appTheme.hasExplicitUiGradient
             Surface(
                 color = if (appTheme.allowBlur) Color.Transparent else pillBaseColor,
                 shape = pillShape,
-                border = BorderStroke(
+                border = if (useCleanPill) null else BorderStroke(
                     1.dp,
                     if (data.isError) MaterialTheme.colorScheme.error.copy(alpha = 0.5f)
                     else appTheme.cardBorder
                 ),
-                tonalElevation = if (appTheme.allowBlur) 0.dp else 2.dp,
-                shadowElevation = 4.dp,
+                tonalElevation = if (useCleanPill) 0.dp else 2.dp,
+                shadowElevation = if (useCleanPill) 0.dp else 4.dp,
                 modifier = Modifier
                     .wrapContentWidth()
                     .heightIn(min = (30f * scale).dp)
@@ -117,7 +118,7 @@ fun GlobalStatusNotificationPill(
                             .matchParentSize()
                             .clip(pillShape)
                             .browsonBackdropBlur(enabled = true, radius = 14.dp)
-                            .background(pillBaseColor.frostedSurface(enabled = true, alphaFactor = 0.82f))
+                            .background(pillBaseColor.frostedSurface(enabled = true, alphaFactor = 0.52f))
                     )
                 }
                 Row(

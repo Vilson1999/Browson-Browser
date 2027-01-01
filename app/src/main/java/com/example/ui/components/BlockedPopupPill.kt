@@ -181,9 +181,9 @@ fun BlockedPopupPill(
                     .testTag("blocked_popup_pill"),
                 shape = RoundedCornerShape(24.dp),
                 color = if (appTheme.allowBlur) Color.Transparent else appTheme.cardBg,
-                tonalElevation = if (appTheme.allowBlur) 0.dp else 6.dp,
-                shadowElevation = 10.dp,
-                border = BorderStroke(1.dp, appTheme.cardBorder)
+                tonalElevation = if (appTheme.allowBlur || appTheme.hasExplicitUiGradient) 0.dp else 6.dp,
+                shadowElevation = if (appTheme.allowBlur || appTheme.hasExplicitUiGradient) 0.dp else 10.dp,
+                border = if (appTheme.allowBlur || appTheme.hasExplicitUiGradient) null else BorderStroke(1.dp, appTheme.cardBorder)
             ) {
                 Box(modifier = Modifier.fillMaxWidth()) {
                 if (appTheme.allowBlur) {
@@ -192,7 +192,7 @@ fun BlockedPopupPill(
                             .matchParentSize()
                             .clip(RoundedCornerShape(24.dp))
                             .browsonBackdropBlur(enabled = true, radius = 14.dp)
-                            .background(appTheme.cardBg.frostedSurface(enabled = true, alphaFactor = 0.82f))
+                            .background(appTheme.cardBg.frostedSurface(enabled = true, alphaFactor = 0.52f))
                     )
                 }
                 Row(
