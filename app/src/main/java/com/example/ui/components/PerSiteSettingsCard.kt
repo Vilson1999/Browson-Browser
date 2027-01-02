@@ -29,7 +29,12 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Cookie
+import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material.icons.filled.ZoomOut
 import androidx.compose.material3.FilterChip
@@ -77,7 +82,10 @@ fun PerSiteSettingsStorageCard(
     onUpdateSiteRule: (String, (SiteRule) -> SiteRule) -> Unit,
     onResetSiteRule: (String) -> Unit,
     onClearSiteDataForDomain: (String) -> Unit,
-    onClearAllSiteData: () -> Unit
+    onClearAllSiteData: () -> Unit,
+    onClearCookiesForDomain: (String) -> Unit = onClearSiteDataForDomain,
+    onClearStorageForDomain: (String) -> Unit = onClearSiteDataForDomain,
+    onResetSitePermissionsForDomain: (String) -> Unit = onResetSiteRule
 ) {
     val appTheme = LocalAppTheme.current
     var searchQuery by remember { mutableStateOf("") }
@@ -101,7 +109,13 @@ fun PerSiteSettingsStorageCard(
                 SiteSettingsFilter.PERMISSIONS -> rule != null && (
                     rule.cameraAllowed != null ||
                         rule.micAllowed != null ||
-                        rule.locationAllowed != null
+                        rule.locationAllowed != null ||
+                        rule.cookiesAllowed != null ||
+                        rule.thirdPartyCookiesAllowed != null ||
+                        rule.popupsAllowed != null ||
+                        rule.autoplayAllowed != null ||
+                        rule.protectedMediaAllowed != null ||
+                        rule.allowHttpFallback != null
                     )
             }
             matchesQuery && matchesFilter
@@ -408,6 +422,113 @@ fun PerSiteSettingsStorageCard(
                                                     onUpdateSiteRule(domain) { it.copy(locationAllowed = next) }
                                                 }
                                             )
+                                            SitePermissionCycleChip(
+                                                icon = Icons.Filled.Cookie,
+                                                label = "Cookies",
+                                                state = rule?.cookiesAllowed,
+                                                defaultLabel = "Default",
+                                                testTag = "site_settings_cookies_$domain",
+                                                onCycle = { next ->
+                                                    onUpdateSiteRule(domain) { it.copy(cookiesAllowed = next) }
+                                                }
+                                            )
+                                            SitePermissionCycleChip(
+                                                icon = Icons.Filled.Cookie,
+                                                label = "3P Cookies",
+                                                state = rule?.thirdPartyCookiesAllowed,
+                                                defaultLabel = "Default",
+                                                testTag = "site_settings_3p_cookies_$domain",
+                                                onCycle = { next ->
+                                                    onUpdateSiteRule(domain) { it.copy(thirdPartyCookiesAllowed = next) }
+                                                }
+                                            )
+                                            SitePermissionCycleChip(
+                                                icon = Icons.Filled.OpenInNew,
+                                                label = "Pop-ups",
+                                                state = rule?.popupsAllowed,
+                                                defaultLabel = "Default",
+                                                testTag = "site_settings_popups_$domain",
+                                                onCycle = { next ->
+                                                    onUpdateSiteRule(domain) { it.copy(popupsAllowed = next) }
+                                                }
+                                            )
+                                            SitePermissionCycleChip(
+                                                icon = Icons.Filled.PlayArrow,
+                                                label = "Autoplay",
+                                                state = rule?.autoplayAllowed,
+                                                defaultLabel = "Default",
+                                                testTag = "site_settings_autoplay_$domain",
+                                                onCycle = { next ->
+                                                    onUpdateSiteRule(domain) { it.copy(autoplayAllowed = next) }
+                                                }
+                                            )
+                                            SitePermissionCycleChip(
+                                                icon = Icons.Filled.Videocam,
+                                                label = "Protected Media",
+                                                state = rule?.protectedMediaAllowed,
+                                                defaultLabel = "Default",
+                                                testTag = "site_settings_protected_media_$domain",
+                                                onCycle = { next ->
+                                                    onUpdateSiteRule(domain) { it.copy(protectedMediaAllowed = next) }
+                                                }
+                                            )
+                                            SitePermissionCycleChip(
+                                                icon = Icons.Filled.LockOpen,
+                                                label = "HTTP Fallback",
+                                                state = rule?.allowHttpFallback,
+                                                defaultLabel = "Auto",
+                                                testTag = "site_settings_http_fallback_$domain",
+                                                onCycle = { next ->
+                                                    onUpdateSiteRule(domain) { it.copy(allowHttpFallback = next) }
+                                                }
+                                            )
+                                        }
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            BouncyOutlinedButton(
+                                                onClick = {
+                                                    onClearCookiesForDomain(domain)
+                                                    AppNotificationBus.show("Cleared cookies for $domain")
+                                                },
+                                                shape = RoundedCornerShape(10.dp),
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("site_settings_clear_cookies_$domain")
+                                            ) {
+                                                Icon(Icons.Filled.Cookie, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                                Text("Cookies", fontSize = 11.sp)
+                                            }
+                                            BouncyOutlinedButton(
+                                                onClick = {
+                                                    onClearStorageForDomain(domain)
+                                                    AppNotificationBus.show("Cleared storage for $domain")
+                                                },
+                                                shape = RoundedCornerShape(10.dp),
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("site_settings_clear_storage_$domain")
+                                            ) {
+                                                Icon(Icons.Filled.Storage, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                                Text("Storage", fontSize = 11.sp)
+                                            }
+                                            BouncyOutlinedButton(
+                                                onClick = {
+                                                    onResetSitePermissionsForDomain(domain)
+                                                    AppNotificationBus.show("Reset permissions for $domain")
+                                                },
+                                                shape = RoundedCornerShape(10.dp),
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("site_settings_reset_perms_$domain")
+                                            ) {
+                                                Icon(Icons.Filled.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                                Text("Reset Perms", fontSize = 11.sp)
+                                            }
                                         }
 
                                         if (hiddenCount > 0) {
@@ -527,12 +648,13 @@ private fun SitePermissionCycleChip(
     label: String,
     state: Boolean?,
     testTag: String,
-    onCycle: (Boolean?) -> Unit
+    onCycle: (Boolean?) -> Unit,
+    defaultLabel: String = "Ask"
 ) {
     val statusLabel = when (state) {
         true -> "Allow"
         false -> "Block"
-        null -> "Ask"
+        null -> defaultLabel
     }
     val chipBounce = rememberBouncyClickAnimation(pressedScale = 0.91f)
     FilterChip(
@@ -563,6 +685,12 @@ private fun buildRuleSummaryBadges(rule: SiteRule?): List<String> {
         rule.cameraAllowed?.let { add("Camera: ${if (it) "Allow" else "Block"}") }
         rule.micAllowed?.let { add("Mic: ${if (it) "Allow" else "Block"}") }
         rule.locationAllowed?.let { add("Location: ${if (it) "Allow" else "Block"}") }
+        rule.cookiesAllowed?.let { add("Cookies: ${if (it) "Allow" else "Block"}") }
+        rule.thirdPartyCookiesAllowed?.let { add("3P Cookies: ${if (it) "Allow" else "Block"}") }
+        rule.popupsAllowed?.let { add("Pop-ups: ${if (it) "Allow" else "Block"}") }
+        rule.autoplayAllowed?.let { add("Autoplay: ${if (it) "Allow" else "Block"}") }
+        rule.protectedMediaAllowed?.let { add("DRM: ${if (it) "Allow" else "Block"}") }
+        rule.allowHttpFallback?.let { add("HTTP: ${if (it) "Allow" else "Strict HTTPS"}") }
         rule.adBlockEnabled?.let { add(if (it) "Shields On" else "Shields Off") }
         rule.javaScriptEnabled?.let { add(if (it) "JS On" else "JS Off") }
         rule.desktopMode?.let { add(if (it) "Desktop" else "Mobile") }

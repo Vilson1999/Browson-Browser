@@ -45,6 +45,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -79,7 +80,10 @@ import com.example.ui.components.BouncyIconButton
 import com.example.ui.components.BrowsonDropdownMenu
 import com.example.ui.components.bouncyClickable
 import com.example.ui.theme.LocalAppTheme
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import com.example.webview.SiteThemeColorExtractor
+import com.example.webview.SystemWebViewEngine
 
 internal fun resolvePillAddressBarBackdropColor(
     pageBgColorArgb: Int?,
@@ -331,10 +335,18 @@ internal fun BrowserHeaderBar(
                     )
                 }
 
-                val isHttps = currentDisplayUrl.startsWith("https://")
+                val isHttps = currentDisplayUrl.startsWith("https://", ignoreCase = true)
+                val isPlainHttp = currentDisplayUrl.startsWith("http://", ignoreCase = true)
+                val isFallbackHttp = isPlainHttp && SystemWebViewEngine.isHttpFallbackHost(currentDisplayUrl)
+                val shieldDescription = when {
+                    isFallbackHttp -> "Switched to HTTP — site does not support HTTPS"
+                    isPlainHttp -> "Unencrypted HTTP connection"
+                    else -> "Site Security, AdBlocker & DNS"
+                }
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .size(32.dp)
                         .clip(CircleShape)
                         .background(
@@ -346,11 +358,12 @@ internal fun BrowserHeaderBar(
                             }
                         )
                         .clickable { onShowProtectionDialog() }
+                        .semantics { contentDescription = shieldDescription }
                         .testTag("webview_protection_shield")
                 ) {
                     Icon(
                         imageVector = if (isHttps) Icons.Filled.Lock else Icons.Filled.LockOpen,
-                        contentDescription = "Site Security, AdBlocker & DNS",
+                        contentDescription = null,
                         tint = when {
                             hasSiteBarColor && isHttps -> barPrimaryContentColor
                             hasSiteBarColor -> if (isLightSiteBar) Color(0xFFB45309) else Color(0xFFFDE68A)
@@ -359,6 +372,37 @@ internal fun BrowserHeaderBar(
                         },
                         modifier = Modifier.size(16.dp)
                     )
+                }
+
+                if (isPlainHttp && !isEditingUrl) {
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = if (appTheme.isDark) Color(0xFF78350F).copy(alpha = 0.85f) else Color(0xFFFEF3C7),
+                        border = BorderStroke(
+                            0.5.dp,
+                            if (appTheme.isDark) Color(0xFFF59E0B).copy(alpha = 0.6f) else Color(0xFFD97706).copy(alpha = 0.45f)
+                        ),
+                        modifier = Modifier
+                            .clickable { onShowProtectionDialog() }
+                            .semantics {
+                                contentDescription = if (isFallbackHttp) {
+                                    "Switched to HTTP fallback"
+                                } else {
+                                    "Not secure HTTP connection"
+                                }
+                            }
+                            .testTag("address_bar_http_warning_badge")
+                    ) {
+                        Text(
+                            text = if (isFallbackHttp) "HTTP*" else "HTTP",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (appTheme.isDark) Color(0xFFFDE68A) else Color(0xFF92400E),
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                            maxLines = 1
+                        )
+                    }
                 }
 
                 Spacer(modifier = Modifier.width(8.dp))

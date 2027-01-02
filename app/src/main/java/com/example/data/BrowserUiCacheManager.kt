@@ -347,6 +347,7 @@ object BrowserUiCacheManager {
         }
     }
 
+    @Suppress("DEPRECATION")
     fun trimFaviconMemoryCache(level: Int) {
         if (level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE ||
             level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||

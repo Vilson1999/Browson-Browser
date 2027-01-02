@@ -122,9 +122,11 @@ class DashToMp4Downloader(
         preferredAudioTrackId: String? = null,
         audioOnly: Boolean = false,
         onThrottleBytes: (suspend (Int) -> Unit)? = null,
+        onPhaseChanged: suspend (DownloadPhase, Float?) -> Unit = { _, _ -> },
         onProgress: suspend (downloadedBytes: Long, estimatedTotalBytes: Long) -> Unit
     ): HlsToMp4Downloader.ConversionResult = withContext(Dispatchers.IO) {
         if (!workDir.exists()) workDir.mkdirs()
+        onPhaseChanged(DownloadPhase.PREPARING, null)
 
         val (effectiveUrl, bodyText) = if (!initialManifestBody.isNullOrBlank()) {
             mpdUrl to initialManifestBody
@@ -171,6 +173,17 @@ class DashToMp4Downloader(
         }
 
         val safeAudio = bestAudio?.takeUnless { it.isDrmProtected }
+
+        if (bestVideo != null && isWebmTrack(bestVideo.mimeType, bestVideo.codecs)) {
+            throw HlsConversionException(
+                "Unsupported video codec (${bestVideo.codecs ?: bestVideo.mimeType}) cannot be muxed into a valid MP4"
+            )
+        }
+        if (safeAudio != null && isWebmTrack(safeAudio.mimeType, safeAudio.codecs)) {
+            throw HlsConversionException(
+                "Unsupported audio codec (${safeAudio.codecs ?: safeAudio.mimeType}) cannot be muxed into a valid MP4"
+            )
+        }
 
         suspend fun resolveSidxIfNeeded(track: DashRepresentationTrack?): DashRepresentationTrack? {
             if (track == null) return null
@@ -333,9 +346,15 @@ class DashToMp4Downloader(
             }
             val initCacheFile = File(workDir, "${prefix}_init.bin")
             runCatching { initCacheFile.delete() }
-            return HlsTrackRun(file = runFile, isFmp4 = !trackIsWebm, audioOnly = markAudioOnly)
+            return HlsTrackRun(
+                file = runFile,
+                isFmp4 = !trackIsWebm,
+                audioOnly = markAudioOnly,
+                language = track.language
+            )
         }
 
+        onPhaseChanged(DownloadPhase.DOWNLOADING, 0f)
         val (videoRuns, audioRuns) = coroutineScope {
             val videoDeferred = resolvedVideo?.let { videoTrack ->
                 async(Dispatchers.IO) { listOf(downloadTrackFile("dash_video", videoTrack, markAudioOnly = false)) }
@@ -352,6 +371,7 @@ class DashToMp4Downloader(
         val finalDownloaded = downloadedBytes.get().coerceAtLeast(1L)
         val estimatedMuxTotal = (finalDownloaded * 1.03).toLong().coerceAtLeast(finalDownloaded + 1L)
         onProgress(finalDownloaded, estimatedMuxTotal)
+        onPhaseChanged(DownloadPhase.REMUXING, 0f)
 
         val lastMuxProgressMs = AtomicLong(0L)
         muxerEngine.muxRunsToMp4(
@@ -365,7 +385,10 @@ class DashToMp4Downloader(
                     val clamped = muxFraction.coerceIn(0f, 1f)
                     val shown = finalDownloaded + ((estimatedMuxTotal - finalDownloaded) * clamped).toLong()
                     kotlinx.coroutines.runBlocking {
-                        runCatching { onProgress(shown, estimatedMuxTotal) }
+                        runCatching {
+                            onPhaseChanged(DownloadPhase.REMUXING, clamped)
+                            onProgress(shown, estimatedMuxTotal)
+                        }
                     }
                 }
             }

@@ -83,6 +83,10 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -120,6 +124,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.example.R
 import com.example.downloads.BrowserDownloadManager
+import com.example.downloads.DownloadErrorClassifier
+import com.example.downloads.DownloadPhase
+import com.example.downloads.DownloadPhaseState
 import com.example.model.DownloadKind
 import com.example.model.DownloadCategory
 import com.example.model.DownloadItem
@@ -170,7 +177,9 @@ fun DownloadScreen(
     onToggleDownloadWaitForWifi: (String, Boolean) -> Unit = { _, _ -> },
     onWaitForWifiAll: (Boolean) -> Unit = {},
     onDownloadSpeedLimitChange: (Int) -> Unit = {},
-    onFileSpeedLimitChange: (String, Int) -> Unit = { _, _ -> }
+    onFileSpeedLimitChange: (String, Int) -> Unit = { _, _ -> },
+    swipeGesturesEnabled: Boolean = true,
+    downloadPhases: Map<String, DownloadPhaseState> = emptyMap()
 ) {
     val context = LocalContext.current
     var showOverflowMenu by remember { mutableStateOf(false) }
@@ -836,57 +845,74 @@ fun DownloadScreen(
                     }
                     val isWaitForWifi = item.id in waitForWifiDownloadIds ||
                         item.errorReason == BrowserDownloadManager.WAIT_FOR_WIFI_REASON
-                    DownloadItemCard(
-                        item = item,
-                        isSelected = isSelected,
-                        isSelectionMode = isSelectionMode,
-                        isTurtleMode = isTurtleEnabled,
-                        isWaitForWifi = isWaitForWifi,
-                        isLiveRecording = item.id in liveRecordingIds,
-                        onStopAndSaveLive = { onStopAndSaveLive(item.id) },
-                        speedLimitLabel = effectiveSpeedLimitLabel,
-                        onSelectToggle = {
-                            selectedIds = if (item.id in selectedIds) selectedIds - item.id else selectedIds + item.id
-                        },
-                        onTogglePause = { onPauseOrResume(item.id) },
-                        onToggleTurtleMode = { onToggleDownloadTurtleMode(item.id, !isTurtleEnabled) },
-                        onToggleWaitForWifi = { onToggleDownloadWaitForWifi(item.id, !isWaitForWifi) },
-                        onOpenSpeedLimit = { speedLimitTargetItem = item },
-                        onStartNow = { onStartNow(item.id) },
-                        onMoveToTop = { onMoveToTop(item.id) },
-                        onRetry = { onRetryDownload(item.id) },
-                        onOpenFile = {
-                            if (!BrowserDownloadManager.openDownloadedFile(context, item)) {
-                                AppNotificationBus.show("Unable to open ${item.fileName}", isError = true, sizeScale = 1.3f)
-                            }
-                        },
-                        onCopyLink = {
-                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                            cm?.setPrimaryClip(ClipData.newPlainText("Download URL", item.url))
-                            AppNotificationBus.show(context.getString(R.string.history_link_copied), sizeScale = 1.3f)
-                        },
-                        onShareFile = {
-                            if (!BrowserDownloadManager.shareDownloadedFile(context, item)) {
-                                AppNotificationBus.show("Unable to share ${item.fileName}", isError = true, sizeScale = 1.3f)
-                            }
-                        },
-                        onShareLink = {
-                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                                putExtra(Intent.EXTRA_SUBJECT, item.fileName)
-                                putExtra(Intent.EXTRA_TEXT, item.url)
-                                type = "text/plain"
-                            }
-                            runCatching {
-                                context.startActivity(Intent.createChooser(sendIntent, "Share download link"))
-                            }.onFailure {
-                                AppNotificationBus.show("Unable to share link", isError = true, sizeScale = 1.3f)
-                            }
-                        },
-                        onRefreshLink = { refreshLinkTarget = item },
-                        onVerifyChecksum = { checksumTarget = item },
-                        onClear = { scheduleUndo(PendingDownloadUndo.RemoveSelected(setOf(item.id))) },
-                        onDelete = { scheduleUndo(PendingDownloadUndo.DeleteOne(item.id)) }
-                    )
+                    val cardContent: @Composable () -> Unit = {
+                        DownloadItemCard(
+                            item = item,
+                            isSelected = isSelected,
+                            isSelectionMode = isSelectionMode,
+                            isTurtleMode = isTurtleEnabled,
+                            isWaitForWifi = isWaitForWifi,
+                            isLiveRecording = item.id in liveRecordingIds,
+                            phaseState = downloadPhases[item.id],
+                            onStopAndSaveLive = { onStopAndSaveLive(item.id) },
+                            speedLimitLabel = effectiveSpeedLimitLabel,
+                            onSelectToggle = {
+                                selectedIds = if (item.id in selectedIds) selectedIds - item.id else selectedIds + item.id
+                            },
+                            onTogglePause = { onPauseOrResume(item.id) },
+                            onToggleTurtleMode = { onToggleDownloadTurtleMode(item.id, !isTurtleEnabled) },
+                            onToggleWaitForWifi = { onToggleDownloadWaitForWifi(item.id, !isWaitForWifi) },
+                            onOpenSpeedLimit = { speedLimitTargetItem = item },
+                            onStartNow = { onStartNow(item.id) },
+                            onMoveToTop = { onMoveToTop(item.id) },
+                            onRetry = { onRetryDownload(item.id) },
+                            onOpenFile = {
+                                if (!BrowserDownloadManager.openDownloadedFile(context, item)) {
+                                    AppNotificationBus.show("Unable to open ${item.fileName}", isError = true, sizeScale = 1.3f)
+                                }
+                            },
+                            onCopyLink = {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                cm?.setPrimaryClip(ClipData.newPlainText("Download URL", item.url))
+                                AppNotificationBus.show(context.getString(R.string.history_link_copied), sizeScale = 1.3f)
+                            },
+                            onShareFile = {
+                                if (!BrowserDownloadManager.shareDownloadedFile(context, item)) {
+                                    AppNotificationBus.show("Unable to share ${item.fileName}", isError = true, sizeScale = 1.3f)
+                                }
+                            },
+                            onShareLink = {
+                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                    putExtra(Intent.EXTRA_SUBJECT, item.fileName)
+                                    putExtra(Intent.EXTRA_TEXT, item.url)
+                                    type = "text/plain"
+                                }
+                                runCatching {
+                                    context.startActivity(Intent.createChooser(sendIntent, "Share download link"))
+                                }.onFailure {
+                                    AppNotificationBus.show("Unable to share link", isError = true, sizeScale = 1.3f)
+                                }
+                            },
+                            onRefreshLink = { refreshLinkTarget = item },
+                            onVerifyChecksum = { checksumTarget = item },
+                            onClear = { scheduleUndo(PendingDownloadUndo.RemoveSelected(setOf(item.id))) },
+                            onDelete = { scheduleUndo(PendingDownloadUndo.DeleteOne(item.id)) }
+                        )
+                    }
+                    if (swipeGesturesEnabled && !isSelectionMode) {
+                        SwipeableDownloadItemWrapper(
+                            itemId = item.id,
+                            onSwipeRightToLeftDelete = {
+                                scheduleUndo(PendingDownloadUndo.DeleteOne(item.id))
+                            },
+                            onSwipeLeftToRightClear = {
+                                scheduleUndo(PendingDownloadUndo.RemoveSelected(setOf(item.id)))
+                            },
+                            content = cardContent
+                        )
+                    } else {
+                        cardContent()
+                    }
                 }
 
                 val useSectionedList = sortOrder == DownloadSortOrder.NEWEST || sortOrder == DownloadSortOrder.ACTIVE_FIRST
@@ -1153,6 +1179,98 @@ private fun ExtensionPill(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SwipeableDownloadItemWrapper(
+    itemId: String,
+    onSwipeRightToLeftDelete: () -> Unit,
+    onSwipeLeftToRightClear: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    val currentOnDelete by rememberUpdatedState(onSwipeRightToLeftDelete)
+    val currentOnClear by rememberUpdatedState(onSwipeLeftToRightClear)
+    val dismissState = rememberSwipeToDismissBoxState(
+        confirmValueChange = { targetValue ->
+            when (targetValue) {
+                SwipeToDismissBoxValue.EndToStart -> {
+                    currentOnDelete()
+                    false
+                }
+                SwipeToDismissBoxValue.StartToEnd -> {
+                    currentOnClear()
+                    false
+                }
+                SwipeToDismissBoxValue.Settled -> false
+            }
+        }
+    )
+    SwipeToDismissBox(
+        state = dismissState,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("download_swipe_box_$itemId"),
+        enableDismissFromStartToEnd = true,
+        enableDismissFromEndToStart = true,
+        backgroundContent = {
+            val isDark = LocalAppTheme.current.isDark
+            val direction = dismissState.dismissDirection
+            val isDelete = direction == SwipeToDismissBoxValue.EndToStart
+            val isClear = direction == SwipeToDismissBoxValue.StartToEnd
+            val bgColor = when {
+                isDelete -> MaterialTheme.colorScheme.errorContainer
+                isClear -> if (isDark) Color(0xFF78350F) else Color(0xFFFEF3C7)
+                else -> Color.Transparent
+            }
+            val fgColor = when {
+                isDelete -> MaterialTheme.colorScheme.onErrorContainer
+                isClear -> if (isDark) Color(0xFFFDE68A) else Color(0xFF92400E)
+                else -> Color.Transparent
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(bgColor)
+                    .padding(horizontal = 20.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = if (isClear) Arrangement.Start else Arrangement.End
+            ) {
+                if (isClear) {
+                    Icon(
+                        imageVector = Icons.Filled.RemoveCircleOutline,
+                        contentDescription = "Clear from list",
+                        tint = fgColor,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Clear",
+                        color = fgColor,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp
+                    )
+                } else if (isDelete) {
+                    Text(
+                        text = "Delete file",
+                        color = fgColor,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Icon(
+                        imageVector = Icons.Filled.Delete,
+                        contentDescription = "Delete download file",
+                        tint = fgColor,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+        }
+    ) {
+        content()
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DownloadItemCard(
@@ -1162,6 +1280,7 @@ private fun DownloadItemCard(
     isTurtleMode: Boolean = false,
     isWaitForWifi: Boolean = false,
     isLiveRecording: Boolean = false,
+    phaseState: DownloadPhaseState? = null,
     onStopAndSaveLive: () -> Unit = {},
     speedLimitLabel: String = "Unlimited",
     onSelectToggle: () -> Unit = {},
@@ -1332,7 +1451,7 @@ private fun DownloadItemCard(
                                 }
                             }
                         }
-                        if (isActive && itemRemainingSec > 0L) {
+                        if (isActive && itemRemainingSec > 0L && (phaseState == null || phaseState.phase == DownloadPhase.DOWNLOADING)) {
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = formatTime(itemRemainingSec),
@@ -1341,6 +1460,75 @@ private fun DownloadItemCard(
                                 maxLines = 1,
                                 modifier = Modifier.testTag("download_remaining_time_${item.id}")
                             )
+                        }
+                    }
+                    if (isActive && phaseState != null) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        val isPostTransfer = phaseState.phase == DownloadPhase.REMUXING ||
+                            phaseState.phase == DownloadPhase.SAVING ||
+                            phaseState.phase == DownloadPhase.VERIFYING
+                        Surface(
+                            color = if (isPostTransfer) {
+                                MaterialTheme.colorScheme.tertiaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.secondaryContainer
+                            },
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier.testTag("download_phase_badge_${item.id}")
+                        ) {
+                            Text(
+                                text = phaseState.displayLabel(),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isPostTransfer) {
+                                    MaterialTheme.colorScheme.onTertiaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                    if (isFailed) {
+                        val classifiedError = remember(item.id, item.errorReason) {
+                            DownloadErrorClassifier.classifyItem(item)
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = classifiedError.recoveryHint,
+                                fontSize = 10.5.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("download_recovery_hint_${item.id}")
+                            )
+                            if (classifiedError.canRefreshLink) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    shape = RoundedCornerShape(999.dp),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clickable(onClick = onRefreshLink)
+                                        .testTag("download_refresh_link_btn_${item.id}")
+                                ) {
+                                    Text(
+                                        text = "Refresh Link",
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -1609,7 +1797,26 @@ private fun DownloadItemCard(
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp)
                 ) {
-                    if (item.totalBytes > 0L) {
+                    val isPhaseIndeterminate = isActive && phaseState != null &&
+                        phaseState.phase != DownloadPhase.DOWNLOADING &&
+                        phaseState.progressFraction == null
+                    val isRemuxDeterminate = isActive &&
+                        phaseState?.phase == DownloadPhase.REMUXING &&
+                        phaseState.progressFraction != null
+                    if (isPhaseIndeterminate) {
+                        LinearProgressIndicator(
+                            modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(1.5.dp)),
+                            color = MaterialTheme.colorScheme.tertiary,
+                            trackColor = MaterialTheme.colorScheme.surfaceVariant
+                        )
+                    } else if (isRemuxDeterminate) {
+                        LinearProgressIndicator(
+                            progress = { phaseState!!.progressFraction!!.coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(1.5.dp)),
+                            color = MaterialTheme.colorScheme.tertiary,
+                            trackColor = MaterialTheme.colorScheme.surfaceVariant
+                        )
+                    } else if (item.totalBytes > 0L) {
                         LinearProgressIndicator(
                             progress = { progress },
                             modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(1.5.dp)),

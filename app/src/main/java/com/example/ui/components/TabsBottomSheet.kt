@@ -66,10 +66,12 @@ import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -160,6 +162,7 @@ fun TabsBottomSheet(
     showTabPreviews: Boolean = true,
     closedTabs: List<ClosedTabEntry> = emptyList(),
     onReopenClosedTab: (String) -> Unit = {},
+    onRemoveClosedTab: (String) -> Unit = {},
     onClearClosedTabs: () -> Unit = {},
     onAssignTabGroup: (tabId: String, groupName: String?, groupColorHex: Long?) -> Unit = { _, _, _ -> },
     onReorderTab: (fromTabId: String, toTabId: String) -> Unit = { _, _ -> },
@@ -985,6 +988,7 @@ fun TabsBottomSheet(
                     ) {
                         Box(
                             modifier = Modifier
+                                .minimumInteractiveComponentSize()
                                 .size(36.dp)
                                 .clip(CircleShape)
                                 .background(if (!isIncognitoMode) pillActiveBg else Color.Transparent)
@@ -1004,6 +1008,7 @@ fun TabsBottomSheet(
                         Spacer(modifier = Modifier.width(2.dp))
                         Box(
                             modifier = Modifier
+                                .minimumInteractiveComponentSize()
                                 .size(36.dp)
                                 .clip(CircleShape)
                                 .background(if (isIncognitoMode) pillActiveBg else Color.Transparent)
@@ -1024,6 +1029,7 @@ fun TabsBottomSheet(
 
                     Box(
                         modifier = Modifier
+                            .minimumInteractiveComponentSize()
                             .size(46.dp)
                             .clip(CircleShape)
                             .background(appTheme.primary)
@@ -1050,6 +1056,7 @@ fun TabsBottomSheet(
                     ) {
                         Box(
                             modifier = Modifier
+                                .minimumInteractiveComponentSize()
                                 .size(36.dp)
                                 .clip(CircleShape)
                                 .background(if (showClosedTabsList) pillActiveBg else Color.Transparent)
@@ -1072,6 +1079,7 @@ fun TabsBottomSheet(
                         Box {
                             Box(
                                 modifier = Modifier
+                                    .minimumInteractiveComponentSize()
                                     .size(36.dp)
                                     .clip(CircleShape)
                                     .background(if (showTabMenu) pillActiveBg else Color.Transparent)
@@ -1166,118 +1174,18 @@ fun TabsBottomSheet(
             }
         }
 
-        // All closed tabs overlay list (sorted recently closed at top)
-        AnimatedVisibility(
+        ClosedTabsListPanel(
             visible = showClosedTabsList,
-            enter = appTheme.panelEnterTransition(160),
-            exit = appTheme.panelExitTransition(120),
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(horizontal = 14.dp)
-                .padding(top = 12.dp, bottom = 64.dp)
-        ) {
-            val closedTabsShape = RoundedCornerShape(16.dp)
-            val closedTabsBrush = appTheme.uiGradientMenuBrush
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = ((maxHeight - 88.dp) * 0.7f).coerceAtLeast(154.dp))
-                    .then(if (closedTabsBrush != null) Modifier.clip(closedTabsShape).background(closedTabsBrush) else Modifier)
-                    .testTag("closed_tabs_list_panel"),
-                shape = closedTabsShape,
-                color = if (closedTabsBrush != null) Color.Transparent else panelBgColor,
-                border = if (closedTabsBrush != null || appTheme.allowBlur) null else BorderStroke(1.dp, panelBorderColor),
-                tonalElevation = 0.dp,
-                shadowElevation = 0.dp
-            ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.History,
-                                contentDescription = null,
-                                tint = appTheme.primary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = "Recently Closed (${sortedClosedTabs.size})",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = appTheme.onSurface
-                            )
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (sortedClosedTabs.isNotEmpty()) {
-                                BouncyTextButton(
-                                    onClick = { onClearClosedTabs() },
-                                    modifier = Modifier.testTag("closed_tabs_clear_btn")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.DeleteSweep,
-                                        contentDescription = "Clear Closed Tabs",
-                                        tint = appTheme.onSurfaceVariant,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Clear", fontSize = 12.sp, color = appTheme.onSurfaceVariant)
-                                }
-                            }
-                            BouncyIconButton(
-                                onClick = { showClosedTabsList = false },
-                                modifier = Modifier.size(36.dp).testTag("closed_tabs_close_btn")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Close,
-                                    contentDescription = "Close List",
-                                    tint = appTheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    if (sortedClosedTabs.isEmpty()) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 24.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "No recently closed tabs",
-                                fontSize = 13.sp,
-                                color = appTheme.onSurfaceVariant
-                            )
-                        }
-                    } else {
-                        LazyColumn(
-                            modifier = Modifier.fillMaxWidth().testTag("closed_tabs_list"),
-                            contentPadding = PaddingValues(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            items(sortedClosedTabs, key = { "${it.tab.id}_${it.closedAtMillis}" }) { entry ->
-                                ClosedTabRowItem(
-                                    entry = entry,
-                                    onClick = {
-                                        showClosedTabsList = false
-                                        onReopenClosedTab(entry.tab.id)
-                                    }
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
+            sortedClosedTabs = sortedClosedTabs,
+            maxHeight = maxHeight,
+            panelBgColor = panelBgColor,
+            panelBorderColor = panelBorderColor,
+            onClearClosedTabs = onClearClosedTabs,
+            onReopenClosedTab = onReopenClosedTab,
+            onRemoveClosedTab = onRemoveClosedTab,
+            onClosePanel = { showClosedTabsList = false },
+            modifier = Modifier.align(Alignment.BottomCenter)
+        )
 
         renamingFolder?.let { targetFolder ->
             var draftGroupName by remember(targetFolder.groupName) { mutableStateOf(targetFolder.groupName) }
@@ -1758,100 +1666,7 @@ private fun FolderMiniTabSlot(
     }
 }
 
-@Composable
-private fun ClosedTabRowItem(
-    entry: ClosedTabEntry,
-    onClick: () -> Unit
-) {
-    val appTheme = LocalAppTheme.current
-    val tab = entry.tab
-    val domain = extractDomain(tab.url).ifBlank { tab.url }
-    val titleText = if (tab.isHome || tab.url.isBlank()) "New Tab" else tab.title.ifBlank { domain }
-    val elapsedSec = ((System.currentTimeMillis() - entry.closedAtMillis) / 1000L).coerceAtLeast(0L)
-    val timeLabel = when {
-        elapsedSec < 5L -> "Just now"
-        elapsedSec < 60L -> "${elapsedSec}s ago"
-        elapsedSec < 3600L -> "${elapsedSec / 60L}m ago"
-        else -> "${elapsedSec / 3600L}h ago"
-    }
 
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
-            .testTag("closed_tab_item_${tab.id}"),
-        shape = RoundedCornerShape(12.dp),
-        color = appTheme.cardBg,
-        border = BorderStroke(1.dp, appTheme.cardBorder),
-        tonalElevation = 0.dp,
-        shadowElevation = 0.dp
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(appTheme.surfaceVariant),
-                contentAlignment = Alignment.Center
-            ) {
-                if (tab.isHome || tab.url.isBlank()) {
-                    Icon(
-                        imageVector = Icons.Filled.Home,
-                        contentDescription = stringResource(R.string.home_label),
-                        tint = appTheme.primary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                } else {
-                    FaviconImage(
-                        url = faviconForUrl(tab.url),
-                        contentDescription = null,
-                        fallbackText = titleText,
-                        fallbackColor = appTheme.primary.copy(alpha = 0.14f),
-                        fallbackContentColor = appTheme.primary,
-                        iconSize = 18.dp,
-                        fallbackCornerRadius = 6.dp
-                    )
-                }
-            }
-
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = titleText,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = appTheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = buildString {
-                        if (domain.isNotBlank()) append("$domain • ")
-                        append(timeLabel)
-                        if (tab.isIncognito) append(" • Incognito")
-                    },
-                    fontSize = 11.sp,
-                    color = appTheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.Undo,
-                contentDescription = "Reopen tab",
-                tint = appTheme.primary,
-                modifier = Modifier.size(18.dp)
-            )
-        }
-    }
-}
 
 @Composable
 private fun TabPosterView(

@@ -124,7 +124,8 @@ sealed class ParsedHlsPlaylist {
 data class HlsTrackRun(
     val file: File,
     val isFmp4: Boolean,
-    val audioOnly: Boolean = false
+    val audioOnly: Boolean = false,
+    val language: String? = null
 )
 
 fun interface HlsMp4MuxerEngine {
@@ -225,6 +226,27 @@ object AndroidMediaMuxerEngine : HlsMp4MuxerEngine {
                     val trackStartPts = mutableMapOf<Int, Long>()
                     var maxBufSize = 1024 * 1024
 
+                    val discoveredMimes = mutableListOf<String>()
+                    for (i in 0 until extractor.trackCount) {
+                        val format = extractor.getTrackFormat(i)
+                        val mime = format.getString(MediaFormat.KEY_MIME)?.lowercase(Locale.US) ?: continue
+                        if (!excludeVideo && !run.audioOnly && mime.startsWith("video/")) {
+                            discoveredMimes += mime
+                        } else if (mime.startsWith("audio/")) {
+                            discoveredMimes += mime
+                        }
+                    }
+                    if (runIdx == 0) {
+                        val preflight = MediaRemuxPreflight.validateExtractorTracksForMp4(
+                            mimeTypes = discoveredMimes,
+                            audioOnly = excludeVideo || run.audioOnly
+                        )
+                        if (preflight.isFailure) {
+                            throw preflight.exceptionOrNull()
+                                ?: HlsConversionException("Unsupported codec for MP4 muxing")
+                        }
+                    }
+
                     for (i in 0 until extractor.trackCount) {
                         val format = extractor.getTrackFormat(i)
                         val mime = format.getString(MediaFormat.KEY_MIME)?.lowercase(Locale.US) ?: continue
@@ -235,6 +257,11 @@ object AndroidMediaMuxerEngine : HlsMp4MuxerEngine {
                         } ?: continue
 
                         if (runIdx == 0) {
+                            if (family == "audio" && !run.language.isNullOrBlank() &&
+                                !format.containsKey(MediaFormat.KEY_LANGUAGE)
+                            ) {
+                                format.setString(MediaFormat.KEY_LANGUAGE, run.language)
+                            }
                             val muxIdx = runCatching { muxer.addTrack(format) }.getOrNull()
                             if (muxIdx != null) {
                                 trackMap[i] = muxIdx
@@ -483,10 +510,32 @@ object AndroidMediaMuxerEngine : HlsMp4MuxerEngine {
                 val ext = MediaExtractor()
                 val added = runCatching {
                     ext.setDataSource(runs[idx].file.absolutePath)
+                    val discoveredMimes = mutableListOf<String>()
+                    for (i in 0 until ext.trackCount) {
+                        val format = ext.getTrackFormat(i)
+                        val mime = format.getString(MediaFormat.KEY_MIME)?.lowercase(Locale.US) ?: continue
+                        if (mime.startsWith(familyPrefix)) discoveredMimes += mime
+                    }
+                    if (discoveredMimes.isNotEmpty()) {
+                        val preflight = MediaRemuxPreflight.validateExtractorTracksForMp4(
+                            mimeTypes = discoveredMimes,
+                            audioOnly = familyPrefix == "audio/"
+                        )
+                        if (preflight.isFailure) {
+                            throw preflight.exceptionOrNull()
+                                ?: HlsConversionException("Unsupported codec for MP4 muxing")
+                        }
+                    }
                     for (i in 0 until ext.trackCount) {
                         val format = ext.getTrackFormat(i)
                         val mime = format.getString(MediaFormat.KEY_MIME)?.lowercase(Locale.US) ?: continue
                         if (mime.startsWith(familyPrefix)) {
+                            val trackLang = runs[idx].language
+                            if (familyPrefix == "audio/" && !trackLang.isNullOrBlank() &&
+                                !format.containsKey(MediaFormat.KEY_LANGUAGE)
+                            ) {
+                                format.setString(MediaFormat.KEY_LANGUAGE, trackLang)
+                            }
                             val trackId = muxer.addTrack(format)
                             ext.selectTrack(i)
                             muxTrack = trackId
@@ -572,8 +621,12 @@ object AndroidMediaMuxerEngine : HlsMp4MuxerEngine {
             }
             val minPts = runMinPtsUs ?: rawPts.also { runMinPtsUs = it }
             val candidate = (rawPts - minPts).coerceAtLeast(0L) + runBaseOffsetUs
-            return if (lastWrittenPtsUs >= 0L && candidate <= lastWrittenPtsUs) {
-                lastWrittenPtsUs + 1L
+            return if (lastWrittenPtsUs >= 0L) {
+                val clampedDelta = TsToMp4Muxer.clampForwardGapUs(
+                    rawDeltaUs = candidate - lastWrittenPtsUs,
+                    fallbackDeltaUs = observedFrameDeltaUs
+                )
+                lastWrittenPtsUs + clampedDelta
             } else {
                 candidate
             }
@@ -865,9 +918,11 @@ class HlsToMp4Downloader(
         shouldStopLive: (() -> Boolean)? = null,
         onLiveRecordingStateChanged: ((Boolean) -> Unit)? = null,
         onThrottleBytes: (suspend (Int) -> Unit)? = null,
+        onPhaseChanged: suspend (DownloadPhase, Float?) -> Unit = { _, _ -> },
         onProgress: suspend (downloadedBytes: Long, estimatedTotalBytes: Long) -> Unit
     ): ConversionResult = withContext(Dispatchers.IO) {
         if (!workDir.exists()) workDir.mkdirs()
+        onPhaseChanged(DownloadPhase.PREPARING, null)
 
         val resolved = resolveMediaPlaylists(
             url = playlistUrl,
@@ -981,6 +1036,7 @@ class HlsToMp4Downloader(
                 )
             }
 
+            onPhaseChanged(DownloadPhase.DOWNLOADING, 0f)
             val segmentFiles = downloadSegmentFiles(
                 trackPrefix = "video",
                 playlist = singlePlaylist,
@@ -1006,6 +1062,7 @@ class HlsToMp4Downloader(
 
             val finalDownloaded = downloadedBytesTotal.get().coerceAtLeast(1L)
             onProgress(finalDownloaded, (finalDownloaded * 1.03).toLong())
+            onPhaseChanged(DownloadPhase.REMUXING, 0f)
 
             val segMuxOk = muxSegmentsWithTsToMp4Muxer(
                 segments = singlePlaylist.segments,
@@ -1013,7 +1070,8 @@ class HlsToMp4Downloader(
                 initCache = initCache,
                 workDir = workDir,
                 outputMp4File = outputPartMp4File,
-                audioOnly = audioOnly
+                audioOnly = audioOnly,
+                preferredAudioLanguage = preferredAudioLanguage
             )
             if (segMuxOk) {
                 segmentFiles.forEach { file -> file?.let { runCatching { it.delete() } } }
@@ -1057,7 +1115,11 @@ class HlsToMp4Downloader(
                         videoRuns = fallbackRuns,
                         audioRuns = emptyList(),
                         outputMp4File = outputPartMp4File,
-                        onProgress = { _ -> }
+                        onProgress = { muxFraction ->
+                            kotlinx.coroutines.runBlocking {
+                                runCatching { onPhaseChanged(DownloadPhase.REMUXING, muxFraction.coerceIn(0f, 1f)) }
+                            }
+                        }
                     )
                 }
                 if (runMuxResult.isSuccess && outputPartMp4File.exists() && outputPartMp4File.length() > 0L) {
@@ -1100,6 +1162,7 @@ class HlsToMp4Downloader(
             )
         }
 
+        onPhaseChanged(DownloadPhase.DOWNLOADING, 0f)
         val videoRuns = if (videoPlaylist != null && videoPlaylist.segments.isNotEmpty()) {
             downloadTrackRuns(
                 trackPrefix = "video",
@@ -1152,12 +1215,22 @@ class HlsToMp4Downloader(
 
         val finalDownloaded = downloadedBytesTotal.get().coerceAtLeast(1L)
         onProgress(finalDownloaded, (finalDownloaded * 1.03).toLong())
+        onPhaseChanged(DownloadPhase.REMUXING, 0f)
 
+        val labeledAudioRuns = if (!preferredAudioLanguage.isNullOrBlank()) {
+            audioRuns.map { if (it.language.isNullOrBlank()) it.copy(language = preferredAudioLanguage) else it }
+        } else {
+            audioRuns
+        }
         muxerEngine.muxRunsToMp4(
             videoRuns = videoRuns,
-            audioRuns = audioRuns,
+            audioRuns = labeledAudioRuns,
             outputMp4File = outputPartMp4File,
-            onProgress = { _ -> }
+            onProgress = { muxFraction ->
+                kotlinx.coroutines.runBlocking {
+                    runCatching { onPhaseChanged(DownloadPhase.REMUXING, muxFraction.coerceIn(0f, 1f)) }
+                }
+            }
         )
 
         val finalSize = outputPartMp4File.length().coerceAtLeast(1L)
@@ -1630,13 +1703,20 @@ class HlsToMp4Downloader(
         initCache: ConcurrentHashMap<String, ByteArray>,
         workDir: File,
         outputMp4File: File,
-        audioOnly: Boolean
+        audioOnly: Boolean,
+        preferredAudioLanguage: String? = null
     ): Boolean {
         val parent = outputMp4File.parentFile
         if (parent != null && !parent.exists()) parent.mkdirs()
         if (outputMp4File.exists()) outputMp4File.delete()
 
-        val muxer = runCatching { TsToMp4Muxer(outputMp4File, audioOnly = audioOnly) }.getOrNull()
+        val muxer = runCatching {
+            TsToMp4Muxer(
+                output = outputMp4File,
+                audioOnly = audioOnly,
+                preferredAudioLanguage = preferredAudioLanguage
+            )
+        }.getOrNull()
             ?: return false
         return try {
             for (idx in segments.indices) {

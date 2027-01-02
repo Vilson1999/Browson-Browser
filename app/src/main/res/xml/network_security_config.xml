@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config xmlns:tools="http://schemas.android.com/tools">
-    <!-- Allow user-initiated http:// pages when HTTPS-Only mode is disabled in browser settings -->
+    <!-- HTTPS-first is enabled by default in Browson. Cleartext remains allowed only for visited sites that fail HTTPS upgrade and fall back to HTTP, or when HTTPS-only is turned off. -->
     <base-config cleartextTrafficPermitted="true" tools:ignore="InsecureBaseConfiguration">
         <trust-anchors>
             <certificates src="system" />

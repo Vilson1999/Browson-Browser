@@ -475,12 +475,12 @@ class DownloadManagerTest {
             assertTrue(firstChunkSentLatch.await(5, java.util.concurrent.TimeUnit.SECONDS))
             withTimeout(5_000L) {
                 repository.allDownloads.first { list ->
-                    list.firstOrNull { it.id == queued.id }?.status == DownloadStatus.RUNNING
+                    val item = list.firstOrNull { it.id == queued.id }
+                    item?.status == DownloadStatus.RUNNING && item.downloadedBytes > 0L
                 }
             }
-            kotlinx.coroutines.delay(350L)
 
-            // Pause immediately while the socket is open and stalled
+            // Pause immediately while the socket is open and stalled after persisted progress
             manager.pauseOrResumeById(queued.id)
 
             val paused = withTimeout(5_000L) {

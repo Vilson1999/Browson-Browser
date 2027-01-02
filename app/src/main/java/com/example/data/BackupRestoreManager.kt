@@ -82,7 +82,8 @@ data class BackupPayload(
     val mediaFilterMinDurationSec: Int = com.example.webview.PageMediaSniffer.DEFAULT_MEDIA_FILTER_MIN_DURATION_SEC,
     val mediaFilterMinSizeBytes: Long = com.example.webview.PageMediaSniffer.DEFAULT_MEDIA_FILTER_MIN_SIZE_BYTES,
     val mediaFilterMaxQualityP: Int = com.example.webview.PageMediaSniffer.DEFAULT_MEDIA_FILTER_MAX_QUALITY_P,
-    val antiTrackingStrictEnabled: Boolean = false
+    val antiTrackingStrictEnabled: Boolean = false,
+    val downloadSwipeGesturesEnabled: Boolean = true
 )
 
 data class BackupRestoreSummary(
@@ -353,6 +354,12 @@ object BackupRestoreManager {
                             put("hiddenSelectors", JSONArray(rule.hiddenSelectors))
                         }
                         rule.webpageThemeOverride?.let { put("webpageThemeOverride", it.name) }
+                        rule.cookiesAllowed?.let { put("cookiesAllowed", it) }
+                        rule.thirdPartyCookiesAllowed?.let { put("thirdPartyCookiesAllowed", it) }
+                        rule.popupsAllowed?.let { put("popupsAllowed", it) }
+                        rule.autoplayAllowed?.let { put("autoplayAllowed", it) }
+                        rule.protectedMediaAllowed?.let { put("protectedMediaAllowed", it) }
+                        rule.allowHttpFallback?.let { put("allowHttpFallback", it) }
                     }
                 )
             }
@@ -383,6 +390,7 @@ object BackupRestoreManager {
             put("hideToolbarOnScroll", uiState.hideToolbarOnScroll)
             put("siteThemeColorBarEnabled", uiState.siteThemeColorBarEnabled)
             put("wifiOnlyDownloads", uiState.wifiOnlyDownloads)
+            put("downloadSwipeGesturesEnabled", uiState.downloadSwipeGesturesEnabled)
             put(
                 "maxConcurrentDownloads",
                 com.example.downloads.BrowserDownloadManager.sanitizeConcurrentDownloadsLimit(uiState.maxConcurrentDownloads)
@@ -563,7 +571,13 @@ object BackupRestoreManager {
                 },
                 webpageThemeOverride = o.optString("webpageThemeOverride", "").takeIf { it.isNotBlank() }?.let { rawOverride ->
                     runCatching { com.example.model.WebpageThemeOverride.valueOf(rawOverride) }.getOrNull()
-                }
+                },
+                cookiesAllowed = if (o.has("cookiesAllowed") && !o.isNull("cookiesAllowed")) o.optBoolean("cookiesAllowed") else null,
+                thirdPartyCookiesAllowed = if (o.has("thirdPartyCookiesAllowed") && !o.isNull("thirdPartyCookiesAllowed")) o.optBoolean("thirdPartyCookiesAllowed") else null,
+                popupsAllowed = if (o.has("popupsAllowed") && !o.isNull("popupsAllowed")) o.optBoolean("popupsAllowed") else null,
+                autoplayAllowed = if (o.has("autoplayAllowed") && !o.isNull("autoplayAllowed")) o.optBoolean("autoplayAllowed") else null,
+                protectedMediaAllowed = if (o.has("protectedMediaAllowed") && !o.isNull("protectedMediaAllowed")) o.optBoolean("protectedMediaAllowed") else null,
+                allowHttpFallback = if (o.has("allowHttpFallback") && !o.isNull("allowHttpFallback")) o.optBoolean("allowHttpFallback") else null
             )
             if (rule.hasAnyOverride()) siteRules.add(rule)
         }
@@ -599,7 +613,7 @@ object BackupRestoreManager {
                 .getOrDefault(DnsProvider.CLOUDFLARE)
                 .let { if (it == DnsProvider.SYSTEM) DnsProvider.CLOUDFLARE else it },
             safeBrowsingEnabled = s.optBoolean("safeBrowsingEnabled", true),
-            httpsOnlyMode = s.optBoolean("httpsOnlyMode", false),
+            httpsOnlyMode = s.optBoolean("httpsOnlyMode", true),
             antiTrackingStrictEnabled = s.optBoolean("antiTrackingStrictEnabled", false),
             forceDarkWeb = s.optBoolean("forceDarkWeb", false),
             textZoomPercent = s.optInt("textZoomPercent", 100).coerceIn(70, 150),
@@ -610,6 +624,7 @@ object BackupRestoreManager {
             hideToolbarOnScroll = s.optBoolean("hideToolbarOnScroll", false),
             siteThemeColorBarEnabled = s.optBoolean("siteThemeColorBarEnabled", true),
             wifiOnlyDownloads = s.optBoolean("wifiOnlyDownloads", false),
+            downloadSwipeGesturesEnabled = s.optBoolean("downloadSwipeGesturesEnabled", true),
             externalAppLinkMode = runCatching {
                 ExternalAppLinkMode.valueOf(s.optString("externalAppLinkMode", ExternalAppLinkMode.ASK.name))
             }.getOrDefault(ExternalAppLinkMode.ASK),

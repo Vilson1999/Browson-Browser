@@ -233,6 +233,7 @@ class BrowserDownloadManager(
     val turtleModeDownloadIdsFlow: kotlinx.coroutines.flow.StateFlow<Set<String>> = _turtleModeDownloadIdsFlow
     private val _liveRecordingIdsFlow = kotlinx.coroutines.flow.MutableStateFlow<Set<String>>(emptySet())
     val liveRecordingIdsFlow: kotlinx.coroutines.flow.StateFlow<Set<String>> = _liveRecordingIdsFlow
+    val phasesFlow: kotlinx.coroutines.flow.StateFlow<Map<String, DownloadPhaseState>> = DownloadPhaseTracker.phases
     private val _turtleExcludedDownloadIdsFlow = kotlinx.coroutines.flow.MutableStateFlow<Set<String>>(emptySet())
     val turtleExcludedDownloadIdsFlow: kotlinx.coroutines.flow.StateFlow<Set<String>> = _turtleExcludedDownloadIdsFlow
     private val _waitForWifiDownloadIdsFlow = kotlinx.coroutines.flow.MutableStateFlow<Set<String>>(emptySet())
@@ -725,6 +726,7 @@ class BrowserDownloadManager(
             cancelProgressNotification(it.id)
         }
         speedTracker.clear()
+        DownloadPhaseTracker.clearAll()
         destinationsById.clear()
         streamSelectionsById.clear()
         streamHintMimesById.clear()
@@ -2495,6 +2497,7 @@ class BrowserDownloadManager(
                     lastModified = respLastMod ?: currentItem.lastModified
                 )
                 debugStage = "upsertRunning"
+                DownloadPhaseTracker.update(currentItem.id, DownloadPhase.DOWNLOADING)
                 if (!runIfHandleActive(handle) {
                         repository.upsert(currentItem)
                         debugStage = "postProgressNotification"
@@ -2527,11 +2530,13 @@ class BrowserDownloadManager(
                                 output.write(buffer, read)
                                 downloaded += read
                                 val now = System.currentTimeMillis()
-                                if (now - lastReportTimeMs >= 350L ||
+                                val isFirstChunk = lastReportedBytes == 0L
+                                if (isFirstChunk ||
+                                    now - lastReportTimeMs >= 350L ||
                                     (downloaded - lastReportedBytes >= 2L * 1024L * 1024L && now - lastReportTimeMs >= 200L)
                                 ) {
                                     val updatedTotal = if (resolvedTotalBytes > 0L) maxOf(resolvedTotalBytes, downloaded) else 0L
-                                    if (now - lastFlushTimeMs >= DIRECT_FLUSH_INTERVAL_MS) {
+                                    if (isFirstChunk || now - lastFlushTimeMs >= DIRECT_FLUSH_INTERVAL_MS) {
                                         output.flush()
                                         lastFlushTimeMs = now
                                     }
@@ -2716,6 +2721,9 @@ class BrowserDownloadManager(
                         }
                     },
                     onThrottleBytes = { bytes -> acquireDownloadBandwidth(initialItem.id, bytes) },
+                    onPhaseChanged = { phase, fraction ->
+                        DownloadPhaseTracker.update(currentItem.id, phase, progressFraction = fraction)
+                    },
                     onProgress = reportProgress
                 )
             } catch (redirect: DashManifestRedirectException) {
@@ -2733,6 +2741,9 @@ class BrowserDownloadManager(
                     preferredAudioTrackId = streamChoice?.selectedAudioOption?.trackId,
                     audioOnly = isAudioOnly,
                     onThrottleBytes = { bytes -> acquireDownloadBandwidth(initialItem.id, bytes) },
+                    onPhaseChanged = { phase, fraction ->
+                        DownloadPhaseTracker.update(currentItem.id, phase, progressFraction = fraction)
+                    },
                     onProgress = reportProgress
                 )
             }
@@ -2760,7 +2771,7 @@ class BrowserDownloadManager(
             destination = destination,
             stageLabel = "dashStart",
             audioOnly = isAudioOnly
-        ) { _, workDir, muxedTempMp4, reportProgress ->
+        ) { currentItem, workDir, muxedTempMp4, reportProgress ->
             dashDownloader.downloadAndConvertToMp4(
                 mpdUrl = mpdUrlOverride,
                 initialManifestBody = initialManifestBody,
@@ -2775,6 +2786,9 @@ class BrowserDownloadManager(
                 preferredAudioTrackId = streamChoice?.selectedAudioOption?.trackId,
                 audioOnly = isAudioOnly,
                 onThrottleBytes = { bytes -> acquireDownloadBandwidth(initialItem.id, bytes) },
+                onPhaseChanged = { phase, fraction ->
+                    DownloadPhaseTracker.update(currentItem.id, phase, progressFraction = fraction)
+                },
                 onProgress = reportProgress
             )
         }
@@ -3013,6 +3027,13 @@ class BrowserDownloadManager(
                 errorReason = null
             )
             debugStage = stageLabel
+            DownloadPhaseTracker.update(currentItem.id, DownloadPhase.PREPARING)
+            if (initialItem.totalBytes > 0L &&
+                !StorageSpaceGuard.hasEnoughSpace(downloadsDir, initialItem.totalBytes)
+            ) {
+                markFailedIfActive(handle, currentItem, 0L, "Not enough storage space")
+                return
+            }
             if (!runIfHandleActive(handle) {
                     repository.upsert(currentItem)
                     postProgressNotification(currentItem)
@@ -3024,6 +3045,13 @@ class BrowserDownloadManager(
             val reportProgress: suspend (Long, Long) -> Unit = { downloadedBytes, estimatedTotalBytes ->
                 val now = System.currentTimeMillis()
                 val speed = computeSpeed(currentItem.id, downloadedBytes, now)
+                val existingPhase = DownloadPhaseTracker.get(currentItem.id)?.phase
+                if (existingPhase == null || existingPhase == DownloadPhase.PREPARING || existingPhase == DownloadPhase.DOWNLOADING) {
+                    val frac = if (estimatedTotalBytes > 0L) {
+                        (downloadedBytes.toFloat() / estimatedTotalBytes.toFloat()).coerceIn(0f, 1f)
+                    } else null
+                    DownloadPhaseTracker.update(currentItem.id, DownloadPhase.DOWNLOADING, progressFraction = frac)
+                }
                 val wrote = runIfHandleActive(handle) {
                     repository.updateProgress(
                         id = currentItem.id,
@@ -3058,8 +3086,26 @@ class BrowserDownloadManager(
             val result = converter(currentItem, workDir, muxedTempMp4, reportProgress)
             if (!isHandleStillValid(handle)) return
 
-            if (directDest.fallbackFile != null && result.outputFile.renameTo(directDest.fallbackFile)) {
-                // Moved directly without extra copy.
+            // Verify finalized temp output before promoting it to the destination.
+            DownloadPhaseTracker.update(currentItem.id, DownloadPhase.VERIFYING)
+            val prePromoteVerification = OutputFileVerifier.verifyFile(
+                file = result.outputFile,
+                expectedMinBytes = 1L,
+                expectedExtension = targetExt
+            )
+            if (prePromoteVerification is VerificationResult.Invalid) {
+                runCatching { result.outputFile.delete() }
+                markFailedIfActive(handle, currentItem, result.outputBytes, prePromoteVerification.reason)
+                return
+            }
+
+            DownloadPhaseTracker.update(currentItem.id, DownloadPhase.SAVING)
+            if (directDest.fallbackFile != null) {
+                val promoted = OutputFileVerifier.promoteTempToFinal(result.outputFile, directDest.fallbackFile)
+                if (!promoted) {
+                    markFailedIfActive(handle, currentItem, result.outputBytes, "Failed to save finalized file")
+                    return
+                }
             } else {
                 openDirectOutputSink(directDest, 0L).use { sink ->
                     val buffer = ByteArray(128 * 1024)
@@ -3098,6 +3144,7 @@ class BrowserDownloadManager(
             cleanupWorkDir = true
         } finally {
             _liveRecordingIdsFlow.value = _liveRecordingIdsFlow.value - initialItem.id
+            DownloadPhaseTracker.clear(initialItem.id)
             if (cleanupWorkDir) {
                 runCatching { workDir.deleteRecursively() }
             }
@@ -3426,6 +3473,22 @@ class BrowserDownloadManager(
     ) {
         currentCoroutineContext().ensureActive()
         if (!isHandleStillValid(handle)) return
+        DownloadPhaseTracker.update(currentItem.id, DownloadPhase.VERIFYING)
+        val fallbackFile = directDest.fallbackFile
+        if (fallbackFile != null) {
+            val verification = OutputFileVerifier.verifyFile(
+                file = fallbackFile,
+                expectedMinBytes = 1L,
+                expectedExtension = resolvedExt,
+                expectedTotalBytes = if (resolvedTotalBytes > 0L && downloaded == resolvedTotalBytes) resolvedTotalBytes else -1L,
+                verifyContainerStructure = false
+            )
+            if (verification is VerificationResult.Invalid) {
+                markFailedIfActive(handle, currentItem, downloaded, verification.reason)
+                return
+            }
+        }
+        DownloadPhaseTracker.update(currentItem.id, DownloadPhase.SAVING)
         val actualSize = queryDirectDestinationSize(appContext, directDest)
         val finalSize = maxOf(actualSize, downloaded)
         refreshPublicVisibility(appContext, directDest, finalSize)
@@ -3449,6 +3512,7 @@ class BrowserDownloadManager(
             streamSelectionsById.remove(currentItem.id)
             clearStreamHintFor(currentItem.id)
             speedTracker.remove(currentItem.id)
+            DownloadPhaseTracker.clear(currentItem.id)
             if (waitForWifiIds.remove(currentItem.id)) {
                 persistAndPublishTurtleState()
             }
@@ -3699,6 +3763,7 @@ class BrowserDownloadManager(
         )
         val wrote = runIfHandleActive(handle) {
             speedTracker.remove(item.id)
+            DownloadPhaseTracker.clear(item.id)
             repository.updateProgress(
                 id = item.id,
                 downloadedBytes = downloadedBytes,
@@ -3722,6 +3787,7 @@ class BrowserDownloadManager(
 
     private suspend fun markFailed(item: DownloadItem, downloadedBytes: Long, reason: String) {
         speedTracker.remove(item.id)
+        DownloadPhaseTracker.clear(item.id)
         val failed = item.copy(
             downloadedBytes = downloadedBytes,
             speedBytesPerSec = 0L,

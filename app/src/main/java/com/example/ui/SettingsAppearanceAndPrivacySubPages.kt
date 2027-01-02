@@ -1060,6 +1060,9 @@ internal fun LazyListScope.settingsPrivacySecuritySubPage(
 internal fun LazyListScope.settingsSiteSettingsStorageSubPage(
     uiState: BrowserUiState,
     onClearSiteDataForDomain: (String) -> Unit,
+    onClearCookiesForDomain: (String) -> Unit = {},
+    onClearStorageForDomain: (String) -> Unit = {},
+    onResetSitePermissionsForDomain: (String) -> Unit = {},
     onUpdateSiteRule: (String, (SiteRule) -> SiteRule) -> Unit = { domain, transform ->
         SiteSettingsStore.updateRule(domain, transform)
     },
@@ -1082,6 +1085,9 @@ internal fun LazyListScope.settingsSiteSettingsStorageSubPage(
             onUpdateSiteRule = onUpdateSiteRule,
             onResetSiteRule = onResetSiteRule,
             onClearSiteDataForDomain = onClearSiteDataForDomain,
+            onClearCookiesForDomain = onClearCookiesForDomain,
+            onClearStorageForDomain = onClearStorageForDomain,
+            onResetSitePermissionsForDomain = onResetSitePermissionsForDomain,
             onClearAllSiteData = onClearAllSiteData
         )
     }

@@ -2025,11 +2025,12 @@ object WebViewSessionBinder {
                             if (YouTubeAdBlocker.shouldBlockNavigation(reqUrl, currentPageUrl)) {
                                 return true
                             }
-                            if (isMainFrame && liveCfg?.httpsOnlyMode == true && scheme == "http" && !SystemWebViewEngine.isLocalhostUrl(reqUrl)) {
+                            if (isMainFrame && SystemWebViewEngine.shouldUpgradeToHttps(reqUrl, liveCfg?.httpsOnlyMode == true)) {
+                                val upgraded = SystemWebViewEngine.upgradeToHttpsWithSiteFallback(reqUrl, true)
                                 view?.let {
                                     SystemWebViewEngine.loadUrlWithPrivacyHeaders(
                                         it,
-                                        SystemWebViewEngine.upgradeToHttpsIfNeeded(reqUrl, true),
+                                        upgraded,
                                         liveCfg?.antiTrackingStrictEnabled == true,
                                         resolvePreferredColorScheme(liveCfg),
                                         liveCfg?.dataSavingEnabled == true
@@ -2140,8 +2141,8 @@ object WebViewSessionBinder {
                             isHttpRedirect ||
                             WebLoginScripts.isAuthFlowUrl(reqUrl) ||
                             WebViewScriptBuilders.isSignedOrDownloadUrl(reqUrl)
-                        if (liveCfg?.httpsOnlyMode == true && scheme == "http" && !SystemWebViewEngine.isLocalhostUrl(reqUrl)) {
-                            val httpsUrl = SystemWebViewEngine.upgradeToHttpsIfNeeded(reqUrl, true)
+                        if (SystemWebViewEngine.shouldUpgradeToHttps(reqUrl, liveCfg?.httpsOnlyMode == true)) {
+                            val httpsUrl = SystemWebViewEngine.upgradeToHttpsWithSiteFallback(reqUrl, true)
                             val upgraded = if (preserveAuthUrl) httpsUrl else ContentBlockerEngine.stripTrackingQueryParams(httpsUrl)
                             view?.let {
                                 SystemWebViewEngine.loadUrlWithPrivacyHeaders(
@@ -3331,6 +3332,32 @@ object WebViewSessionBinder {
                         val liveCfg = cfg()
                         val incog = liveCfg?.isIncognitoMode == true
                         val reqUrl = request.url?.toString().orEmpty()
+                        if (SystemWebViewEngine.shouldFallbackToHttpOnError(
+                                url = reqUrl,
+                                errorCode = errorCode,
+                                errorDescription = rawDesc,
+                                isSslError = false
+                            )
+                        ) {
+                            val httpUrl = SystemWebViewEngine.downgradeToHttpIfPossible(reqUrl)
+                            if (httpUrl != null) {
+                                SystemWebViewEngine.recordHttpFallbackHost(reqUrl)
+                                session.pageError = null
+                                view?.post {
+                                    if (!session.isDestroyed) {
+                                        AppNotificationBus.show("Switched to HTTP — site does not support HTTPS")
+                                        SystemWebViewEngine.loadUrlWithPrivacyHeaders(
+                                            view,
+                                            httpUrl,
+                                            liveCfg?.antiTrackingStrictEnabled == true,
+                                            resolvePreferredColorScheme(liveCfg),
+                                            liveCfg?.dataSavingEnabled == true
+                                        )
+                                    }
+                                }
+                                return
+                            }
+                        }
                         if (!incog &&
                             session.pendingBackForwardNav &&
                             !session.forceSmartCacheServeOnce &&
@@ -3406,6 +3433,34 @@ object WebViewSessionBinder {
                     if (session.hasPageCommitted && errHost != null && activeHost != null && errHost != activeHost) {
                         handler?.cancel()
                         return
+                    }
+                    if (SystemWebViewEngine.shouldFallbackToHttpOnError(
+                            url = errUrl,
+                            errorCode = error?.primaryError ?: -1,
+                            errorDescription = "ERR_SSL_PROTOCOL_ERROR",
+                            isSslError = true
+                        )
+                    ) {
+                        val httpUrl = SystemWebViewEngine.downgradeToHttpIfPossible(errUrl)
+                        if (httpUrl != null) {
+                            handler?.cancel()
+                            SystemWebViewEngine.recordHttpFallbackHost(errUrl)
+                            val liveCfg = cfg()
+                            session.pageError = null
+                            view?.post {
+                                if (!session.isDestroyed) {
+                                    AppNotificationBus.show("Switched to HTTP — site does not support HTTPS")
+                                    SystemWebViewEngine.loadUrlWithPrivacyHeaders(
+                                        view,
+                                        httpUrl,
+                                        liveCfg?.antiTrackingStrictEnabled == true,
+                                        resolvePreferredColorScheme(liveCfg),
+                                        liveCfg?.dataSavingEnabled == true
+                                    )
+                                }
+                            }
+                            return
+                        }
                     }
                     session.clearPendingSslErrorHandler(cancel = true)
                     session.pendingSslErrorHandler = handler
@@ -3608,6 +3663,7 @@ object WebViewSessionBinder {
                     val originScheme = request.origin?.scheme?.lowercase().orEmpty()
                     val reqOrigin = request.origin?.toString().orEmpty()
                     val reqHost = SiteSettingsStore.normalizeHost(reqOrigin.ifBlank { session.pageUrlRef.get() })
+                    val rule = SiteSettingsStore.getRule(reqHost)
                     val safeProtectedResources = if (originScheme == "https") {
                         request.resources.filter { res ->
                             res == PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID ||
@@ -3617,7 +3673,11 @@ object WebViewSessionBinder {
                         emptyList()
                     }
                     if (safeProtectedResources.isNotEmpty() && safeProtectedResources.size == request.resources.size) {
-                        runCatching { request.grant(safeProtectedResources.toTypedArray()) }
+                        if (rule?.protectedMediaAllowed == false) {
+                            runCatching { request.deny() }
+                        } else {
+                            runCatching { request.grant(safeProtectedResources.toTypedArray()) }
+                        }
                         return
                     }
 
@@ -3628,7 +3688,6 @@ object WebViewSessionBinder {
                         return
                     }
                     val incog = cfg()?.isIncognitoMode == true
-                    val rule = SiteSettingsStore.getRule(reqHost)
                     val camSaved = rule?.cameraAllowed
                     val micSaved = rule?.micAllowed
                     val explicitlyBlocked = (wantsCam && camSaved == false) || (wantsMic && micSaved == false)
@@ -3858,7 +3917,8 @@ object WebViewSessionBinder {
                     val currentPageUrl = session.pageUrlRef.get().orEmpty()
                     val currentPageHost = session.pageHostRef.get().orEmpty()
                     val inYouTubeWindow = YouTubeAdBlocker.isYouTubePage(currentPageUrl)
-                    val shouldBlockPopups = liveCfg?.shouldBlockPopups ?: true
+                    val sitePopupOverride = SiteSettingsStore.getRule(currentPageUrl)?.popupsAllowed
+                    val shouldBlockPopups = if (sitePopupOverride != null) !sitePopupOverride else (liveCfg?.shouldBlockPopups ?: true)
                     val adBlockHere = liveCfg?.adBlockEnabled ?: true
                     val incog = liveCfg?.isIncognitoMode == true
                     val jsEnabled = liveCfg?.javaScriptEnabled ?: true
@@ -4228,7 +4288,7 @@ object WebViewSessionBinder {
                                 }
                                 runCatching {
                                     val cm = SystemWebViewEngine.cookieManagerForProfile(incog)
-                                    val allowThirdParty = view?.let { cm.acceptThirdPartyCookies(it) } ?: !incog
+                                    val allowThirdParty = if (incog) false else (view?.let { cm.acceptThirdPartyCookies(it) } ?: true)
                                     cm.setAcceptThirdPartyCookies(this, allowThirdParty)
                                 }
                                 SystemWebViewEngine.installCoreDocumentStartScripts(this)
@@ -4257,7 +4317,7 @@ object WebViewSessionBinder {
                         }
                         runCatching {
                             val cm = SystemWebViewEngine.cookieManagerForProfile(incog)
-                            val allowThirdParty = view?.let { cm.acceptThirdPartyCookies(it) } ?: !incog
+                            val allowThirdParty = if (incog) false else (view?.let { cm.acceptThirdPartyCookies(it) } ?: true)
                             cm.setAcceptThirdPartyCookies(this, allowThirdParty)
                         }
                         webChromeClient = object : WebChromeClient() {

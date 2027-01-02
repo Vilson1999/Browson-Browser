@@ -110,6 +110,8 @@
     <string name="download_show_preview_desc">Show card, hide start pill</string>
     <string name="download_popup_menu">Popup download Menu</string>
     <string name="download_popup_menu_desc">Show popup before downloading files</string>
+    <string name="download_swipe_gestures">Swipe gestures</string>
+    <string name="download_swipe_gestures_desc">Swipe right-to-left to delete file, left-to-right to clear from list</string>
     <string name="download_section_completed">Downloaded</string>
     <string name="download_open_file">Open file</string>
     <string name="download_share_file">Share file</string>

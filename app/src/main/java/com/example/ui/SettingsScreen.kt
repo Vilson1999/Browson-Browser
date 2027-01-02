@@ -247,6 +247,7 @@ fun SettingsScreen(
     onToggleWifiOnlyDownloads: (Boolean) -> Unit = {},
     onToggleShowDownloadPreview: (Boolean) -> Unit = {},
     onTogglePopupDownloadMenu: (Boolean) -> Unit = {},
+    onToggleDownloadSwipeGestures: (Boolean) -> Unit = {},
     onMaxConcurrentDownloadsChange: (Int) -> Unit = {},
     onToggleMultiThreadDownloads: (Boolean) -> Unit = {},
     onMultiThreadCountChange: (Int) -> Unit = {},
@@ -277,6 +278,9 @@ fun SettingsScreen(
     onExportEncryptedBackupWithPassphrase: ((String) -> Unit)? = null,
     onImportEncryptedBackupWithPassphrase: ((String) -> Unit)? = null,
     onClearSiteDataForDomain: (String) -> Unit = {},
+    onClearCookiesForDomain: (String) -> Unit = {},
+    onClearStorageForDomain: (String) -> Unit = {},
+    onResetSitePermissionsForDomain: (String) -> Unit = {},
     onExternalAppLinkModeChange: (ExternalAppLinkMode) -> Unit = {},
     onTogglePullToRefresh: (Boolean) -> Unit = {},
     onToggleSwipeToolbarTabs: (Boolean) -> Unit = {},
@@ -632,7 +636,8 @@ fun SettingsScreen(
                 onToggleMultiThreadDownloads = onToggleMultiThreadDownloads,
                 onMultiThreadCountChange = onMultiThreadCountChange,
                 onDownloadSpeedLimitChange = onDownloadSpeedLimitChange,
-                onTogglePopupDownloadMenu = onTogglePopupDownloadMenu
+                onTogglePopupDownloadMenu = onTogglePopupDownloadMenu,
+                onToggleDownloadSwipeGestures = onToggleDownloadSwipeGestures
             )
             SettingsMenuPage.ADS_BLOCKER -> settingsAdsBlockerSubPage(
                 blockerState = blockerState,
@@ -854,6 +859,9 @@ fun SettingsScreen(
             SettingsMenuPage.SITE_SETTINGS_STORAGE -> settingsSiteSettingsStorageSubPage(
                 uiState = uiState,
                 onClearSiteDataForDomain = onClearSiteDataForDomain,
+                onClearCookiesForDomain = onClearCookiesForDomain,
+                onClearStorageForDomain = onClearStorageForDomain,
+                onResetSitePermissionsForDomain = onResetSitePermissionsForDomain,
                 onUpdateSiteRule = onUpdateSiteRule,
                 onResetSiteRule = onResetSiteRule,
                 onClearAllSiteData = onClearAllSiteData

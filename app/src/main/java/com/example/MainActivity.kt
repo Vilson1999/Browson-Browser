@@ -1659,6 +1659,7 @@ class MainActivity : FragmentActivity() {
                                     showTabPreviews = uiState.showTabPreviews,
                                     closedTabs = uiState.closedTabsHistory,
                                     onReopenClosedTab = { viewModel.reopenClosedTab(it) },
+                                    onRemoveClosedTab = { viewModel.removeClosedTab(it) },
                                     onClearClosedTabs = { viewModel.clearClosedTabsHistory() },
                                     onAssignTabGroup = { tabId, groupName, colorHex ->
                                         viewModel.setTabGroup(tabId, groupName, colorHex)

@@ -44,7 +44,13 @@ data class SiteRule(
     val micAllowed: Boolean? = null,
     val locationAllowed: Boolean? = null,
     val hiddenSelectors: List<String> = emptyList(),
-    val webpageThemeOverride: com.example.model.WebpageThemeOverride? = null
+    val webpageThemeOverride: com.example.model.WebpageThemeOverride? = null,
+    val cookiesAllowed: Boolean? = null,
+    val thirdPartyCookiesAllowed: Boolean? = null,
+    val popupsAllowed: Boolean? = null,
+    val autoplayAllowed: Boolean? = null,
+    val protectedMediaAllowed: Boolean? = null,
+    val allowHttpFallback: Boolean? = null
 ) {
     fun hasAnyOverride(): Boolean =
         adBlockEnabled != null ||
@@ -55,7 +61,13 @@ data class SiteRule(
             micAllowed != null ||
             locationAllowed != null ||
             hiddenSelectors.isNotEmpty() ||
-            webpageThemeOverride != null
+            webpageThemeOverride != null ||
+            cookiesAllowed != null ||
+            thirdPartyCookiesAllowed != null ||
+            popupsAllowed != null ||
+            autoplayAllowed != null ||
+            protectedMediaAllowed != null ||
+            allowHttpFallback != null
 }
 
 object SiteSettingsStore {
@@ -114,7 +126,13 @@ object SiteSettingsStore {
                         hiddenSelectors = decodeHiddenSelectors(obj.optJSONArray("hiddenSelectors")),
                         webpageThemeOverride = obj.optString("webpageThemeOverride", "").takeIf { it.isNotBlank() }?.let { rawOverride ->
                             runCatching { com.example.model.WebpageThemeOverride.valueOf(rawOverride) }.getOrNull()
-                        }
+                        },
+                        cookiesAllowed = obj.optNullableBoolean("cookiesAllowed"),
+                        thirdPartyCookiesAllowed = obj.optNullableBoolean("thirdPartyCookiesAllowed"),
+                        popupsAllowed = obj.optNullableBoolean("popupsAllowed"),
+                        autoplayAllowed = obj.optNullableBoolean("autoplayAllowed"),
+                        protectedMediaAllowed = obj.optNullableBoolean("protectedMediaAllowed"),
+                        allowHttpFallback = obj.optNullableBoolean("allowHttpFallback")
                     )
                     if (rule.hasAnyOverride()) {
                         inMemoryRules[domain] = rule
@@ -383,6 +401,12 @@ object SiteSettingsStore {
                         put("hiddenSelectors", JSONArray(rule.hiddenSelectors))
                     }
                     rule.webpageThemeOverride?.let { put("webpageThemeOverride", it.name) }
+                    rule.cookiesAllowed?.let { put("cookiesAllowed", it) }
+                    rule.thirdPartyCookiesAllowed?.let { put("thirdPartyCookiesAllowed", it) }
+                    rule.popupsAllowed?.let { put("popupsAllowed", it) }
+                    rule.autoplayAllowed?.let { put("autoplayAllowed", it) }
+                    rule.protectedMediaAllowed?.let { put("protectedMediaAllowed", it) }
+                    rule.allowHttpFallback?.let { put("allowHttpFallback", it) }
                 }
             )
         }

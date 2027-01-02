@@ -876,7 +876,8 @@ internal fun LazyListScope.settingsDownloadManagerSubPage(
     onToggleMultiThreadDownloads: (Boolean) -> Unit,
     onMultiThreadCountChange: (Int) -> Unit,
     onDownloadSpeedLimitChange: (Int) -> Unit = {},
-    onTogglePopupDownloadMenu: (Boolean) -> Unit = {}
+    onTogglePopupDownloadMenu: (Boolean) -> Unit = {},
+    onToggleDownloadSwipeGestures: (Boolean) -> Unit = {}
 ) {
     item {
         SettingsOptionCard(
@@ -920,6 +921,21 @@ internal fun LazyListScope.settingsDownloadManagerSubPage(
                 icon = Icons.Filled.WebAsset,
                 iconTint = Color(0xFF7C3AED),
                 modifier = Modifier.testTag("toggle_popup_download_menu")
+            )
+        }
+    }
+    item {
+        SettingsOptionCard(
+            modifier = Modifier.testTag("download_menu_swipe_gestures")
+        ) {
+            SettingsIconToggleRow(
+                title = stringResource(R.string.download_swipe_gestures),
+                subtitle = stringResource(R.string.download_swipe_gestures_desc),
+                checked = uiState.downloadSwipeGesturesEnabled,
+                onCheckedChange = onToggleDownloadSwipeGestures,
+                icon = Icons.Filled.SwapHoriz,
+                iconTint = Color(0xFFF59E0B),
+                modifier = Modifier.testTag("toggle_download_swipe_gestures")
             )
         }
     }

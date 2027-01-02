@@ -163,40 +163,45 @@ fun BrowserSecondaryDestinationHost(
             }
         )
 
-        BrowserDestination.DOWNLOADS -> DownloadScreen(
-            downloadItems = uiState.downloadItems,
-            onPauseOrResume = { viewModel.pauseOrResumeDownload(it) },
-            onStartNow = { viewModel.startDownloadNow(it) },
-            onMoveToTop = { viewModel.moveQueuedDownloadToTop(it) },
-            onRetryDownload = { viewModel.retryDownload(it) },
-            onUpdateDownloadUrl = { id, newUrl -> viewModel.updateDownloadUrlAndRetry(id, newUrl) },
-            onDeleteDownload = { viewModel.deleteDownload(it) },
-            onDeleteDownloads = { viewModel.deleteDownloads(it) },
-            onRemoveDownloads = { viewModel.removeDownloadsFromList(it) },
-            onPauseAll = { viewModel.pauseAllDownloads() },
-            onResumeAll = { viewModel.resumeAllDownloads() },
-            onRetryAllFailed = { viewModel.retryAllFailedDownloads() },
-            onClearCompleted = { viewModel.clearCompletedDownloads() },
-            onClearAllDownloads = { viewModel.clearAllDownloads() },
-            isGlobalTurtleMode = uiState.downloadSpeedLimitKbps == com.example.downloads.BrowserDownloadManager.TURTLE_MODE_SPEED_LIMIT_KBPS,
-            turtleModeDownloadIds = uiState.turtleModeDownloadIds,
-            turtleExcludedDownloadIds = uiState.turtleExcludedDownloadIds,
-            waitForWifiDownloadIds = uiState.waitForWifiDownloadIds,
-            liveRecordingIds = uiState.liveRecordingIds,
-            onStopAndSaveLive = { viewModel.stopAndSaveLiveDownload(it) },
-            downloadSpeedLimitKbps = uiState.downloadSpeedLimitKbps,
-            perFileSpeedLimitsKbps = uiState.perFileSpeedLimitsKbps,
-            onToggleDownloadTurtleMode = { id, enabled -> viewModel.setDownloadTurtleMode(id, enabled) },
-            onToggleGlobalTurtleMode = { viewModel.toggleGlobalTurtleMode() },
-            onToggleDownloadWaitForWifi = { id, enabled -> viewModel.setDownloadWaitForWifi(id, enabled) },
-            onWaitForWifiAll = { enable -> viewModel.waitForWifiAllDownloads(enable) },
-            onDownloadSpeedLimitChange = { viewModel.setDownloadSpeedLimitKbps(it) },
-            onFileSpeedLimitChange = { id, kbps -> viewModel.setDownloadFileSpeedLimitKbps(id, kbps) },
-            onOpenSettings = {
-                viewModel.openSettingsScreen(SettingsMenuPage.DOWNLOAD_MANAGER)
-            },
-            onClose = { viewModel.closeDownloadScreen() }
-        )
+        BrowserDestination.DOWNLOADS -> {
+            val downloadPhases by com.example.downloads.DownloadPhaseTracker.phases.collectAsStateWithLifecycle()
+            DownloadScreen(
+                downloadItems = uiState.downloadItems,
+                onPauseOrResume = { viewModel.pauseOrResumeDownload(it) },
+                onStartNow = { viewModel.startDownloadNow(it) },
+                onMoveToTop = { viewModel.moveQueuedDownloadToTop(it) },
+                onRetryDownload = { viewModel.retryDownload(it) },
+                onUpdateDownloadUrl = { id, newUrl -> viewModel.updateDownloadUrlAndRetry(id, newUrl) },
+                onDeleteDownload = { viewModel.deleteDownload(it) },
+                onDeleteDownloads = { viewModel.deleteDownloads(it) },
+                onRemoveDownloads = { viewModel.removeDownloadsFromList(it) },
+                onPauseAll = { viewModel.pauseAllDownloads() },
+                onResumeAll = { viewModel.resumeAllDownloads() },
+                onRetryAllFailed = { viewModel.retryAllFailedDownloads() },
+                onClearCompleted = { viewModel.clearCompletedDownloads() },
+                onClearAllDownloads = { viewModel.clearAllDownloads() },
+                isGlobalTurtleMode = uiState.downloadSpeedLimitKbps == com.example.downloads.BrowserDownloadManager.TURTLE_MODE_SPEED_LIMIT_KBPS,
+                turtleModeDownloadIds = uiState.turtleModeDownloadIds,
+                turtleExcludedDownloadIds = uiState.turtleExcludedDownloadIds,
+                waitForWifiDownloadIds = uiState.waitForWifiDownloadIds,
+                liveRecordingIds = uiState.liveRecordingIds,
+                onStopAndSaveLive = { viewModel.stopAndSaveLiveDownload(it) },
+                downloadSpeedLimitKbps = uiState.downloadSpeedLimitKbps,
+                perFileSpeedLimitsKbps = uiState.perFileSpeedLimitsKbps,
+                onToggleDownloadTurtleMode = { id, enabled -> viewModel.setDownloadTurtleMode(id, enabled) },
+                onToggleGlobalTurtleMode = { viewModel.toggleGlobalTurtleMode() },
+                onToggleDownloadWaitForWifi = { id, enabled -> viewModel.setDownloadWaitForWifi(id, enabled) },
+                onWaitForWifiAll = { enable -> viewModel.waitForWifiAllDownloads(enable) },
+                onDownloadSpeedLimitChange = { viewModel.setDownloadSpeedLimitKbps(it) },
+                onFileSpeedLimitChange = { id, kbps -> viewModel.setDownloadFileSpeedLimitKbps(id, kbps) },
+                onOpenSettings = {
+                    viewModel.openSettingsScreen(SettingsMenuPage.DOWNLOAD_MANAGER)
+                },
+                swipeGesturesEnabled = uiState.downloadSwipeGesturesEnabled,
+                downloadPhases = downloadPhases,
+                onClose = { viewModel.closeDownloadScreen() }
+            )
+        }
 
         BrowserDestination.BOOKMARKS -> BookmarkScreen(
             bookmarks = uiState.bookmarks,

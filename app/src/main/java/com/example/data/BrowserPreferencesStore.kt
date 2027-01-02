@@ -85,6 +85,7 @@ object BrowserPreferencesStore {
     private const val KEY_WIFI_ONLY_DOWNLOADS = "wifi_only_downloads"
     private const val KEY_SHOW_DOWNLOAD_PREVIEW = "show_download_preview"
     private const val KEY_POPUP_DOWNLOAD_MENU_ENABLED = "popup_download_menu_enabled"
+    private const val KEY_DOWNLOAD_SWIPE_GESTURES_ENABLED = "download_swipe_gestures_enabled"
     private const val KEY_DOWNLOAD_DIRECTORY_TYPE = "download_directory_type"
     private const val KEY_DOWNLOAD_TREE_URI = "download_tree_uri"
     private const val KEY_DOWNLOAD_LOCATION_LABEL = "download_location_label"
@@ -395,6 +396,7 @@ object BrowserPreferencesStore {
             wifiOnlyDownloads = safeBoolean(p, KEY_WIFI_ONLY_DOWNLOADS, current.wifiOnlyDownloads),
             showDownloadPreview = safeBoolean(p, KEY_SHOW_DOWNLOAD_PREVIEW, current.showDownloadPreview),
             popupDownloadMenuEnabled = safeBoolean(p, KEY_POPUP_DOWNLOAD_MENU_ENABLED, current.popupDownloadMenuEnabled),
+            downloadSwipeGesturesEnabled = safeBoolean(p, KEY_DOWNLOAD_SWIPE_GESTURES_ENABLED, current.downloadSwipeGesturesEnabled),
             downloadDirectoryType = safeString(p, KEY_DOWNLOAD_DIRECTORY_TYPE, current.downloadDirectoryType)
                 ?.takeIf { it.isNotBlank() } ?: current.downloadDirectoryType,
             downloadTreeUri = safeString(p, KEY_DOWNLOAD_TREE_URI, current.downloadTreeUri)?.takeIf { it.isNotBlank() },
@@ -656,6 +658,7 @@ object BrowserPreferencesStore {
             putBoolean(KEY_WIFI_ONLY_DOWNLOADS, state.wifiOnlyDownloads)
             putBoolean(KEY_SHOW_DOWNLOAD_PREVIEW, state.showDownloadPreview)
             putBoolean(KEY_POPUP_DOWNLOAD_MENU_ENABLED, state.popupDownloadMenuEnabled)
+            putBoolean(KEY_DOWNLOAD_SWIPE_GESTURES_ENABLED, state.downloadSwipeGesturesEnabled)
             putString(KEY_DOWNLOAD_DIRECTORY_TYPE, state.downloadDirectoryType)
             if (state.downloadTreeUri.isNullOrBlank()) remove(KEY_DOWNLOAD_TREE_URI) else putString(KEY_DOWNLOAD_TREE_URI, state.downloadTreeUri)
             putString(KEY_DOWNLOAD_LOCATION_LABEL, state.downloadLocationLabel)

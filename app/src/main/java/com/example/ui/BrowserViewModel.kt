@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.sync.withLock
 import com.example.data.BackupRestoreManager
 import com.example.data.BackupRestoreSummary
 import com.example.data.BrowserPreferencesStore
@@ -107,6 +108,21 @@ class BrowserViewModel(
     private var activeSuggestionQuery: String = ""
     private var persistenceAttached = false
     private var bookmarkRepository: BookmarkRepository? = null
+    private val bookmarkDbMutex = kotlinx.coroutines.sync.Mutex()
+    private val pendingBookmarkAdds = java.util.concurrent.ConcurrentHashMap<String, BookmarkItem>()
+    private val pendingBookmarkRemoves = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    @Volatile
+    private var pendingBookmarkClearAll: Boolean = false
+
+    private fun getOrCreateBookmarkRepository(): BookmarkRepository? {
+        bookmarkRepository?.let { return it }
+        val ctx = appContextRef ?: return null
+        return synchronized(this) {
+            bookmarkRepository ?: BookmarkRepository(BrowsonDatabase.getInstance(ctx).bookmarkDao()).also {
+                bookmarkRepository = it
+            }
+        }
+    }
     private var historyRepository: HistoryRepository? = null
     private var downloadRepository: DownloadRepository? = null
     private var downloadManager: BrowserDownloadManager? = null
@@ -377,10 +393,23 @@ class BrowserViewModel(
                 bmRepo.allBookmarks
                     .catch { }
                     .collect { items ->
-                        if (_uiState.value.bookmarks != items) {
-                            BrowserPreferencesStore.saveBookmarksCache(items, sync = false)
+                        val itemIds = items.mapTo(HashSet()) { it.id }
+                        pendingBookmarkAdds.keys.removeAll { it in itemIds }
+                        pendingBookmarkRemoves.removeAll { it !in itemIds }
+                        if (pendingBookmarkClearAll && items.isEmpty()) {
+                            pendingBookmarkClearAll = false
+                        }
+                        val base = if (pendingBookmarkClearAll) {
+                            emptyList()
+                        } else {
+                            items.filterNot { it.id in pendingBookmarkRemoves }
+                        }
+                        val pendingToAdd = pendingBookmarkAdds.values.filter { it.id !in itemIds }
+                        val reconciled = if (pendingToAdd.isEmpty()) base else base + pendingToAdd
+                        if (_uiState.value.bookmarks != reconciled) {
+                            BrowserPreferencesStore.saveBookmarksCache(reconciled, sync = false)
                             _uiState.update { cur ->
-                                if (cur.bookmarks == items) cur else cur.copy(bookmarks = items)
+                                if (cur.bookmarks == reconciled) cur else cur.copy(bookmarks = reconciled)
                             }
                             com.example.data.BrowserUiCacheManager.saveSnapshotIfChanged(appContext, _uiState.value)
                         }
@@ -1315,10 +1344,9 @@ class BrowserViewModel(
         }
         BrowserPreferencesStore.saveBookmarkFoldersCache(updatedFolders, sync = false)
         viewModelScope.launch(Dispatchers.IO) {
-            val repo = bookmarkRepository ?: appContextRef?.let {
-                BookmarkRepository(BrowsonDatabase.getInstance(it).bookmarkDao())
+            bookmarkDbMutex.withLock {
+                getOrCreateBookmarkRepository()?.saveFolder(newFolder)
             }
-            repo?.saveFolder(newFolder)
         }
     }
 
@@ -1353,7 +1381,9 @@ class BrowserViewModel(
             BrowserPreferencesStore.saveBookmarksCache(updatedBookmarks, sync = false)
             BrowserPreferencesStore.saveHomeBookmarkFolders(updatedHomeFolders)
             viewModelScope.launch(Dispatchers.IO) {
-                bookmarkRepository?.renameFolder(folderId, cleanName, newColorHex)
+                bookmarkDbMutex.withLock {
+                    getOrCreateBookmarkRepository()?.renameFolder(folderId, cleanName, newColorHex)
+                }
             }
         }
     }
@@ -1385,7 +1415,9 @@ class BrowserViewModel(
         if (didMove && updatedFolders.isNotEmpty()) {
             BrowserPreferencesStore.saveBookmarkFoldersCache(updatedFolders, sync = false)
             viewModelScope.launch(Dispatchers.IO) {
-                bookmarkRepository?.moveFolder(folderId, normalizedTarget)
+                bookmarkDbMutex.withLock {
+                    getOrCreateBookmarkRepository()?.moveFolder(folderId, normalizedTarget)
+                }
             }
         }
     }
@@ -1435,7 +1467,9 @@ class BrowserViewModel(
         val effectiveIds = deletableIds - fallbackId
         if (effectiveIds.isNotEmpty()) {
             viewModelScope.launch(Dispatchers.IO) {
-                bookmarkRepository?.deleteFolders(effectiveIds, fallbackId, fallbackName)
+                bookmarkDbMutex.withLock {
+                    getOrCreateBookmarkRepository()?.deleteFolders(effectiveIds, fallbackId, fallbackName)
+                }
             }
         }
     }
@@ -1478,15 +1512,20 @@ class BrowserViewModel(
                 showAddBookmarkDialog = false
             )
         }
+        pendingBookmarkRemoves.remove(newItem.id)
+        pendingBookmarkAdds[newItem.id] = newItem
         SiteSettingsStore.recordVisitedDomain(newItem.url)
         _uiState.update { it.copy(visitedDomains = SiteSettingsStore.getVisitedDomains()) }
         BrowserPreferencesStore.saveBookmarksCache(updatedBookmarks, sync = false)
         updatedHomeFolders?.let { BrowserPreferencesStore.saveHomeBookmarkFolders(it) }
         viewModelScope.launch(Dispatchers.IO) {
-            val repo = bookmarkRepository ?: appContextRef?.let {
-                BookmarkRepository(BrowsonDatabase.getInstance(it).bookmarkDao())
+            bookmarkDbMutex.withLock {
+                runCatching {
+                    getOrCreateBookmarkRepository()?.saveBookmark(newItem)
+                }.onFailure {
+                    pendingBookmarkAdds.remove(newItem.id)
+                }
             }
-            repo?.saveBookmark(newItem)
         }
     }
 
@@ -1499,6 +1538,8 @@ class BrowserViewModel(
     }
 
     fun removeBookmark(id: String) {
+        pendingBookmarkAdds.remove(id)
+        pendingBookmarkRemoves.add(id)
         _uiState.update { state ->
             val remaining = state.bookmarks.filterNot { b -> b.id == id }
             val validHomeIds = remaining.filter { it.showOnHomeScreen }.map { it.id }.toSet()
@@ -1511,12 +1552,26 @@ class BrowserViewModel(
         BrowserPreferencesStore.saveHomeBookmarkFolders(_uiState.value.homeBookmarkFolders)
         BrowserPreferencesStore.saveHomeBookmarkOrder(_uiState.value.homeBookmarkOrder)
         viewModelScope.launch(Dispatchers.IO) {
-            bookmarkRepository?.deleteBookmarkById(id)
+            bookmarkDbMutex.withLock {
+                getOrCreateBookmarkRepository()?.deleteBookmarkById(id)
+            }
         }
     }
 
     fun deleteBookmarks(ids: Set<String>?) {
         val currentFolderId = _uiState.value.selectedBookmarkFolderId
+        if (ids == null && currentFolderId == "folder-all") {
+            pendingBookmarkClearAll = true
+            pendingBookmarkAdds.clear()
+            pendingBookmarkRemoves.clear()
+        } else {
+            val targetIds = ids ?: _uiState.value.bookmarks
+                .filter { it.folderId == currentFolderId }
+                .map { it.id }
+                .toSet()
+            pendingBookmarkAdds.keys.removeAll(targetIds)
+            pendingBookmarkRemoves.addAll(targetIds)
+        }
         _uiState.update { state ->
             val remaining = if (ids == null) {
                 if (state.selectedBookmarkFolderId == "folder-all") emptyList()
@@ -1534,11 +1589,14 @@ class BrowserViewModel(
         BrowserPreferencesStore.saveHomeBookmarkFolders(_uiState.value.homeBookmarkFolders)
         BrowserPreferencesStore.saveHomeBookmarkOrder(_uiState.value.homeBookmarkOrder)
         viewModelScope.launch(Dispatchers.IO) {
-            if (ids == null) {
-                if (currentFolderId == "folder-all") bookmarkRepository?.clearAllBookmarks()
-                else bookmarkRepository?.deleteBookmarksByFolder(currentFolderId)
-            } else {
-                bookmarkRepository?.deleteBookmarksByIds(ids)
+            bookmarkDbMutex.withLock {
+                val repo = getOrCreateBookmarkRepository()
+                if (ids == null) {
+                    if (currentFolderId == "folder-all") repo?.clearAllBookmarks()
+                    else repo?.deleteBookmarksByFolder(currentFolderId)
+                } else {
+                    repo?.deleteBookmarksByIds(ids)
+                }
             }
         }
     }
@@ -1589,7 +1647,9 @@ class BrowserViewModel(
         BrowserPreferencesStore.saveBookmarksCache(updatedBookmarks, sync = false)
         BrowserPreferencesStore.saveHomeBookmarkFolders(updatedHomeFolders)
         viewModelScope.launch(Dispatchers.IO) {
-            bookmarkRepository?.moveBookmarkToFolder(bookmarkId, newFolderId, newFolderName)
+            bookmarkDbMutex.withLock {
+                getOrCreateBookmarkRepository()?.moveBookmarkToFolder(bookmarkId, newFolderId, newFolderName)
+            }
         }
     }
 
@@ -1735,11 +1795,11 @@ class BrowserViewModel(
             val itemsToSave = createdBookmarks.toList()
             if (folderToSave != null || itemsToSave.isNotEmpty()) {
                 viewModelScope.launch(Dispatchers.IO) {
-                    val repo = bookmarkRepository ?: appContextRef?.let {
-                        BookmarkRepository(BrowsonDatabase.getInstance(it).bookmarkDao())
+                    bookmarkDbMutex.withLock {
+                        val repo = getOrCreateBookmarkRepository()
+                        folderToSave?.let { repo?.saveFolder(it) }
+                        if (itemsToSave.isNotEmpty()) repo?.saveBookmarks(itemsToSave)
                     }
-                    folderToSave?.let { repo?.saveFolder(it) }
-                    if (itemsToSave.isNotEmpty()) repo?.saveBookmarks(itemsToSave)
                 }
             }
         }
@@ -1909,8 +1969,13 @@ class BrowserViewModel(
             _uiState.update { it.copy(visitedDomains = SiteSettingsStore.getVisitedDomains()) }
             updatedHomeFolders?.let { BrowserPreferencesStore.saveHomeBookmarkFolders(it) }
             viewModelScope.launch(Dispatchers.IO) {
-                createdFolders.forEach { bookmarkRepository?.saveFolder(it) }
-                bookmarkRepository?.saveBookmarks(newBookmarks)
+                bookmarkDbMutex.withLock {
+                    val repo = getOrCreateBookmarkRepository()
+                    if (repo != null) {
+                        createdFolders.forEach { repo.saveFolder(it) }
+                        repo.saveBookmarks(newBookmarks)
+                    }
+                }
             }
         }
         return newBookmarks.size
@@ -1929,7 +1994,9 @@ class BrowserViewModel(
         BrowserPreferencesStore.saveHomeBookmarkFolders(_uiState.value.homeBookmarkFolders)
         BrowserPreferencesStore.saveHomeBookmarkOrder(_uiState.value.homeBookmarkOrder)
         viewModelScope.launch(Dispatchers.IO) {
-            bookmarkRepository?.setShowOnHomeScreen(id, false)
+            bookmarkDbMutex.withLock {
+                getOrCreateBookmarkRepository()?.setShowOnHomeScreen(id, false)
+            }
         }
     }
 
@@ -2186,7 +2253,9 @@ class BrowserViewModel(
                 BrowserPreferencesStore.saveHomeBookmarkOrder(_uiState.value.homeBookmarkOrder)
                 if (removedBookmarkIds.isNotEmpty()) {
                     viewModelScope.launch(Dispatchers.IO) {
-                        bookmarkRepository?.deleteBookmarksByIds(removedBookmarkIds)
+                        bookmarkDbMutex.withLock {
+                            getOrCreateBookmarkRepository()?.deleteBookmarksByIds(removedBookmarkIds)
+                        }
                     }
                 }
             }
@@ -2413,14 +2482,16 @@ class BrowserViewModel(
         }
         updatedHomeFolders?.let { BrowserPreferencesStore.saveHomeBookmarkFolders(it) }
         viewModelScope.launch(Dispatchers.IO) {
-            bookmarkRepository?.updateBookmark(
-                id = id,
-                title = newTitle.trim(),
-                url = formattedUrl,
-                initial = initial,
-                folderId = resolvedFolderId,
-                folderName = resolvedFolderName
-            )
+            bookmarkDbMutex.withLock {
+                getOrCreateBookmarkRepository()?.updateBookmark(
+                    id = id,
+                    title = newTitle.trim(),
+                    url = formattedUrl,
+                    initial = initial,
+                    folderId = resolvedFolderId,
+                    folderName = resolvedFolderName
+                )
+            }
         }
     }
 
@@ -3035,6 +3106,11 @@ class BrowserViewModel(
                 pendingDownloadRequest = if (enabled) state.pendingDownloadRequest else null
             )
         }
+        persistSettings()
+    }
+
+    fun setDownloadSwipeGesturesEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(downloadSwipeGesturesEnabled = enabled) }
         persistSettings()
     }
 
@@ -4377,10 +4453,11 @@ class BrowserViewModel(
                 state.tabs.firstOrNull { it.id == tabId }
             }
             if (closed?.isPinned == true) return@update state
-            val updatedClosedHistory = if (closed != null) {
+            val recordInClosedHistory = closed != null && !state.isIncognitoMode && !closed.isIncognito
+            val updatedClosedHistory = if (recordInClosedHistory) {
                 val latestMillis = state.closedTabsHistory.maxOfOrNull { it.closedAtMillis } ?: 0L
                 val entry = ClosedTabEntry(
-                    tab = closed,
+                    tab = closed!!,
                     closedAtMillis = maxOf(System.currentTimeMillis(), latestMillis + 1L)
                 )
                 (listOf(entry) + state.closedTabsHistory.filterNot { it.tab.id == closed.id }).take(30)
@@ -4413,10 +4490,7 @@ class BrowserViewModel(
                         searchInput = "",
                         webPageTitle = "New Tab",
                         areWebBarsVisible = true,
-                        navigationTriggerId = state.navigationTriggerId + 1,
-                        lastClosedTab = closed,
-                        closedTabsHistory = updatedClosedHistory,
-                        showClosedTabPopup = closed != null
+                        navigationTriggerId = state.navigationTriggerId + 1
                     )
                 } else {
                     val rawNextActive = if (state.activeTabId == tabId) {
@@ -4436,10 +4510,7 @@ class BrowserViewModel(
                         searchInput = if (nextActiveTab.isHome) "" else nextActiveTab.url,
                         webPageTitle = nextActiveTab.title,
                         areWebBarsVisible = true,
-                        navigationTriggerId = if (state.activeTabId == tabId) state.navigationTriggerId + 1 else state.navigationTriggerId,
-                        lastClosedTab = closed,
-                        closedTabsHistory = updatedClosedHistory,
-                        showClosedTabPopup = closed != null
+                        navigationTriggerId = if (state.activeTabId == tabId) state.navigationTriggerId + 1 else state.navigationTriggerId
                     )
                 }
             } else {
@@ -4455,9 +4526,9 @@ class BrowserViewModel(
                         searchInput = "",
                         webPageTitle = "New Tab",
                         areWebBarsVisible = true,
-                        lastClosedTab = closed,
+                        lastClosedTab = if (recordInClosedHistory) closed else state.lastClosedTab,
                         closedTabsHistory = updatedClosedHistory,
-                        showClosedTabPopup = closed != null
+                        showClosedTabPopup = recordInClosedHistory
                     )
                 } else {
                     val rawActiveTab = if (state.activeTabId == tabId) {
@@ -4477,9 +4548,9 @@ class BrowserViewModel(
                         webPageTitle = activeTab.title,
                         areWebBarsVisible = true,
                         navigationTriggerId = if (state.activeTabId == tabId) state.navigationTriggerId + 1 else state.navigationTriggerId,
-                        lastClosedTab = closed,
+                        lastClosedTab = if (recordInClosedHistory) closed else state.lastClosedTab,
                         closedTabsHistory = updatedClosedHistory,
-                        showClosedTabPopup = closed != null
+                        showClosedTabPopup = recordInClosedHistory
                     )
                 }
             }
@@ -4512,6 +4583,7 @@ class BrowserViewModel(
 
     fun undoCloseTab() {
         val target = _uiState.value.lastClosedTab ?: _uiState.value.closedTabsHistory.firstOrNull()?.tab ?: return
+        if (target.isIncognito) return
         reopenClosedTab(target.id, fallbackTab = target)
     }
 
@@ -4519,14 +4591,14 @@ class BrowserViewModel(
         val closed = _uiState.value.closedTabsHistory.firstOrNull { it.tab.id == tabId }?.tab
             ?: fallbackTab
             ?: return
+        if (closed.isIncognito) return
         _uiState.update { state ->
             val remainingClosed = state.closedTabsHistory.filterNot { it.tab.id == closed.id }
             val reopenedTab = sanitizeTabForDisplay(closed.copy(navId = closed.navId + 1L))
             val updated = state.copy(
-                incognitoTabs = if (reopenedTab.isIncognito) (state.incognitoTabs.filterNot { it.id == reopenedTab.id } + reopenedTab) else state.incognitoTabs,
-                tabs = if (reopenedTab.isIncognito) state.tabs else (state.tabs.filterNot { it.id == reopenedTab.id } + reopenedTab),
+                tabs = state.tabs.filterNot { it.id == reopenedTab.id } + reopenedTab,
                 activeTabId = reopenedTab.id,
-                isIncognitoMode = reopenedTab.isIncognito,
+                isIncognitoMode = false,
                 isViewingWeb = !reopenedTab.isHome && reopenedTab.url.isNotBlank(),
                 currentUrl = if (reopenedTab.isHome) "" else reopenedTab.url,
                 searchInput = if (reopenedTab.isHome) "" else reopenedTab.url,
@@ -4540,7 +4612,32 @@ class BrowserViewModel(
             )
             recomputeTabPolicy(updated, bumpedTabId = reopenedTab.id, unfreezeTabId = reopenedTab.id, previousActiveTabId = state.activeTabId)
         }
-        if (!closed.isIncognito) persistNormalTabs()
+        persistNormalTabs()
+    }
+
+    fun removeClosedTab(tabId: String) {
+        if (tabId.isBlank()) return
+        var stillOpen = false
+        _uiState.update { state ->
+            val remainingClosed = state.closedTabsHistory.filterNot { it.tab.id == tabId }
+            val openIds = (state.tabs.map { it.id } + state.incognitoTabs.map { it.id }).toSet()
+            stillOpen = tabId in openIds
+            val closedIds = remainingClosed.map { it.tab.id }.toSet()
+            val keepIds = openIds + closedIds
+            previewBitmapCache.retainTabs(keepIds)
+            tabPreviewPageKeys.keys.retainAll(keepIds)
+            _tabPreviews.update { previews -> previews.filterKeys { it in keepIds } }
+            state.copy(
+                closedTabsHistory = remainingClosed,
+                lastClosedTab = remainingClosed.firstOrNull()?.tab,
+                showClosedTabPopup = if (state.lastClosedTab?.id == tabId) false else state.showClosedTabPopup
+            )
+        }
+        if (!stillOpen) {
+            appContextRef?.let { ctx ->
+                com.example.data.BrowserUiCacheManager.deleteTabPreviewAsync(ctx, tabId)
+            }
+        }
     }
 
     fun clearClosedTabsHistory() {
@@ -6292,6 +6389,55 @@ class BrowserViewModel(
         }
     }
 
+    fun clearCookiesForDomain(domain: String, isIncognito: Boolean = false) {
+        val cleanDomain = SiteSettingsStore.normalizeHost(domain)
+        if (cleanDomain.isBlank()) return
+        com.example.webview.SystemWebViewEngine.clearSiteDataForOrigin(
+            domain = cleanDomain,
+            isIncognito = isIncognito,
+            clearCookies = true,
+            clearStorage = false,
+            clearGeolocation = false
+        )
+    }
+
+    fun clearStorageForDomain(domain: String, isIncognito: Boolean = false) {
+        val cleanDomain = SiteSettingsStore.normalizeHost(domain)
+        if (cleanDomain.isBlank()) return
+        com.example.webview.SystemWebViewEngine.clearSiteDataForOrigin(
+            domain = cleanDomain,
+            isIncognito = isIncognito,
+            clearCookies = false,
+            clearStorage = true,
+            clearGeolocation = false
+        )
+    }
+
+    fun resetSitePermissionsForDomain(domain: String) {
+        val cleanDomain = SiteSettingsStore.normalizeHost(domain)
+        if (cleanDomain.isBlank()) return
+        updateSiteRule(cleanDomain) { rule ->
+            rule.copy(
+                cameraAllowed = null,
+                micAllowed = null,
+                locationAllowed = null,
+                cookiesAllowed = null,
+                thirdPartyCookiesAllowed = null,
+                popupsAllowed = null,
+                autoplayAllowed = null,
+                protectedMediaAllowed = null,
+                allowHttpFallback = null
+            )
+        }
+        com.example.webview.SystemWebViewEngine.clearSiteDataForOrigin(
+            domain = cleanDomain,
+            isIncognito = false,
+            clearCookies = false,
+            clearStorage = false,
+            clearGeolocation = true
+        )
+    }
+
     fun clearSiteDataForDomain(domain: String) {
         val cleanDomain = SiteSettingsStore.normalizeHost(domain)
         if (cleanDomain.isBlank()) return
@@ -6314,39 +6460,19 @@ class BrowserViewModel(
             cm.removeAllCookies(null)
             cm.flush()
         }
+        com.example.webview.SystemWebViewEngine.clearHttpsFallbackSession()
         SiteSettingsStore.clearVisitedDomains()
         _uiState.update { it.copy(visitedDomains = SiteSettingsStore.getVisitedDomains()) }
     }
 
     private fun clearOriginWebDataForDomain(cleanDomain: String) {
-        val origins = listOf(
-            "https://$cleanDomain",
-            "http://$cleanDomain",
-            "https://www.$cleanDomain",
-            "http://www.$cleanDomain"
+        com.example.webview.SystemWebViewEngine.clearSiteDataForOrigin(
+            domain = cleanDomain,
+            isIncognito = false,
+            clearCookies = true,
+            clearStorage = true,
+            clearGeolocation = true
         )
-        runCatching {
-            val ws = android.webkit.WebStorage.getInstance()
-            origins.forEach { ws.deleteOrigin(it) }
-        }
-        runCatching {
-            val gp = android.webkit.GeolocationPermissions.getInstance()
-            origins.forEach { gp.clear(it) }
-        }
-        runCatching {
-            val cm = android.webkit.CookieManager.getInstance()
-            origins.forEach { origin ->
-                val raw = cm.getCookie(origin).orEmpty()
-                raw.split(";").forEach { pair ->
-                    val name = pair.substringBefore("=").trim()
-                    if (name.isNotBlank()) {
-                        cm.setCookie(origin, "$name=; Max-Age=0; path=/")
-                        cm.setCookie(origin, "$name=; Expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/; domain=.$cleanDomain")
-                    }
-                }
-            }
-            cm.flush()
-        }
     }
 
     fun resetAllSettings() {
@@ -6403,7 +6529,7 @@ class BrowserViewModel(
                 proxyDirectFallback = false,
                 proxyIncognitoOnly = false,
                 safeBrowsingEnabled = true,
-                httpsOnlyMode = false,
+                httpsOnlyMode = true,
                 antiTrackingStrictEnabled = false,
                 forceDarkWeb = false,
                 textZoomPercent = 100,
@@ -6420,6 +6546,7 @@ class BrowserViewModel(
                 wifiOnlyDownloads = false,
                 showDownloadPreview = true,
                 popupDownloadMenuEnabled = true,
+                downloadSwipeGesturesEnabled = true,
                 pendingDownloadRequest = null,
                 downloadDirectoryType = "Download",
                 downloadTreeUri = null,
@@ -7065,6 +7192,7 @@ class BrowserViewModel(
     }
 
     fun closeOtherTabs(keepTabId: String) {
+        val closedIdsForCache = mutableListOf<String>()
         _uiState.update { state ->
             val currentList = if (state.isIncognitoMode) state.incognitoTabs else state.tabs
             val rawTarget = currentList.firstOrNull { it.id == keepTabId } ?: return@update state
@@ -7073,16 +7201,22 @@ class BrowserViewModel(
                 .map { if (it.id == target.id) target else it }
             val toClose = currentList.filterNot { it.id == target.id || it.isPinned }
             if (toClose.isEmpty()) return@update state
-            val baseMillis = maxOf(
-                System.currentTimeMillis(),
-                (state.closedTabsHistory.maxOfOrNull { it.closedAtMillis } ?: 0L) + 1L
-            )
-            val newEntries = toClose.mapIndexed { idx, tab ->
-                ClosedTabEntry(tab = tab, closedAtMillis = baseMillis + idx)
-            }.reversed()
-            val mergedClosed = (newEntries + state.closedTabsHistory)
-                .distinctBy { it.tab.id }
-                .take(30)
+            closedIdsForCache.addAll(toClose.map { it.id })
+            val recordClosed = !state.isIncognitoMode
+            val mergedClosed = if (recordClosed) {
+                val baseMillis = maxOf(
+                    System.currentTimeMillis(),
+                    (state.closedTabsHistory.maxOfOrNull { it.closedAtMillis } ?: 0L) + 1L
+                )
+                val newEntries = toClose.filterNot { it.isIncognito }.mapIndexed { idx, tab ->
+                    ClosedTabEntry(tab = tab, closedAtMillis = baseMillis + idx)
+                }.reversed()
+                (newEntries + state.closedTabsHistory)
+                    .distinctBy { it.tab.id }
+                    .take(30)
+            } else {
+                state.closedTabsHistory
+            }
             val updated = if (state.isIncognitoMode) {
                 state.copy(
                     incognitoTabs = kept,
@@ -7090,10 +7224,7 @@ class BrowserViewModel(
                     isViewingWeb = !target.isHome && target.url.isNotBlank(),
                     currentUrl = if (target.isHome) "" else target.url,
                     searchInput = if (target.isHome) "" else target.url,
-                    webPageTitle = target.title,
-                    lastClosedTab = toClose.lastOrNull(),
-                    closedTabsHistory = mergedClosed,
-                    showClosedTabPopup = true
+                    webPageTitle = target.title
                 )
             } else {
                 state.copy(
@@ -7103,11 +7234,17 @@ class BrowserViewModel(
                     currentUrl = if (target.isHome) "" else target.url,
                     searchInput = if (target.isHome) "" else target.url,
                     webPageTitle = target.title,
-                    lastClosedTab = toClose.lastOrNull(),
+                    lastClosedTab = toClose.lastOrNull { !it.isIncognito } ?: state.lastClosedTab,
                     closedTabsHistory = mergedClosed,
-                    showClosedTabPopup = true
+                    showClosedTabPopup = toClose.any { !it.isIncognito }
                 )
             }
+            val openIds = (updated.tabs.map { it.id } + updated.incognitoTabs.map { it.id }).toSet()
+            val closedIds = updated.closedTabsHistory.map { it.tab.id }.toSet()
+            val keepIds = openIds + closedIds
+            previewBitmapCache.retainTabs(keepIds)
+            tabPreviewPageKeys.keys.retainAll(keepIds)
+            _tabPreviews.update { previews -> previews.filterKeys { it in keepIds } }
             val closedIdSet = toClose.map { it.id }.toSet()
             val cleanedUpdated = updated.copy(
                 playingMediaByTab = updated.playingMediaByTab - closedIdSet,
@@ -7115,19 +7252,19 @@ class BrowserViewModel(
             )
             recomputeTabPolicy(cleanedUpdated, bumpedTabId = target.id)
         }
-        val closedTabsNow = _uiState.value.closedTabsHistory.map { it.tab.id }
-        closedTabsNow.forEach { closedId ->
+        closedIdsForCache.forEach { closedId ->
             if (closedId != keepTabId) {
                 BackgroundYouTubeMediaHost.webViewPool.pauseSessionMedia(closedId)
             }
         }
         syncBackgroundMediaHost()
         appContextRef?.let { ctx ->
-            val closedIds = _uiState.value.closedTabsHistory.map { it.tab.id }.toSet()
-            viewModelScope.launch(Dispatchers.IO) {
-                closedIds.forEach { closedId ->
-                    com.example.webview.SmartCacheManager.removeTabCache(ctx, closedId)
-                    com.example.webview.WebViewTabStateStore.deleteTabState(ctx, closedId)
+            if (closedIdsForCache.isNotEmpty()) {
+                viewModelScope.launch(Dispatchers.IO) {
+                    closedIdsForCache.forEach { closedId ->
+                        com.example.webview.SmartCacheManager.removeTabCache(ctx, closedId)
+                        com.example.webview.WebViewTabStateStore.deleteTabState(ctx, closedId)
+                    }
                 }
             }
         }
@@ -7145,16 +7282,21 @@ class BrowserViewModel(
             val toCloseIdSet = toClose.mapTo(HashSet()) { it.id }
             closedIdsForCache.addAll(toCloseIdSet)
             val remaining = dissolveSingleTabGroups(currentList.filterNot { it.id in toCloseIdSet })
-            val baseMillis = maxOf(
-                System.currentTimeMillis(),
-                (state.closedTabsHistory.maxOfOrNull { it.closedAtMillis } ?: 0L) + 1L
-            )
-            val newEntries = toClose.mapIndexed { idx, tab ->
-                ClosedTabEntry(tab = tab, closedAtMillis = baseMillis + idx)
-            }.reversed()
-            val mergedClosed = (newEntries + state.closedTabsHistory)
-                .distinctBy { it.tab.id }
-                .take(30)
+            val recordClosed = !state.isIncognitoMode
+            val mergedClosed = if (recordClosed) {
+                val baseMillis = maxOf(
+                    System.currentTimeMillis(),
+                    (state.closedTabsHistory.maxOfOrNull { it.closedAtMillis } ?: 0L) + 1L
+                )
+                val newEntries = toClose.filterNot { it.isIncognito }.mapIndexed { idx, tab ->
+                    ClosedTabEntry(tab = tab, closedAtMillis = baseMillis + idx)
+                }.reversed()
+                (newEntries + state.closedTabsHistory)
+                    .distinctBy { it.tab.id }
+                    .take(30)
+            } else {
+                state.closedTabsHistory
+            }
 
             val updated = if (state.isIncognitoMode) {
                 if (remaining.isEmpty()) {
@@ -7169,10 +7311,7 @@ class BrowserViewModel(
                         searchInput = "",
                         webPageTitle = "New Tab",
                         areWebBarsVisible = true,
-                        navigationTriggerId = state.navigationTriggerId + 1,
-                        lastClosedTab = toClose.lastOrNull(),
-                        closedTabsHistory = mergedClosed,
-                        showClosedTabPopup = true
+                        navigationTriggerId = state.navigationTriggerId + 1
                     )
                 } else {
                     val nextActive = sanitizeTabForDisplay(remaining.firstOrNull { it.id == state.activeTabId } ?: remaining.last())
@@ -7184,10 +7323,7 @@ class BrowserViewModel(
                         searchInput = if (nextActive.isHome) "" else nextActive.url,
                         webPageTitle = nextActive.title,
                         areWebBarsVisible = true,
-                        navigationTriggerId = if (state.activeTabId != nextActive.id) state.navigationTriggerId + 1 else state.navigationTriggerId,
-                        lastClosedTab = toClose.lastOrNull(),
-                        closedTabsHistory = mergedClosed,
-                        showClosedTabPopup = true
+                        navigationTriggerId = if (state.activeTabId != nextActive.id) state.navigationTriggerId + 1 else state.navigationTriggerId
                     )
                 }
             } else {
@@ -7203,9 +7339,9 @@ class BrowserViewModel(
                         webPageTitle = "New Tab",
                         areWebBarsVisible = true,
                         navigationTriggerId = state.navigationTriggerId + 1,
-                        lastClosedTab = toClose.lastOrNull(),
+                        lastClosedTab = toClose.lastOrNull { !it.isIncognito } ?: state.lastClosedTab,
                         closedTabsHistory = mergedClosed,
-                        showClosedTabPopup = true
+                        showClosedTabPopup = toClose.any { !it.isIncognito }
                     )
                 } else {
                     val nextActive = sanitizeTabForDisplay(remaining.firstOrNull { it.id == state.activeTabId } ?: remaining.last())
@@ -7218,9 +7354,9 @@ class BrowserViewModel(
                         webPageTitle = nextActive.title,
                         areWebBarsVisible = true,
                         navigationTriggerId = if (state.activeTabId != nextActive.id) state.navigationTriggerId + 1 else state.navigationTriggerId,
-                        lastClosedTab = toClose.lastOrNull(),
+                        lastClosedTab = toClose.lastOrNull { !it.isIncognito } ?: state.lastClosedTab,
                         closedTabsHistory = mergedClosed,
-                        showClosedTabPopup = true
+                        showClosedTabPopup = toClose.any { !it.isIncognito }
                     )
                 }
             }
@@ -7266,16 +7402,21 @@ class BrowserViewModel(
             val toClose = currentList.filterNot { it.isPinned }
             if (toClose.isEmpty()) return@update state
             closedIdsForCache.addAll(toClose.map { it.id })
-            val baseMillis = maxOf(
-                System.currentTimeMillis(),
-                (state.closedTabsHistory.maxOfOrNull { it.closedAtMillis } ?: 0L) + 1L
-            )
-            val newEntries = toClose.mapIndexed { idx, tab ->
-                ClosedTabEntry(tab = tab, closedAtMillis = baseMillis + idx)
-            }.reversed()
-            val mergedClosed = (newEntries + state.closedTabsHistory)
-                .distinctBy { it.tab.id }
-                .take(30)
+            val recordClosed = !state.isIncognitoMode
+            val mergedClosed = if (recordClosed) {
+                val baseMillis = maxOf(
+                    System.currentTimeMillis(),
+                    (state.closedTabsHistory.maxOfOrNull { it.closedAtMillis } ?: 0L) + 1L
+                )
+                val newEntries = toClose.filterNot { it.isIncognito }.mapIndexed { idx, tab ->
+                    ClosedTabEntry(tab = tab, closedAtMillis = baseMillis + idx)
+                }.reversed()
+                (newEntries + state.closedTabsHistory)
+                    .distinctBy { it.tab.id }
+                    .take(30)
+            } else {
+                state.closedTabsHistory
+            }
 
             val updated = if (pinnedTabs.isNotEmpty()) {
                 val nextActive = pinnedTabs.firstOrNull { it.id == state.activeTabId } ?: pinnedTabs.last()
@@ -7291,9 +7432,6 @@ class BrowserViewModel(
                         webPageTitle = nextActive.title,
                         areWebBarsVisible = true,
                         navigationTriggerId = if (activeChanged) state.navigationTriggerId + 1 else state.navigationTriggerId,
-                        lastClosedTab = toClose.lastOrNull(),
-                        closedTabsHistory = mergedClosed,
-                        showClosedTabPopup = true,
                         showTabsSheet = false
                     )
                 } else {
@@ -7306,9 +7444,9 @@ class BrowserViewModel(
                         webPageTitle = nextActive.title,
                         areWebBarsVisible = true,
                         navigationTriggerId = if (activeChanged) state.navigationTriggerId + 1 else state.navigationTriggerId,
-                        lastClosedTab = toClose.lastOrNull(),
+                        lastClosedTab = toClose.lastOrNull { !it.isIncognito } ?: state.lastClosedTab,
                         closedTabsHistory = mergedClosed,
-                        showClosedTabPopup = true,
+                        showClosedTabPopup = toClose.any { !it.isIncognito },
                         showTabsSheet = false
                     )
                 }
@@ -7325,9 +7463,6 @@ class BrowserViewModel(
                     webPageTitle = "New Tab",
                     areWebBarsVisible = true,
                     navigationTriggerId = state.navigationTriggerId + 1,
-                    lastClosedTab = toClose.lastOrNull(),
-                    closedTabsHistory = mergedClosed,
-                    showClosedTabPopup = toClose.isNotEmpty(),
                     showTabsSheet = false
                 )
             } else {
@@ -7342,9 +7477,9 @@ class BrowserViewModel(
                     webPageTitle = "New Tab",
                     areWebBarsVisible = true,
                     navigationTriggerId = state.navigationTriggerId + 1,
-                    lastClosedTab = toClose.lastOrNull(),
+                    lastClosedTab = toClose.lastOrNull { !it.isIncognito } ?: state.lastClosedTab,
                     closedTabsHistory = mergedClosed,
-                    showClosedTabPopup = toClose.isNotEmpty(),
+                    showClosedTabPopup = toClose.any { !it.isIncognito },
                     showTabsSheet = false
                 )
             }

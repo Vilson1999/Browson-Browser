@@ -184,7 +184,7 @@ fun BrowserScreen(
     safeBrowsingEnabled: Boolean = true,
     antiTrackingStrictEnabled: Boolean = false,
     dataSavingEnabled: Boolean = false,
-    httpsOnlyMode: Boolean = false,
+    httpsOnlyMode: Boolean = true,
     isIncognitoMode: Boolean = false,
     forceDarkWeb: Boolean = false,
     webpageThemeOverride: WebpageThemeOverride = WebpageThemeOverride.AUTO,
@@ -981,14 +981,15 @@ fun BrowserScreen(
         isDarkWeb = effectiveWebIsDark,
         textZoomPercent = textZoomPercent,
         javaScriptEnabled = effectiveJavaScriptEnabled,
-        acceptCookies = true,
-        blockThirdPartyCookies = blockThirdPartyCookies,
+        acceptCookies = activeSiteRule?.cookiesAllowed ?: true,
+        blockThirdPartyCookies = activeSiteRule?.thirdPartyCookiesAllowed?.let { !it } ?: blockThirdPartyCookies,
         safeBrowsingEnabled = safeBrowsingEnabled,
         isIncognito = isIncognitoMode,
         forceEnableZoom = pinchToZoomEnabled,
         webZoomPercent = effectiveWebZoomPercent,
         textWrapEnabled = textWrapEnabled,
         httpsOnlyMode = httpsOnlyMode,
+        autoplayAllowed = activeSiteRule?.autoplayAllowed ?: true,
         allowFileAccess = isLocalOfflineArchive,
         allowContentAccess = isContentSchemeUrl,
         isForegroundTab = isScreenActive,
@@ -2028,7 +2029,7 @@ fun BrowserScreen(
     LaunchedEffect(effectiveTabKey, tabNavId) {
         val session = activeSession ?: return@LaunchedEffect
         val wv = webViewInstance ?: return@LaunchedEffect
-        val target = SystemWebViewEngine.upgradeToHttpsIfNeeded(url, httpsOnlyMode)
+        val target = SystemWebViewEngine.upgradeToHttpsWithSiteFallback(url, httpsOnlyMode)
         if (!isBlankOrAboutBlank(target) && session.loadedNavId != tabNavId) {
             session.loadedNavId = tabNavId
             session.lastAttemptedNavId = tabNavId
@@ -3252,7 +3253,7 @@ fun BrowserScreen(
                         } else {
                             url.takeUnless { isBlankOrAboutBlank(it) } ?: currentDisplayUrl
                         }
-                        val startUrl = SystemWebViewEngine.upgradeToHttpsIfNeeded(candidateStartUrl, httpsOnlyMode)
+                        val startUrl = SystemWebViewEngine.upgradeToHttpsWithSiteFallback(candidateStartUrl, httpsOnlyMode)
                         val isPendingPopupNav = session.initialPopupNavPending
                         val alreadyLoaded = !isBackgroundOomRecreate &&
                             (isPendingPopupNav ||
@@ -3896,24 +3897,64 @@ fun BrowserScreen(
                 }
             },
             onClearSiteData = {
-                runCatching {
-                    val uri = Uri.parse(currentDisplayUrl)
-                    val origin = "${uri.scheme ?: "https"}://${uri.host ?: shieldHost}"
-                    WebStorage.getInstance().deleteOrigin(origin)
-                    GeolocationPermissions.getInstance().clear(origin)
-                    val cm = CookieManager.getInstance()
-                    val existing = cm.getCookie(currentDisplayUrl).orEmpty()
-                    existing.split(';').forEach { pair ->
-                        val cookieName = pair.substringBefore('=').trim()
-                        if (cookieName.isNotEmpty()) {
-                            cm.setCookie(origin, "$cookieName=; Max-Age=0; path=/")
-                        }
-                    }
-                    cm.flush()
-                }
+                SystemWebViewEngine.clearSiteDataForOrigin(
+                    domain = shieldHost,
+                    isIncognito = isIncognitoMode,
+                    clearCookies = true,
+                    clearStorage = true,
+                    clearGeolocation = true
+                )
                 AppNotificationBus.show("Cleared site data for $shieldHost")
                 showProtectionDialog = false
                 reloadOrLoadCurrent(webViewInstance, activeSession)
+            },
+            onClearCookiesOnly = {
+                SystemWebViewEngine.clearSiteDataForOrigin(
+                    domain = shieldHost,
+                    isIncognito = isIncognitoMode,
+                    clearCookies = true,
+                    clearStorage = false,
+                    clearGeolocation = false
+                )
+                AppNotificationBus.show("Cleared cookies for $shieldHost")
+                reloadOrLoadCurrent(webViewInstance, activeSession)
+            },
+            onClearStorageOnly = {
+                SystemWebViewEngine.clearSiteDataForOrigin(
+                    domain = shieldHost,
+                    isIncognito = isIncognitoMode,
+                    clearCookies = false,
+                    clearStorage = true,
+                    clearGeolocation = false
+                )
+                AppNotificationBus.show("Cleared storage for $shieldHost")
+                reloadOrLoadCurrent(webViewInstance, activeSession)
+            },
+            onResetPermissionsOnly = {
+                if (shieldHost.isNotBlank()) {
+                    onUpdateSiteRule(shieldHost) { rule ->
+                        rule.copy(
+                            cameraAllowed = null,
+                            micAllowed = null,
+                            locationAllowed = null,
+                            cookiesAllowed = null,
+                            thirdPartyCookiesAllowed = null,
+                            popupsAllowed = null,
+                            autoplayAllowed = null,
+                            protectedMediaAllowed = null,
+                            allowHttpFallback = null
+                        )
+                    }
+                    SystemWebViewEngine.clearSiteDataForOrigin(
+                        domain = shieldHost,
+                        isIncognito = isIncognitoMode,
+                        clearCookies = false,
+                        clearStorage = false,
+                        clearGeolocation = true
+                    )
+                    AppNotificationBus.show("Reset permissions for $shieldHost")
+                    reloadOrLoadCurrent(webViewInstance, activeSession)
+                }
             },
             onDnsProviderChange = {
                 onDnsProviderChange(it)

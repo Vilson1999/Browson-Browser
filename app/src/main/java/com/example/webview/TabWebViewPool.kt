@@ -731,9 +731,11 @@ class TabWebViewPool(
         incognitoTabIds: Set<String> = emptySet(),
         keepAliveTabIds: Set<String> = emptySet()
     ) {
+        @Suppress("DEPRECATION")
         val aggressive = level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE ||
             level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
             level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
+        @Suppress("DEPRECATION")
         val trimFrozen = aggressive ||
             level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE ||
             level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
@@ -741,6 +743,7 @@ class TabWebViewPool(
 
         if (!trimFrozen) return
 
+        @Suppress("DEPRECATION")
         if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
             level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
             level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND

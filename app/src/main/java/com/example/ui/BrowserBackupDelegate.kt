@@ -145,6 +145,7 @@ internal object BrowserBackupDelegate {
                 hideToolbarOnScroll = payload.hideToolbarOnScroll,
                 siteThemeColorBarEnabled = payload.siteThemeColorBarEnabled,
                 wifiOnlyDownloads = payload.wifiOnlyDownloads,
+                downloadSwipeGesturesEnabled = payload.downloadSwipeGesturesEnabled,
                 maxConcurrentDownloads = BrowserDownloadManager.sanitizeConcurrentDownloadsLimit(payload.maxConcurrentDownloads),
                 multiThreadEnabled = payload.multiThreadEnabled,
                 multiThreadCount = BrowserDownloadManager.sanitizeMultiThreadCount(payload.multiThreadCount),

@@ -86,6 +86,7 @@ class IncognitoModeTest {
 
         assertEquals(WebSettings.LOAD_NO_CACHE, webView.settings.cacheMode)
         assertFalse(webView.settings.domStorageEnabled)
+        @Suppress("DEPRECATION")
         assertFalse(webView.settings.databaseEnabled)
         @Suppress("DEPRECATION")
         assertFalse(webView.settings.saveFormData)
@@ -103,6 +104,7 @@ class IncognitoModeTest {
 
         assertEquals(WebSettings.LOAD_DEFAULT, webView.settings.cacheMode)
         assertTrue(webView.settings.domStorageEnabled)
+        @Suppress("DEPRECATION")
         assertTrue(webView.settings.databaseEnabled)
         @Suppress("DEPRECATION")
         assertTrue(webView.settings.saveFormData)

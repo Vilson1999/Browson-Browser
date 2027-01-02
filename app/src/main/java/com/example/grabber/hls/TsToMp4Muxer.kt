@@ -5,6 +5,7 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.util.Log
+import com.example.downloads.MediaRemuxPreflight
 import java.io.File
 import java.nio.ByteBuffer
 import java.util.Locale
@@ -16,7 +17,8 @@ import java.util.Locale
  */
 class TsToMp4Muxer(
     private val output: File,
-    private val audioOnly: Boolean = false
+    private val audioOnly: Boolean = false,
+    private val preferredAudioLanguage: String? = null
 ) {
     private val muxer = MediaMuxer(output.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
     private val muxTrackByFamily = mutableMapOf<String, Int>()
@@ -46,6 +48,24 @@ class TsToMp4Muxer(
             val trackFamilyByExtractorIdx = mutableMapOf<Int, String>()
             var selected = 0
 
+            val discoveredMimes = mutableListOf<String>()
+            for (i in 0 until ex.trackCount) {
+                val fmt = ex.getTrackFormat(i)
+                val mime = fmt.getString(MediaFormat.KEY_MIME)?.lowercase(Locale.US) ?: continue
+                if (mime.startsWith("video/")) {
+                    if (!audioOnly) discoveredMimes += mime
+                } else if (mime.startsWith("audio/")) {
+                    discoveredMimes += mime
+                }
+            }
+            if (!started) {
+                val preflight = MediaRemuxPreflight.validateExtractorTracksForMp4(discoveredMimes, audioOnly)
+                if (preflight.isFailure) {
+                    Log.w("TsToMp4", "Preflight rejected segment ${segment.sequence}: ${preflight.exceptionOrNull()?.message}")
+                    return false
+                }
+            }
+
             var discontinuityHandled = false
             for (i in 0 until ex.trackCount) {
                 val fmt = ex.getTrackFormat(i)
@@ -60,6 +80,11 @@ class TsToMp4Muxer(
                     if (started) {
                         // MediaMuxer cannot add tracks after start().
                         continue
+                    }
+                    if (family == "audio" && !preferredAudioLanguage.isNullOrBlank() &&
+                        !fmt.containsKey(MediaFormat.KEY_LANGUAGE)
+                    ) {
+                        fmt.setString(MediaFormat.KEY_LANGUAGE, preferredAudioLanguage)
                     }
                     val muxIdx = runCatching { muxer.addTrack(fmt) }.getOrNull() ?: continue
                     muxTrackByFamily[family] = muxIdx
@@ -76,9 +101,10 @@ class TsToMp4Muxer(
                     val maxLastPts = lastWrittenPtsUs.values.maxOrNull()
                     if (maxLastPts != null) {
                         val gapUs = observedFrameDeltaUs.values.maxOrNull() ?: 33_333L
-                        val commonBase = maxOf(
-                            accumUs.values.maxOrNull() ?: 0L,
-                            maxLastPts + gapUs
+                        val commonBase = computeDiscontinuityBaseUs(
+                            accumUs = accumUs.values.maxOrNull() ?: 0L,
+                            lastWrittenPtsUs = maxLastPts,
+                            frameDeltaUs = gapUs
                         )
                         muxTrackByFamily.keys.forEach { k -> accumUs[k] = commonBase }
                     }
@@ -121,8 +147,10 @@ class TsToMp4Muxer(
 
                 var stitchedPts = relPts + (accumUs[family] ?: 0L)
                 val prevWritten = lastWrittenPtsUs[family]
-                if (prevWritten != null && stitchedPts <= prevWritten) {
-                    stitchedPts = prevWritten + 1L
+                if (prevWritten != null) {
+                    val fallbackDelta = observedFrameDeltaUs[family] ?: if (family == "audio") 23_220L else 33_333L
+                    val safeDelta = clampForwardGapUs(stitchedPts - prevWritten, fallbackDelta)
+                    stitchedPts = prevWritten + safeDelta
                 }
                 lastWrittenPtsUs[family] = stitchedPts
 
@@ -264,7 +292,29 @@ class TsToMp4Muxer(
 
     companion object {
         private const val MAX_SHARED_AV_SKEW_US = 2_000_000L
+        private const val MAX_NON_DISCONTINUITY_GAP_US = 2_000_000L
         private const val MAX_SAMPLE_ALLOC_BYTES = 16L * 1024L * 1024L
+
+        /** Computes the safe common base timestamp after an explicit `#EXT-X-DISCONTINUITY`. */
+        internal fun computeDiscontinuityBaseUs(
+            accumUs: Long,
+            lastWrittenPtsUs: Long,
+            frameDeltaUs: Long
+        ): Long = maxOf(accumUs.coerceAtLeast(0L), lastWrittenPtsUs + frameDeltaUs.coerceAtLeast(1L))
+
+        /**
+         * Ensures timestamps advance strictly forward and clamps unexpected giant forward jumps
+         * (> [maxNonDiscontinuityGapUs]) within a contiguous segment so playback does not freeze.
+         */
+        internal fun clampForwardGapUs(
+            rawDeltaUs: Long,
+            fallbackDeltaUs: Long,
+            maxNonDiscontinuityGapUs: Long = MAX_NON_DISCONTINUITY_GAP_US
+        ): Long = when {
+            rawDeltaUs <= 0L -> 1L
+            rawDeltaUs > maxNonDiscontinuityGapUs -> fallbackDeltaUs.coerceAtLeast(1L)
+            else -> rawDeltaUs
+        }
 
         internal fun computeMedianFrameDeltaUs(windowPtsUs: List<Long>, fallbackUs: Long): Long {
             if (windowPtsUs.size < 2) return fallbackUs

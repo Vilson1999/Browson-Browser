@@ -28,8 +28,13 @@ import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -56,6 +61,7 @@ import com.example.data.SiteRule
 import com.example.dns.CustomDnsServer
 import com.example.network.DnsProvider
 import com.example.ui.theme.LocalAppTheme
+import com.example.webview.SystemWebViewEngine
 import java.text.DateFormat
 import java.util.Locale
 
@@ -119,6 +125,9 @@ fun PerSiteShieldSheet(
     onUpdateSiteRule: ((SiteRule) -> SiteRule) -> Unit,
     onResetSiteRule: () -> Unit,
     onClearSiteData: () -> Unit,
+    onClearCookiesOnly: () -> Unit = onClearSiteData,
+    onClearStorageOnly: () -> Unit = onClearSiteData,
+    onResetPermissionsOnly: () -> Unit = onResetSiteRule,
     onDnsProviderChange: (DnsProvider) -> Unit,
     onSelectCustomDns: (String) -> Unit,
     onOpenPrivacyDashboard: () -> Unit,
@@ -284,6 +293,39 @@ fun PerSiteShieldSheet(
                         }
                     }
                 }
+                if (isIncognito && !SystemWebViewEngine.supportsMultiProfile()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (appTheme.isDark) Color(0xFF78350F).copy(alpha = 0.45f) else Color(0xFFFEF3C7),
+                        border = BorderStroke(
+                            1.dp,
+                            if (appTheme.isDark) Color(0xFFF59E0B).copy(alpha = 0.55f) else Color(0xFFD97706).copy(alpha = 0.4f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("incognito_multiprofile_warning")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Warning,
+                                contentDescription = null,
+                                tint = if (appTheme.isDark) Color(0xFFFDE68A) else Color(0xFF92400E),
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "This device's WebView does not support multi-profile isolation. WebStorage and geolocation may be shared with normal browsing until cleared.",
+                                fontSize = 11.sp,
+                                color = if (appTheme.isDark) Color(0xFFFDE68A) else Color(0xFF92400E)
+                            )
+                        }
+                    }
+                }
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = appTheme.surfaceVariant.copy(alpha = 0.55f)
@@ -415,8 +457,69 @@ fun PerSiteShieldSheet(
                                     icon = Icons.Filled.LocationOn,
                                     label = "Location",
                                     state = siteRule?.locationAllowed,
+                                    testTag = "site_perm_location",
                                     onCycle = { next ->
                                         onUpdateSiteRule { it.copy(locationAllowed = next) }
+                                    }
+                                )
+                                PermissionCycleChip(
+                                    icon = Icons.Filled.Cookie,
+                                    label = "Cookies",
+                                    state = siteRule?.cookiesAllowed,
+                                    defaultLabel = "Default",
+                                    testTag = "site_perm_cookies",
+                                    onCycle = { next ->
+                                        onUpdateSiteRule { it.copy(cookiesAllowed = next) }
+                                    }
+                                )
+                                PermissionCycleChip(
+                                    icon = Icons.Filled.Cookie,
+                                    label = "3P Cookies",
+                                    state = siteRule?.thirdPartyCookiesAllowed,
+                                    defaultLabel = "Default",
+                                    testTag = "site_perm_3p_cookies",
+                                    onCycle = { next ->
+                                        onUpdateSiteRule { it.copy(thirdPartyCookiesAllowed = next) }
+                                    }
+                                )
+                                PermissionCycleChip(
+                                    icon = Icons.Filled.OpenInNew,
+                                    label = "Pop-ups",
+                                    state = siteRule?.popupsAllowed,
+                                    defaultLabel = "Default",
+                                    testTag = "site_perm_popups",
+                                    onCycle = { next ->
+                                        onUpdateSiteRule { it.copy(popupsAllowed = next) }
+                                    }
+                                )
+                                PermissionCycleChip(
+                                    icon = Icons.Filled.PlayArrow,
+                                    label = "Autoplay",
+                                    state = siteRule?.autoplayAllowed,
+                                    defaultLabel = "Default",
+                                    testTag = "site_perm_autoplay",
+                                    onCycle = { next ->
+                                        onUpdateSiteRule { it.copy(autoplayAllowed = next) }
+                                    }
+                                )
+                                PermissionCycleChip(
+                                    icon = Icons.Filled.Videocam,
+                                    label = "Protected Media",
+                                    state = siteRule?.protectedMediaAllowed,
+                                    defaultLabel = "Default",
+                                    testTag = "site_perm_protected_media",
+                                    onCycle = { next ->
+                                        onUpdateSiteRule { it.copy(protectedMediaAllowed = next) }
+                                    }
+                                )
+                                PermissionCycleChip(
+                                    icon = Icons.Filled.LockOpen,
+                                    label = "HTTP Fallback",
+                                    state = siteRule?.allowHttpFallback,
+                                    defaultLabel = "Auto",
+                                    testTag = "site_perm_http_fallback",
+                                    onCycle = { next ->
+                                        onUpdateSiteRule { it.copy(allowHttpFallback = next) }
                                     }
                                 )
                             }
@@ -481,6 +584,63 @@ fun PerSiteShieldSheet(
                                 }
                             }
 
+                            HorizontalDivider(color = appTheme.cardBorder)
+                            Text(
+                                text = "Site Data & Controls",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = appTheme.onSurfaceVariant
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                BouncyOutlinedButton(
+                                    onClick = onClearCookiesOnly,
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("site_clear_cookies_only_btn"),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Cookie,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.size(4.dp))
+                                    Text("Cookies", fontSize = 11.sp)
+                                }
+                                BouncyOutlinedButton(
+                                    onClick = onClearStorageOnly,
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("site_clear_storage_only_btn"),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Storage,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.size(4.dp))
+                                    Text("Storage", fontSize = 11.sp)
+                                }
+                                BouncyOutlinedButton(
+                                    onClick = onResetPermissionsOnly,
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("site_reset_permissions_btn"),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.RestartAlt,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.size(4.dp))
+                                    Text("Permissions", fontSize = 11.sp)
+                                }
+                            }
                             BouncyOutlinedButton(
                                 onClick = onClearSiteData,
                                 modifier = Modifier
@@ -490,12 +650,12 @@ fun PerSiteShieldSheet(
                                 shape = RoundedCornerShape(10.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.Cookie,
+                                    imageVector = Icons.Filled.DeleteOutline,
                                     contentDescription = null,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(Modifier.size(6.dp))
-                                Text("Clear Site Cookies & Storage", fontSize = 12.sp)
+                                Text("Clear All Site Data", fontSize = 12.sp)
                             }
                         }
                     }
@@ -556,12 +716,14 @@ private fun PermissionCycleChip(
     icon: ImageVector,
     label: String,
     state: Boolean?,
-    onCycle: (Boolean?) -> Unit
+    onCycle: (Boolean?) -> Unit,
+    defaultLabel: String = "Ask",
+    testTag: String? = null
 ) {
     val statusLabel = when (state) {
         true -> "Allow"
         false -> "Block"
-        null -> "Ask"
+        null -> defaultLabel
     }
     val chipBounce = rememberBouncyClickAnimation(pressedScale = 0.91f)
     FilterChip(
@@ -575,7 +737,10 @@ private fun PermissionCycleChip(
             onCycle(next)
         },
         interactionSource = chipBounce.interactionSource,
-        modifier = Modifier.bouncyScale(chipBounce),
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .bouncyScale(chipBounce)
+            .let { if (testTag != null) it.testTag(testTag) else it },
         leadingIcon = {
             Icon(icon, contentDescription = null, modifier = Modifier.size(14.dp))
         },

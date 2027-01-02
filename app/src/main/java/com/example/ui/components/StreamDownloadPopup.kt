@@ -46,7 +46,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -68,6 +71,8 @@ import coil.request.ImageRequest
 import com.example.R
 import com.example.downloads.BrowserDownloadManager
 import com.example.downloads.DownloadMetadataUtils
+import com.example.downloads.MediaRemuxPreflight
+import com.example.downloads.TrackMuxSupport
 import com.example.model.DownloadStreamHint
 import com.example.model.PendingDownloadRequest
 import com.example.model.StreamAudioOption
@@ -135,6 +140,21 @@ internal fun StreamDownloadSheetContent(
             ?: availableAudioOptions.firstOrNull { it.isDefault }
             ?: availableAudioOptions.firstOrNull()
     }
+    val preflightReport = remember(
+        request.url,
+        activeQualityOption,
+        effectiveSelectedAudio,
+        isAudioOnlySelected
+    ) {
+        MediaRemuxPreflight.inspect(
+            url = request.url,
+            quality = activeQualityOption,
+            audioOption = effectiveSelectedAudio,
+            isAudioOnly = isAudioOnlySelected,
+            isLive = activeQualityOption?.isLive == true
+        )
+    }
+    var showFormatMatrix by remember { mutableStateOf(false) }
 
     // Drag handle
     Box(
@@ -661,6 +681,138 @@ internal fun StreamDownloadSheetContent(
         }
     }
 
+    // Remuxer preflight output summary & supported-format matrix
+    val preflightAccent = when {
+        !preflightReport.canMuxToMp4 -> Color(0xFFDC2626)
+        preflightReport.warnings.isNotEmpty() -> Color(0xFFD97706)
+        else -> Color(0xFF16A34A)
+    }
+    val preflightStatusLabel = when {
+        !preflightReport.canMuxToMp4 -> "Unsupported"
+        preflightReport.videoCodecSupport == TrackMuxSupport.CONDITIONAL ||
+            preflightReport.audioCodecSupport == TrackMuxSupport.CONDITIONAL -> "Device-dependent"
+        else -> "Supported"
+    }
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("stream_preflight_card"),
+        shape = RoundedCornerShape(14.dp),
+        color = preflightAccent.copy(alpha = 0.08f),
+        border = BorderStroke(1.dp, preflightAccent.copy(alpha = 0.32f))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = preflightReport.outputSummary,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = appTheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = preflightAccent.copy(alpha = 0.16f)
+                ) {
+                    Text(
+                        text = preflightStatusLabel,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = preflightAccent,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
+            if (preflightReport.blockingReason != null) {
+                Text(
+                    text = preflightReport.blockingReason,
+                    fontSize = 11.sp,
+                    color = Color(0xFFDC2626),
+                    modifier = Modifier.testTag("stream_preflight_blocking_reason")
+                )
+            } else {
+                preflightReport.warnings.forEach { warning ->
+                    Text(
+                        text = "• $warning",
+                        fontSize = 10.5.sp,
+                        color = appTheme.onSurfaceVariant
+                    )
+                }
+            }
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = Color.Transparent,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clickable { showFormatMatrix = !showFormatMatrix }
+                    .testTag("stream_format_matrix_toggle")
+            ) {
+                Text(
+                    text = if (showFormatMatrix) "Hide supported formats" else "View supported formats",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = appTheme.primary,
+                    modifier = Modifier.padding(vertical = 4.dp)
+                )
+            }
+            if (showFormatMatrix) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("stream_format_matrix_panel"),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    HorizontalDivider(color = appTheme.cardBorder)
+                    preflightReport.formatMatrix.forEach { entry ->
+                        val entryColor = when (entry.mp4Support) {
+                            TrackMuxSupport.SUPPORTED -> Color(0xFF16A34A)
+                            TrackMuxSupport.CONDITIONAL -> Color(0xFFD97706)
+                            TrackMuxSupport.UNSUPPORTED -> Color(0xFFDC2626)
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${entry.category}: ${entry.format}",
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = appTheme.onSurface
+                                )
+                                Text(
+                                    text = entry.notes,
+                                    fontSize = 9.5.sp,
+                                    color = appTheme.onSurfaceVariant
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = entry.mp4Support.label,
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = entryColor
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // 4. Bottom pill buttons: Close (left) and Download (right)
     Row(
         modifier = Modifier
@@ -697,10 +849,13 @@ internal fun StreamDownloadSheetContent(
 
         BouncyButton(
             onClick = onDownload,
+            enabled = preflightReport.canMuxToMp4,
             shape = RoundedCornerShape(999.dp),
             colors = ButtonDefaults.buttonColors(
                 containerColor = if (isDangerousDownload) Color(0xFFB45309) else Color(0xFF16A34A),
-                contentColor = Color.White
+                contentColor = Color.White,
+                disabledContainerColor = appTheme.onSurfaceVariant.copy(alpha = 0.25f),
+                disabledContentColor = appTheme.onSurfaceVariant
             ),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
             modifier = Modifier
@@ -715,7 +870,11 @@ internal fun StreamDownloadSheetContent(
             )
             Spacer(modifier = Modifier.width(6.dp))
             Text(
-                text = if (isDangerousDownload) "Download Anyway" else "Download",
+                text = when {
+                    !preflightReport.canMuxToMp4 -> "Unsupported Format"
+                    isDangerousDownload -> "Download Anyway"
+                    else -> "Download"
+                },
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,

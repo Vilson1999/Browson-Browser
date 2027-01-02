@@ -140,11 +140,105 @@ object SystemWebViewEngine {
         return host == "localhost" || host == "127.0.0.1" || host == "::1"
     }
 
+    private val autoUpgradedHttpsHosts = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val httpFallbackHosts = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
     fun upgradeToHttpsIfNeeded(url: String, httpsOnlyMode: Boolean): String {
         val clean = url.trim()
         if (!httpsOnlyMode || !clean.startsWith("http://", ignoreCase = true)) return clean
         if (isLocalhostUrl(clean)) return clean
         return "https://" + clean.substring(7)
+    }
+
+    fun shouldUpgradeToHttps(url: String, httpsOnlyMode: Boolean): Boolean {
+        val clean = url.trim()
+        if (!httpsOnlyMode || !clean.startsWith("http://", ignoreCase = true)) return false
+        if (isLocalhostUrl(clean)) return false
+        val host = com.example.data.SiteSettingsStore.normalizeHost(clean)
+        if (host.isBlank()) return false
+        val allowFallback = com.example.data.SiteSettingsStore.getRule(host)?.allowHttpFallback
+        if (allowFallback == false) return true
+        if (allowFallback == true) return false
+        return host !in httpFallbackHosts
+    }
+
+    fun upgradeToHttpsWithSiteFallback(url: String, httpsOnlyMode: Boolean): String {
+        val clean = url.trim()
+        if (!shouldUpgradeToHttps(clean, httpsOnlyMode)) return clean
+        val upgraded = "https://" + clean.substring(7)
+        recordAutoUpgradedHttps(upgraded)
+        return upgraded
+    }
+
+    fun recordAutoUpgradedHttps(url: String?) {
+        val host = com.example.data.SiteSettingsStore.normalizeHost(url)
+        if (host.isNotBlank()) autoUpgradedHttpsHosts.add(host)
+    }
+
+    fun isAutoUpgradedHttps(url: String?): Boolean {
+        val host = com.example.data.SiteSettingsStore.normalizeHost(url)
+        return host.isNotBlank() && host in autoUpgradedHttpsHosts
+    }
+
+    fun recordHttpFallbackHost(url: String?) {
+        val host = com.example.data.SiteSettingsStore.normalizeHost(url)
+        if (host.isNotBlank()) {
+            httpFallbackHosts.add(host)
+            autoUpgradedHttpsHosts.remove(host)
+        }
+    }
+
+    fun isHttpFallbackHost(url: String?): Boolean {
+        val host = com.example.data.SiteSettingsStore.normalizeHost(url)
+        return host.isNotBlank() && host in httpFallbackHosts
+    }
+
+    fun clearHttpsFallbackSession() {
+        autoUpgradedHttpsHosts.clear()
+        httpFallbackHosts.clear()
+    }
+
+    fun downgradeToHttpIfPossible(url: String?): String? {
+        val clean = url?.trim().orEmpty()
+        if (!clean.startsWith("https://", ignoreCase = true)) return null
+        if (isLocalhostUrl(clean)) return null
+        return "http://" + clean.substring(8)
+    }
+
+    fun shouldFallbackToHttpOnError(
+        url: String?,
+        errorCode: Int,
+        errorDescription: String,
+        isSslError: Boolean
+    ): Boolean {
+        val clean = url?.trim().orEmpty()
+        if (!clean.startsWith("https://", ignoreCase = true)) return false
+        if (isLocalhostUrl(clean)) return false
+        val host = com.example.data.SiteSettingsStore.normalizeHost(clean)
+        if (host.isBlank()) return false
+        if (com.example.data.SiteSettingsStore.getRule(host)?.allowHttpFallback == false) return false
+        if (host in httpFallbackHosts) return false
+        // Only auto-downgrade hosts that were proactively upgraded from HTTP so direct HTTPS sites keep strict TLS errors.
+        if (host !in autoUpgradedHttpsHosts) return false
+        if (isSslError) return true
+        if (errorDescription.contains("ERR_INTERNET_DISCONNECTED", ignoreCase = true) ||
+            errorDescription.contains("ERR_NAME_NOT_RESOLVED", ignoreCase = true) ||
+            errorDescription.contains("ERR_ADDRESS_UNREACHABLE", ignoreCase = true) ||
+            errorCode == android.webkit.WebViewClient.ERROR_HOST_LOOKUP
+        ) {
+            return false
+        }
+        return errorDescription.contains("ERR_SSL", ignoreCase = true) ||
+            errorDescription.contains("ERR_CERT", ignoreCase = true) ||
+            errorDescription.contains("ERR_CONNECTION_REFUSED", ignoreCase = true) ||
+            errorDescription.contains("ERR_CONNECTION_RESET", ignoreCase = true) ||
+            errorDescription.contains("ERR_CONNECTION_CLOSED", ignoreCase = true) ||
+            errorDescription.contains("ERR_EMPTY_RESPONSE", ignoreCase = true) ||
+            errorDescription.contains("ERR_TIMED_OUT", ignoreCase = true) ||
+            errorDescription.contains("ERR_CONNECTION_TIMED_OUT", ignoreCase = true) ||
+            errorCode == android.webkit.WebViewClient.ERROR_CONNECT ||
+            errorCode == android.webkit.WebViewClient.ERROR_TIMEOUT ||
+            errorCode == android.webkit.WebViewClient.ERROR_FAILED_SSL_HANDSHAKE
     }
 
     fun updateActivePageUrl(url: String?) {
@@ -312,6 +406,63 @@ object SystemWebViewEngine {
                     }
                     runCatching { store.deleteProfile(INCOGNITO_PROFILE_NAME) }
                 }
+            }
+        }
+    }
+
+    fun clearSiteDataForOrigin(
+        domain: String,
+        isIncognito: Boolean,
+        clearCookies: Boolean = true,
+        clearStorage: Boolean = true,
+        clearGeolocation: Boolean = true
+    ) {
+        val cleanDomain = com.example.data.SiteSettingsStore.normalizeHost(domain)
+        if (cleanDomain.isBlank()) return
+        val origins = listOf(
+            "https://$cleanDomain",
+            "http://$cleanDomain",
+            "https://www.$cleanDomain",
+            "http://www.$cleanDomain"
+        )
+        val hasMultiProfile = runCatching {
+            WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
+        }.getOrDefault(false)
+        if (clearStorage) {
+            runCatching {
+                val ws = if (isIncognito) {
+                    if (hasMultiProfile) ProfileStore.getInstance().getProfile(INCOGNITO_PROFILE_NAME)?.webStorage else null
+                } else {
+                    WebStorage.getInstance()
+                }
+                ws?.let { storage -> origins.forEach { storage.deleteOrigin(it) } }
+            }
+        }
+        if (clearGeolocation) {
+            runCatching {
+                val gp = if (isIncognito) {
+                    if (hasMultiProfile) ProfileStore.getInstance().getProfile(INCOGNITO_PROFILE_NAME)?.geolocationPermissions else null
+                } else {
+                    android.webkit.GeolocationPermissions.getInstance()
+                }
+                gp?.let { perms -> origins.forEach { perms.clear(it) } }
+            }
+        }
+        if (clearCookies) {
+            runCatching {
+                if (isIncognito && !hasMultiProfile) return@runCatching
+                val cm = cookieManagerForProfile(isIncognito)
+                origins.forEach { origin ->
+                    val raw = cm.getCookie(origin).orEmpty()
+                    raw.split(";").forEach { pair ->
+                        val name = pair.substringBefore("=").trim()
+                        if (name.isNotBlank()) {
+                            cm.setCookie(origin, "$name=; Max-Age=0; path=/")
+                            cm.setCookie(origin, "$name=; Expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/; domain=.$cleanDomain")
+                        }
+                    }
+                }
+                cm.flush()
             }
         }
     }
@@ -641,7 +792,10 @@ object SystemWebViewEngine {
         if (settings.mixedContentMode != desiredMixedContent) {
             settings.mixedContentMode = desiredMixedContent
         }
-        if (settings.mediaPlaybackRequiresUserGesture) settings.mediaPlaybackRequiresUserGesture = false
+        val wantUserGesture = !config.autoplayAllowed
+        if (settings.mediaPlaybackRequiresUserGesture != wantUserGesture) {
+            settings.mediaPlaybackRequiresUserGesture = wantUserGesture
+        }
         if (settings.javaScriptCanOpenWindowsAutomatically) settings.javaScriptCanOpenWindowsAutomatically = false
         settings.setNeedInitialFocus(false)
         if (settings.allowFileAccess != config.allowFileAccess) {
