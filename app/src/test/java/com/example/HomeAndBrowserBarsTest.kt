@@ -705,5 +705,81 @@ class HomeAndBrowserBarsTest {
         composeRule.waitForIdle()
         assertTrue("Expected no about:blank navigation callbacks, got $reportedUrls", reportedUrls.isEmpty())
     }
+
+    @Test
+    fun `computeHomeGridRowMetrics fits exactly 8 full rows without clipping or 9th row peeking`() {
+        val sampleCases = listOf(
+            Triple(640.dp, 2.dp, 332.dp),   // 720x1600 gradient/wallpaper, single section
+            Triple(640.dp, 12.dp, 312.dp),  // 720x1600 Material card, single section
+            Triple(598.dp, 2.dp, 332.dp),   // 720x1600 with 3-pill menu bar
+            Triple(720.dp, 2.dp, 364.dp)    // taller 20:9 phone
+        )
+        for ((viewportHeight, topPadding, containerWidth) in sampleCases) {
+            val metrics = com.example.ui.components.computeHomeGridRowMetrics(
+                viewportHeight = viewportHeight,
+                topPadding = topPadding,
+                columns = 5,
+                containerWidth = containerWidth,
+                fontScale = 1f
+            )
+            val rowHeight = metrics.tileSize + metrics.labelGap + metrics.labelHeight
+            val eightRowsBottom = topPadding + (rowHeight * 8f) + (metrics.rowSpacing * 7f)
+            val ninthRowTop = eightRowsBottom + metrics.rowSpacing
+            assertTrue(
+                "Expected row 8 bottom ($eightRowsBottom) <= viewportHeight ($viewportHeight)",
+                eightRowsBottom <= viewportHeight + 0.1.dp
+            )
+            assertTrue(
+                "Expected row 9 top ($ninthRowTop) to align with viewportHeight ($viewportHeight)",
+                abs(ninthRowTop.value - viewportHeight.value) <= 0.2f
+            )
+            assertTrue("Expected tileSize >= 44dp, got ${metrics.tileSize}", metrics.tileSize >= 44.dp)
+        }
+    }
+
+    @Test
+    fun `home screen displays exactly 8 speed dial rows cleanly in portrait viewport`() {
+        val fiftyDials = (1..50).map { idx ->
+            SpeedDialItem(id = "sd$idx", title = "Site $idx", url = "https://site$idx.example")
+        }
+        composeRule.setContent {
+            BrowsonTheme(themeMode = ThemeMode.LIGHT) {
+                Box(modifier = Modifier.width(360.dp).height(706.dp)) {
+                    HomeScreen(
+                        searchQuery = "",
+                        speedDials = fiftyDials,
+                        bookmarks = emptyList(),
+                        onSearchQueryChange = {},
+                        onSearchSubmit = {},
+                        onSpeedDialClick = {},
+                        onEditSpeedDial = {},
+                        onRemoveSpeedDial = {},
+                        onBookmarkClick = {},
+                        onEditBookmark = {},
+                        onDeleteBookmark = {},
+                        onRemoveBookmark = {},
+                        showSpeedDials = true,
+                        showBookmarks = false,
+                        showRecent = false,
+                        showStatusBarSpacer = false
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val row1Bounds = composeRule.onNodeWithTag("speed_dial_site 1").getUnclippedBoundsInRoot()
+        val row8Bounds = composeRule.onNodeWithTag("speed_dial_site 36").getUnclippedBoundsInRoot()
+        val row9Bounds = composeRule.onNodeWithTag("speed_dial_site 41").getUnclippedBoundsInRoot()
+        assertTrue("Expected row 1 tile top near top of screen, got ${row1Bounds.top}", row1Bounds.top >= 60.dp)
+        assertTrue(
+            "Expected row 8 tile bottom (${row8Bounds.bottom}) comfortably inside 706dp viewport",
+            row8Bounds.bottom <= 695.dp
+        )
+        assertTrue(
+            "Expected row 9 tile top (${row9Bounds.top}) at or below 706dp viewport bottom",
+            row9Bounds.top >= 705.dp
+        )
+    }
 }
 

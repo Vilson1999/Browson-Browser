@@ -733,12 +733,15 @@ internal fun HomeFolderTile(
     copyFolderLabel: String? = null,
     copyFolderIcon: ImageVector? = null,
     onCopyFolder: (() -> Unit)? = null,
+    rowMetrics: HomeGridRowMetrics = HomeGridRowMetrics(),
     modifier: Modifier = Modifier
 ) {
     var showFolderMenu by remember { mutableStateOf(false) }
     val appTheme = LocalAppTheme.current
     val tileBounce = rememberBouncyClickAnimation(pressedScale = 0.88f)
-    val tileShape = RoundedCornerShape(14.dp)
+    val tileShape = RoundedCornerShape(rowMetrics.cornerRadius)
+    val miniCellSize = ((rowMetrics.tileSize - 10.dp) / 2f).coerceIn(16.dp, 24.dp)
+    val miniIconSize = (miniCellSize - 2.dp).coerceIn(14.dp, 20.dp)
     val resolvedTileAlpha = tileBackgroundAlpha.coerceIn(0f, 1f)
     val folderVisual = remember(folder.id, folder.name, items) {
         items.firstOrNull()?.copy(id = folder.id, title = folder.name)
@@ -765,10 +768,10 @@ internal fun HomeFolderTile(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Box(modifier = Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+            Box(modifier = Modifier.size(rowMetrics.tileSize), contentAlignment = Alignment.Center) {
                 Box(
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(rowMetrics.tileSize)
                         .graphicsLayer {
                             val s = (if (isDropTarget) 1.08f else 1f) * tileBounce.scale
                             scaleX = s
@@ -806,7 +809,7 @@ internal fun HomeFolderTile(
                                     val visual = preview.getOrNull(rowIdx * 2 + colIdx)
                                     Box(
                                         modifier = Modifier
-                                            .size(16.dp)
+                                            .size(miniCellSize)
                                             .clip(RoundedCornerShape(5.dp))
                                             .background(
                                                 if (visual != null) {
@@ -823,7 +826,7 @@ internal fun HomeFolderTile(
                                                 contentDescription = null,
                                                 fallbackText = visual.initial,
                                                 fallbackColor = Color(visual.colorHex),
-                                                iconSize = 14.dp,
+                                                iconSize = miniIconSize,
                                                 fallbackCornerRadius = 4.dp
                                             )
                                         }
@@ -921,18 +924,23 @@ internal fun HomeFolderTile(
                 }
             }
 
-            Spacer(modifier = Modifier.height(2.dp))
+            Spacer(modifier = Modifier.height(rowMetrics.labelGap))
 
-            Text(
-                text = folder.name,
-                fontSize = 10.5.sp,
-                lineHeight = 13.sp,
-                fontWeight = FontWeight.Medium,
-                color = appTheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center
-            )
+            Box(
+                modifier = Modifier.height(rowMetrics.labelHeight),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = folder.name,
+                    fontSize = 10.5.sp,
+                    lineHeight = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = appTheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center
+                )
+            }
         }
     }
 }

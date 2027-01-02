@@ -615,30 +615,12 @@ private fun PageMediaItemCard(
         else -> null
     }
     val showLiveBadge = item.hasManifestMetadata && item.isLiveStream
-    val techMetaText = listOfNotNull(
-        item.formatLabel?.takeIf { it.isNotBlank() },
-        item.codecHint?.takeIf { it.isNotBlank() },
-        PageMediaSniffer.formatFrameRateLabel(item.frameRate)?.takeIf { it.isNotBlank() }
-    ).joinToString(" • ").takeIf { it.isNotBlank() }
     val durationBadgeText = if (!showLiveBadge && item.durationSeconds > 0.0) {
         PageMediaSniffer.formatStreamDurationDisplay(item.durationSeconds)?.takeIf { it.isNotBlank() }
     } else null
     val audioDetailsBadgeText = item.audioDetails?.takeIf { it.isNotBlank() }
-    val fallbackTypeLabel = remember(item.url, item.kind, item.mimeHint) {
-        val lowerUrl = item.url.lowercase(java.util.Locale.ROOT)
-        val lowerMime = item.mimeHint.orEmpty().lowercase(java.util.Locale.ROOT)
-        when {
-            lowerUrl.contains(".m3u8") || lowerMime.contains("mpegurl") -> "HLS"
-            lowerUrl.contains(".mpd") || lowerMime.contains("dash+xml") -> "DASH"
-            item.kind == SniffedMediaKind.STREAM -> "Stream"
-            lowerUrl.contains(".mp4") || lowerMime.contains("video/mp4") -> "MP4"
-            lowerUrl.contains(".webm") || lowerMime.contains("webm") -> "WebM"
-            else -> item.kind.label
-        }
-    }
-    val row1FormatLabel = techMetaText ?: fallbackTypeLabel
-    val hasRow1 = showLiveBadge || item.isPlaying || row1FormatLabel.isNotBlank() ||
-        durationBadgeText != null || item.isDrmProtected || item.isMseBlob
+    val hasRow1 = item.isPlaying || showLiveBadge || durationBadgeText != null ||
+        sizeBadgeText != null || item.isDrmProtected || item.isMseBlob
     val isBlobUrl = item.url.startsWith("blob:", ignoreCase = true)
     val isStreamingMedia = !isBlobUrl && (
         item.kind == SniffedMediaKind.STREAM ||
@@ -750,7 +732,7 @@ private fun PageMediaItemCard(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                // Row 1: Stream format/type (HLS, DASH, Stream, M3U8, etc.) + duration
+                // Row 1: Playing + LIVE + duration + size (no HLS/DASH/format badge)
                 if (hasRow1) {
                     FlowRow(
                         modifier = Modifier
@@ -759,18 +741,11 @@ private fun PageMediaItemCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        if (row1FormatLabel.isNotBlank()) {
+                        if (item.isPlaying) {
                             MediaMetadataBadge(
-                                label = row1FormatLabel,
-                                accent = Color(0xFF4F46E5),
-                                modifier = Modifier.testTag("page_media_tech_$idx")
-                            )
-                        }
-                        if (durationBadgeText != null) {
-                            MediaMetadataBadge(
-                                label = durationBadgeText,
-                                accent = Color(0xFF0F766E),
-                                modifier = Modifier.testTag("page_media_duration_$idx")
+                                label = "Playing",
+                                accent = Color(0xFF16A34A),
+                                modifier = Modifier.testTag("page_media_playing_$idx")
                             )
                         }
                         if (showLiveBadge) {
@@ -780,11 +755,18 @@ private fun PageMediaItemCard(
                                 modifier = Modifier.testTag("page_media_live_$idx")
                             )
                         }
-                        if (item.isPlaying) {
+                        if (durationBadgeText != null) {
                             MediaMetadataBadge(
-                                label = "Playing",
-                                accent = Color(0xFF16A34A),
-                                modifier = Modifier.testTag("page_media_playing_$idx")
+                                label = durationBadgeText,
+                                accent = Color(0xFF0F766E),
+                                modifier = Modifier.testTag("page_media_duration_$idx")
+                            )
+                        }
+                        if (sizeBadgeText != null) {
+                            MediaMetadataBadge(
+                                label = sizeBadgeText,
+                                accent = Color(0xFF0284C7),
+                                modifier = Modifier.testTag("page_media_size_$idx")
                             )
                         }
                         if (item.isDrmProtected) {
@@ -840,21 +822,6 @@ private fun PageMediaItemCard(
                                 modifier = Modifier.testTag("page_media_audio_details_$idx")
                             )
                         }
-                    }
-                }
-
-                // Row 4: Size (e.g., 1.5 GB, 500 MB, ...)
-                if (sizeBadgeText != null) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("page_media_size_row_$idx")
-                    ) {
-                        MediaMetadataBadge(
-                            label = sizeBadgeText,
-                            accent = Color(0xFF0284C7),
-                            modifier = Modifier.testTag("page_media_size_$idx")
-                        )
                     }
                 }
             }

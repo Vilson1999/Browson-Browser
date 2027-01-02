@@ -66,7 +66,8 @@ fun SpeedDialSection(
     onCopyFolderToBookmark: ((HomeIconFolder) -> Unit)? = null,
     tileBackgroundAlpha: Float = 1f,
     dragState: HomeGridDragState = rememberHomeGridDragState(),
-    showFloatingOverlay: Boolean = true
+    showFloatingOverlay: Boolean = true,
+    rowMetrics: HomeGridRowMetrics = HomeGridRowMetrics()
 ) {
     val gridEntries = remember(items, folders) {
         buildHomeGridEntries(items = items, folders = folders, idSelector = { it.id })
@@ -97,7 +98,7 @@ fun SpeedDialSection(
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             val resolvedColumns = columns.coerceAtLeast(1)
-            Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(rowMetrics.rowSpacing)) {
                 gridEntries.chunked(resolvedColumns).forEach { rowEntries ->
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         rowEntries.forEach { entry ->
@@ -114,6 +115,7 @@ fun SpeedDialSection(
                                         onDragActiveChange = onDragActiveChange,
                                         onAddToBookmark = onAddToBookmarkClick?.let { handler -> { handler(item) } },
                                         tileBackgroundAlpha = tileBackgroundAlpha,
+                                        rowMetrics = rowMetrics,
                                         modifier = Modifier.weight(1f)
                                     )
                                 }
@@ -132,6 +134,7 @@ fun SpeedDialSection(
                                         copyFolderLabel = stringResource(R.string.folder_add_to_bookmarks),
                                         copyFolderIcon = Icons.Filled.BookmarkAdd,
                                         onCopyFolder = onCopyFolderToBookmark?.let { handler -> { handler(entry.folder) } },
+                                        rowMetrics = rowMetrics,
                                         modifier = Modifier.weight(1f)
                                     )
                                 }
@@ -160,12 +163,13 @@ internal fun SquareRoundedSpeedDialItem(
     onDrop: (sourceId: String, targetId: String, zone: DragHoverZone) -> Unit = { _, _, _ -> },
     onDragActiveChange: (Boolean) -> Unit = {},
     onAddToBookmark: (() -> Unit)? = null,
-    tileBackgroundAlpha: Float = 1f
+    tileBackgroundAlpha: Float = 1f,
+    rowMetrics: HomeGridRowMetrics = HomeGridRowMetrics()
 ) {
     var showContextMenu by remember { mutableStateOf(false) }
     val appTheme = LocalAppTheme.current
     val itemColor = Color(item.colorHex)
-    val tileShape = RoundedCornerShape(12.dp)
+    val tileShape = RoundedCornerShape(rowMetrics.cornerRadius)
     val tapBounce = rememberBouncyClickAnimation(pressedScale = 0.88f)
     val resolvedTileAlpha = tileBackgroundAlpha.coerceIn(0f, 1f)
 
@@ -185,10 +189,10 @@ internal fun SquareRoundedSpeedDialItem(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Box(modifier = Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+            Box(modifier = Modifier.size(rowMetrics.tileSize), contentAlignment = Alignment.Center) {
                 Box(
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(rowMetrics.tileSize)
                         .graphicsLayer {
                             val s = (if (isDropTarget) 1.08f else 1f) * tapBounce.scale
                             scaleX = s
@@ -219,7 +223,7 @@ internal fun SquareRoundedSpeedDialItem(
                         contentDescription = "${item.title} Logo",
                         fallbackText = item.initial,
                         fallbackColor = itemColor,
-                        iconSize = 34.dp
+                        iconSize = rowMetrics.iconSize
                     )
                 }
 
@@ -282,18 +286,23 @@ internal fun SquareRoundedSpeedDialItem(
                 }
             }
 
-            Spacer(modifier = Modifier.height(2.dp))
+            Spacer(modifier = Modifier.height(rowMetrics.labelGap))
 
-            Text(
-                text = item.title,
-                fontSize = 10.5.sp,
-                lineHeight = 13.sp,
-                fontWeight = FontWeight.Medium,
-                color = appTheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center
-            )
+            Box(
+                modifier = Modifier.height(rowMetrics.labelHeight),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = item.title,
+                    fontSize = 10.5.sp,
+                    lineHeight = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = appTheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center
+                )
+            }
         }
     }
 }

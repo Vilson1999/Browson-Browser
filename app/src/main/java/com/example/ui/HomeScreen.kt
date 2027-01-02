@@ -111,9 +111,11 @@ import com.example.ui.components.SearchSuggestionsDropdown
 import com.example.ui.components.SpeedDialSection
 import com.example.ui.components.buildHomeUrlIconSuggestions
 import com.example.ui.components.TopAddressBar
+import com.example.ui.components.HomeGridRowMetrics
 import com.example.ui.components.adaptiveHomeGridColumns
 import com.example.ui.components.adaptiveMaxContentWidth
 import com.example.ui.components.bouncyClickable
+import com.example.ui.components.computeHomeGridRowMetrics
 import com.example.ui.components.computeWindowWidthClass
 import com.example.ui.components.extractClipboardNavigableUrl
 import com.example.ui.components.extractDomain
@@ -527,17 +529,35 @@ fun HomeScreen(
                                     Spacer(modifier = Modifier.height(8.dp))
                                 }
 
-                                HorizontalPager(
-                                    state = pagerState,
+                                BoxWithConstraints(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .weight(1f)
-                                        .onGloballyPositioned { coords ->
-                                            homePagerBounds = coords.boundsInRoot()
-                                        },
-                                    userScrollEnabled = pages.size > 1 && !isDraggingHomeIcon,
-                                    beyondViewportPageCount = 1
-                                ) { pageIdx ->
+                                ) {
+                                    val gridTopPadding = if (isMaterialUi) 12.dp else 2.dp
+                                    val gridContainerWidth = if (isMaterialUi) {
+                                        (maxWidth - 20.dp).coerceAtLeast(0.dp)
+                                    } else {
+                                        (maxWidth - 4.dp).coerceAtLeast(0.dp)
+                                    }
+                                    val rowMetrics = computeHomeGridRowMetrics(
+                                        viewportHeight = maxHeight,
+                                        topPadding = gridTopPadding,
+                                        columns = gridColumns,
+                                        containerWidth = gridContainerWidth,
+                                        fontScale = density.fontScale
+                                    )
+
+                                    HorizontalPager(
+                                        state = pagerState,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .onGloballyPositioned { coords ->
+                                                homePagerBounds = coords.boundsInRoot()
+                                            },
+                                        userScrollEnabled = pages.size > 1 && !isDraggingHomeIcon,
+                                        beyondViewportPageCount = 1
+                                    ) { pageIdx ->
                                     val pageType = pages.getOrNull(pageIdx) ?: return@HorizontalPager
                                     val pageScrollState = rememberScrollState()
                                     val pageDragState = remember(pageType) { HomeGridDragState() }
@@ -648,7 +668,8 @@ fun HomeScreen(
                                                     onCopyFolderToBookmark = onCopySpeedDialFolderToBookmark,
                                                     tileBackgroundAlpha = wallpaperOverlayAlpha,
                                                     dragState = pageDragState,
-                                                    showFloatingOverlay = false
+                                                    showFloatingOverlay = false,
+                                                    rowMetrics = rowMetrics
                                                 )
                                                 1 -> BookmarkSection(
                                                     items = bookmarks,
@@ -675,7 +696,8 @@ fun HomeScreen(
                                                     onCopyFolderToSpeedDial = onCopyBookmarkFolderToSpeedDial,
                                                     tileBackgroundAlpha = wallpaperOverlayAlpha,
                                                     dragState = pageDragState,
-                                                    showFloatingOverlay = false
+                                                    showFloatingOverlay = false,
+                                                    rowMetrics = rowMetrics
                                                 )
                                                 else -> RecentVisitedIconsSection(
                                                     recentHistory = recentHistory,
@@ -697,7 +719,8 @@ fun HomeScreen(
                                                     columns = gridColumns,
                                                     tileBackgroundAlpha = wallpaperOverlayAlpha,
                                                     dragState = pageDragState,
-                                                    showFloatingOverlay = false
+                                                    showFloatingOverlay = false,
+                                                    rowMetrics = rowMetrics
                                                 )
                                             }
                                         }
@@ -729,6 +752,7 @@ fun HomeScreen(
                                         }
                                         Spacer(modifier = Modifier.height(8.dp))
                                     }
+                                }
                                 }
                             }
                         }
@@ -1095,7 +1119,8 @@ private fun RecentVisitedIconsSection(
     columns: Int = 5,
     tileBackgroundAlpha: Float = 1f,
     dragState: HomeGridDragState = rememberHomeGridDragState(),
-    showFloatingOverlay: Boolean = true
+    showFloatingOverlay: Boolean = true,
+    rowMetrics: HomeGridRowMetrics = HomeGridRowMetrics()
 ) {
     val appTheme = LocalAppTheme.current
     val isDark = appTheme.isDark || appTheme.isAmoled
@@ -1157,7 +1182,7 @@ private fun RecentVisitedIconsSection(
                     }
                 }
             } else {
-                Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(rowMetrics.rowSpacing)) {
                     gridEntries.chunked(resolvedColumns).forEach { rowEntries ->
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             rowEntries.forEach { entry ->
@@ -1174,6 +1199,7 @@ private fun RecentVisitedIconsSection(
                                             onAddToBookmark = onAddToBookmarkClick?.let { handler -> { handler(item) } },
                                             onDelete = onDeleteClick?.let { handler -> { handler(item) } },
                                             tileBackgroundAlpha = tileBackgroundAlpha,
+                                            rowMetrics = rowMetrics,
                                             modifier = Modifier.weight(1f)
                                         )
                                     }
@@ -1188,6 +1214,7 @@ private fun RecentVisitedIconsSection(
                                             onDragActiveChange = onDragActiveChange,
                                             tileTagPrefix = "recent",
                                             tileBackgroundAlpha = tileBackgroundAlpha,
+                                            rowMetrics = rowMetrics,
                                             modifier = Modifier.weight(1f)
                                         )
                                     }
@@ -1217,6 +1244,7 @@ private fun RecentWebsiteIconItem(
     onAddToBookmark: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
     tileBackgroundAlpha: Float = 1f,
+    rowMetrics: HomeGridRowMetrics = HomeGridRowMetrics(),
     modifier: Modifier = Modifier
 ) {
     var showContextMenu by remember { mutableStateOf(false) }
@@ -1224,7 +1252,7 @@ private fun RecentWebsiteIconItem(
     val appTheme = LocalAppTheme.current
     val host = extractDomain(item.url)
     val isDark = appTheme.isDark || appTheme.isAmoled
-    val tileShape = RoundedCornerShape(12.dp)
+    val tileShape = RoundedCornerShape(rowMetrics.cornerRadius)
     val tapBounce = rememberBouncyClickAnimation(pressedScale = 0.88f)
     val visual = remember(item.url, item.title, isDark) { item.toTileVisual(isDark) }
     val resolvedTileAlpha = tileBackgroundAlpha.coerceIn(0f, 1f)
@@ -1244,10 +1272,10 @@ private fun RecentWebsiteIconItem(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Box(modifier = Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+            Box(modifier = Modifier.size(rowMetrics.tileSize), contentAlignment = Alignment.Center) {
                 Box(
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(rowMetrics.tileSize)
                         .graphicsLayer {
                             val s = (if (isDropTarget) 1.08f else 1f) * tapBounce.scale
                             scaleX = s
@@ -1282,7 +1310,7 @@ private fun RecentWebsiteIconItem(
                         contentDescription = "${item.title} Logo",
                         fallbackText = item.title.ifBlank { host }.take(1),
                         fallbackColor = if (isDark) Color(0xFF0F766E) else Color(0xFF14B8A6),
-                        iconSize = 34.dp
+                        iconSize = rowMetrics.iconSize
                     )
                 }
 
@@ -1351,18 +1379,23 @@ private fun RecentWebsiteIconItem(
                 }
             }
 
-            Spacer(modifier = Modifier.height(2.dp))
+            Spacer(modifier = Modifier.height(rowMetrics.labelGap))
 
-            Text(
-                text = item.title.ifBlank { host },
-                fontSize = 10.5.sp,
-                lineHeight = 13.sp,
-                fontWeight = FontWeight.Medium,
-                color = appTheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center
-            )
+            Box(
+                modifier = Modifier.height(rowMetrics.labelHeight),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = item.title.ifBlank { host },
+                    fontSize = 10.5.sp,
+                    lineHeight = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = appTheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center
+                )
+            }
         }
     }
 }

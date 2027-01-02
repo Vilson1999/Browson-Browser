@@ -52,6 +52,66 @@ fun adaptiveMaxContentWidth(
     BrowserWindowWidthClass.EXPANDED -> 860.dp
 }
 
+const val HOME_GRID_VISIBLE_ROWS = 8
+
+data class HomeGridRowMetrics(
+    val tileSize: Dp = 44.dp,
+    val iconSize: Dp = 34.dp,
+    val rowSpacing: Dp = 6.dp,
+    val labelGap: Dp = 2.dp,
+    val labelHeight: Dp = 15.dp,
+    val cornerRadius: Dp = 12.dp
+)
+
+fun computeHomeGridRowMetrics(
+    viewportHeight: Dp,
+    topPadding: Dp,
+    columns: Int,
+    containerWidth: Dp,
+    fontScale: Float = 1f,
+    visibleRows: Int = HOME_GRID_VISIBLE_ROWS
+): HomeGridRowMetrics {
+    val safeRows = visibleRows.coerceAtLeast(1)
+    val safeFontScale = fontScale.coerceAtLeast(0.85f)
+    val labelHeight = (15f * safeFontScale).dp
+    val labelGap = 3.dp
+
+    val usableHeight = (viewportHeight - topPadding).coerceAtLeast(0.dp)
+    if (usableHeight <= 0.dp || viewportHeight < 420.dp) {
+        return HomeGridRowMetrics(
+            tileSize = 44.dp,
+            iconSize = 34.dp,
+            rowSpacing = 6.dp,
+            labelGap = 2.dp,
+            labelHeight = labelHeight,
+            cornerRadius = 12.dp
+        )
+    }
+
+    val targetRowPitch = usableHeight / safeRows.toFloat()
+    val desiredSpacing = (targetRowPitch * 0.14f).coerceIn(6.dp, 20.dp)
+    val safeColumns = columns.coerceAtLeast(1)
+    val maxTileByWidth = if (containerWidth > 0.dp) {
+        ((containerWidth / safeColumns.toFloat()) - 10.dp).coerceIn(44.dp, 58.dp)
+    } else {
+        56.dp
+    }
+    val rawTileSize = targetRowPitch - desiredSpacing - labelGap - labelHeight
+    val tileSize = rawTileSize.coerceIn(44.dp, maxTileByWidth)
+    val actualRowSpacing = (targetRowPitch - tileSize - labelGap - labelHeight).coerceAtLeast(6.dp)
+    val iconSize = (tileSize * 0.76f).coerceIn(32.dp, 44.dp)
+    val cornerRadius = (tileSize * 0.27f).coerceIn(12.dp, 16.dp)
+
+    return HomeGridRowMetrics(
+        tileSize = tileSize,
+        iconSize = iconSize,
+        rowSpacing = actualRowSpacing,
+        labelGap = labelGap,
+        labelHeight = labelHeight,
+        cornerRadius = cornerRadius
+    )
+}
+
 @Composable
 fun PredictiveBackSurface(
     enabled: Boolean = true,

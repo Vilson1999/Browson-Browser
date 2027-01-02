@@ -70,7 +70,8 @@ fun BookmarkSection(
     onCopyFolderToSpeedDial: ((HomeIconFolder) -> Unit)? = null,
     tileBackgroundAlpha: Float = 1f,
     dragState: HomeGridDragState = rememberHomeGridDragState(),
-    showFloatingOverlay: Boolean = true
+    showFloatingOverlay: Boolean = true,
+    rowMetrics: HomeGridRowMetrics = HomeGridRowMetrics()
 ) {
     val orderedItems = remember(items, customOrder) {
         applyCustomItemOrder(items = items, customOrderKeys = customOrder, keySelector = { it.id })
@@ -104,7 +105,7 @@ fun BookmarkSection(
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             val resolvedColumns = columns.coerceAtLeast(1)
-            Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(rowMetrics.rowSpacing)) {
                 gridEntries.chunked(resolvedColumns).forEach { rowEntries ->
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         rowEntries.forEach { entry ->
@@ -122,6 +123,7 @@ fun BookmarkSection(
                                         onDragActiveChange = onDragActiveChange,
                                         onAddToSpeedDial = onAddToSpeedDialClick?.let { handler -> { handler(item) } },
                                         tileBackgroundAlpha = tileBackgroundAlpha,
+                                        rowMetrics = rowMetrics,
                                         modifier = Modifier.weight(1f)
                                     )
                                 }
@@ -140,6 +142,7 @@ fun BookmarkSection(
                                         copyFolderLabel = stringResource(R.string.folder_add_to_speed_dial),
                                         copyFolderIcon = Icons.Filled.Speed,
                                         onCopyFolder = onCopyFolderToSpeedDial?.let { handler -> { handler(entry.folder) } },
+                                        rowMetrics = rowMetrics,
                                         modifier = Modifier.weight(1f)
                                     )
                                 }
@@ -169,11 +172,12 @@ internal fun BookmarkIconItem(
     onDrop: (sourceId: String, targetId: String, zone: DragHoverZone) -> Unit = { _, _, _ -> },
     onDragActiveChange: (Boolean) -> Unit = {},
     onAddToSpeedDial: (() -> Unit)? = null,
-    tileBackgroundAlpha: Float = 1f
+    tileBackgroundAlpha: Float = 1f,
+    rowMetrics: HomeGridRowMetrics = HomeGridRowMetrics()
 ) {
     var showContextMenu by remember { mutableStateOf(false) }
     val appTheme = LocalAppTheme.current
-    val tileShape = RoundedCornerShape(12.dp)
+    val tileShape = RoundedCornerShape(rowMetrics.cornerRadius)
     val tapBounce = rememberBouncyClickAnimation(pressedScale = 0.88f)
     val resolvedTileAlpha = tileBackgroundAlpha.coerceIn(0f, 1f)
 
@@ -191,10 +195,10 @@ internal fun BookmarkIconItem(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Box(modifier = Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+            Box(modifier = Modifier.size(rowMetrics.tileSize), contentAlignment = Alignment.Center) {
                 Box(
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(rowMetrics.tileSize)
                         .graphicsLayer {
                             val s = (if (isDropTarget) 1.08f else 1f) * tapBounce.scale
                             scaleX = s
@@ -225,7 +229,7 @@ internal fun BookmarkIconItem(
                         contentDescription = "${item.title} Logo",
                         fallbackText = item.initial,
                         fallbackColor = Color(item.colorHex),
-                        iconSize = 34.dp
+                        iconSize = rowMetrics.iconSize
                     )
                 }
 
@@ -309,18 +313,23 @@ internal fun BookmarkIconItem(
                 }
             }
 
-            Spacer(modifier = Modifier.height(2.dp))
+            Spacer(modifier = Modifier.height(rowMetrics.labelGap))
 
-            Text(
-                text = item.title,
-                fontSize = 10.5.sp,
-                lineHeight = 13.sp,
-                fontWeight = FontWeight.Medium,
-                color = appTheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center
-            )
+            Box(
+                modifier = Modifier.height(rowMetrics.labelHeight),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = item.title,
+                    fontSize = 10.5.sp,
+                    lineHeight = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = appTheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center
+                )
+            }
         }
     }
 }
