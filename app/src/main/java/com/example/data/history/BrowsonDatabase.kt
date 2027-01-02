@@ -19,7 +19,7 @@ import com.example.data.downloads.DownloadEntity
         BookmarkFolderEntity::class,
         DownloadEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = true
 )
 abstract class BrowsonDatabase : RoomDatabase() {
@@ -118,6 +118,14 @@ abstract class BrowsonDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `downloads` ADD COLUMN `lastPhase` TEXT DEFAULT NULL")
+                db.execSQL("ALTER TABLE `downloads` ADD COLUMN `failureCategory` TEXT DEFAULT NULL")
+                db.execSQL("ALTER TABLE `downloads` ADD COLUMN `recoveryHint` TEXT DEFAULT NULL")
+            }
+        }
+
         fun getInstance(context: Context): BrowsonDatabase {
             val appCtx = context.applicationContext ?: context
             val dbPath = appCtx.getDatabasePath("browson_browser.db").absolutePath
@@ -138,7 +146,7 @@ abstract class BrowsonDatabase : RoomDatabase() {
                         BrowsonDatabase::class.java,
                         "browson_browser.db"
                     )
-                        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                         .build()
                         .also {
                             INSTANCE = it

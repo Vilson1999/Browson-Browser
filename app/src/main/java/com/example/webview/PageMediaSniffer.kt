@@ -1951,33 +1951,154 @@ object PageMediaSniffer {
             }
             true
         }
-        // Final pass: if multiple unverified streams share the exact same embed referer, title, host,
-        // parent directory, and identical quality summary, keep only the highest-ranked representative.
-        val seenSameEmbedStreamKeys = HashSet<String>()
-        val deduped = filtered.sortedWith(
+        return collapseDuplicateStreamCards(filtered).take(maxItems)
+    }
+
+    /**
+     * Collapses duplicate stream cards representing the same logical stream (e.g. mirror CDNs,
+     * rotating query tokens, or multiple player embeds of the same movie/episode) into a single
+     * card containing the union of all discovered qualities, audio languages, and best size.
+     */
+    fun collapseDuplicateStreamCards(items: List<SniffedMediaItem>): List<SniffedMediaItem> {
+        if (items.size <= 1) return items
+
+        fun mergeStreamMetadata(winner: SniffedMediaItem, dup: SniffedMediaItem): SniffedMediaItem {
+            val winnerValidSize = winner.sizeBytes?.takeIf { isValidNonChunkSize(winner.url, it) }
+            val dupValidSize = dup.sizeBytes?.takeIf { isValidNonChunkSize(dup.url, it) }
+            val mergedSize = when {
+                winnerValidSize != null && dupValidSize != null -> maxOf(winnerValidSize, dupValidSize)
+                else -> winnerValidSize ?: dupValidSize
+            }
+            val mergedEst = when {
+                winner.estimatedSizeBytes != null && dup.estimatedSizeBytes != null ->
+                    maxOf(winner.estimatedSizeBytes, dup.estimatedSizeBytes)
+                else -> winner.estimatedSizeBytes ?: dup.estimatedSizeBytes
+            }
+            val mergedQualities = mergeSortedQualities(winner.availableQualities, dup.availableQualities)
+            val mergedLangs = dedupeLanguages(winner.audioLanguage, dup.audioLanguage)
+            val mergedQualityLabel = when {
+                winner.qualityLabel.isNullOrBlank() -> dup.qualityLabel
+                dup.qualityLabel.isNullOrBlank() -> winner.qualityLabel
+                dup.availableQualities.size > winner.availableQualities.size -> dup.qualityLabel
+                winner.availableQualities.size > dup.availableQualities.size -> winner.qualityLabel
+                (dup.qualityLabel?.length ?: 0) > (winner.qualityLabel?.length ?: 0) -> dup.qualityLabel
+                else -> winner.qualityLabel
+            }
+            return winner.copy(
+                title = pickBestMediaTitle(
+                    existing = winner.title,
+                    candidate = dup.title,
+                    mediaUrl = winner.url,
+                    pageUrl = winner.refererUrl ?: dup.refererUrl
+                ).ifBlank { winner.title },
+                sizeBytes = mergedSize,
+                estimatedSizeBytes = mergedEst,
+                qualityLabel = mergedQualityLabel,
+                availableQualities = mergedQualities,
+                audioLanguage = mergedLangs,
+                durationSeconds = maxOf(winner.durationSeconds, dup.durationSeconds),
+                thumbnailUrl = winner.thumbnailUrl ?: dup.thumbnailUrl,
+                codecHint = winner.codecHint?.takeIf { it.isNotBlank() } ?: dup.codecHint,
+                audioDetails = winner.audioDetails?.takeIf { it.isNotBlank() } ?: dup.audioDetails,
+                bitrateBps = maxOf(winner.bitrateBps ?: 0L, dup.bitrateBps ?: 0L).takeIf { it > 0L },
+                frameRate = maxOf(winner.frameRate, dup.frameRate),
+                formatLabel = winner.formatLabel?.takeIf { it.isNotBlank() } ?: dup.formatLabel,
+                hasManifestMetadata = winner.hasManifestMetadata || dup.hasManifestMetadata,
+                isPlaying = winner.isPlaying || dup.isPlaying,
+                isDrmProtected = winner.isDrmProtected || dup.isDrmProtected,
+                isMetadataLoading = winner.isMetadataLoading && dup.isMetadataLoading,
+                detectedAtMs = maxOf(winner.detectedAtMs, dup.detectedAtMs)
+            )
+        }
+
+        fun normalizeRef(raw: String?): String =
+            raw.orEmpty().trim().substringBefore('#').lowercase(Locale.ROOT)
+
+        fun normalizeTitleForGroup(item: SniffedMediaItem): String {
+            val raw = item.title.trim()
+            return (cleanMediaTitle(raw, item.refererUrl) ?: raw)
+                .replace(Regex("""\s+"""), " ")
+                .trim()
+                .lowercase(Locale.ROOT)
+        }
+
+        fun durationBucket(seconds: Double): Long =
+            if (seconds > 0.0) kotlin.math.round(seconds / 5.0).toLong() else 0L
+
+        val sorted = items.sortedWith(
             compareBy<SniffedMediaItem> { mediaPriorityRank(it) }
                 .thenByDescending { it.hasManifestMetadata }
-                .thenByDescending { isLikelyMasterPlaylistUrl(it.url) }
+                .thenByDescending { !it.isVariantPlaylist && isLikelyMasterPlaylistUrl(it.url) }
                 .thenByDescending { it.availableQualities.size }
+                .thenByDescending { (it.audioLanguage?.split(',')?.size ?: 0) }
+                .thenByDescending { it.codecHint?.contains("H.264", ignoreCase = true) == true || it.codecHint?.contains("AVC", ignoreCase = true) == true }
                 .thenByDescending { it.detectedAtMs }
-        ).filter { item ->
-            if (item.kind != SniffedMediaKind.STREAM || item.isMseBlob) return@filter true
-            val ref = item.refererUrl?.trim().orEmpty()
-            val title = item.title.trim()
-            val parentKey = extractParentPathKey(item.url)
-            if (ref.isEmpty() || title.length < 6 || parentKey == null) return@filter true
-            if (item.hasManifestMetadata && !item.isVariantPlaylist && isLikelyMasterPlaylistUrl(item.url)) {
-                return@filter true
+        )
+
+        val result = mutableListOf<SniffedMediaItem>()
+        for (item in sorted) {
+            if (item.kind != SniffedMediaKind.STREAM || item.isMseBlob) {
+                result += item
+                continue
             }
-            val qualSig = if (item.availableQualities.isNotEmpty()) {
+            val itemRef = normalizeRef(item.refererUrl)
+            val itemTitle = normalizeTitleForGroup(item)
+            val itemParent = extractParentPathKey(item.url)
+            val itemDur = item.durationSeconds
+            val itemDurBucket = durationBucket(itemDur)
+            val itemFormat = item.formatLabel.orEmpty().trim().uppercase(Locale.ROOT)
+            val itemQualSig = if (item.availableQualities.isNotEmpty()) {
                 item.availableQualities.joinToString(",")
             } else {
                 item.qualityLabel.orEmpty()
+            }.trim().lowercase(Locale.ROOT)
+            val itemAudioSig = item.audioLanguage.orEmpty().trim().lowercase(Locale.ROOT)
+
+            val matchIdx = result.indexOfFirst { existing ->
+                if (existing.kind != SniffedMediaKind.STREAM || existing.isMseBlob) return@indexOfFirst false
+                val exRef = normalizeRef(existing.refererUrl)
+                val exTitle = normalizeTitleForGroup(existing)
+                val exParent = extractParentPathKey(existing.url)
+                val exDur = existing.durationSeconds
+                val exDurBucket = durationBucket(exDur)
+                val exFormat = existing.formatLabel.orEmpty().trim().uppercase(Locale.ROOT)
+                val exQualSig = if (existing.availableQualities.isNotEmpty()) {
+                    existing.availableQualities.joinToString(",")
+                } else {
+                    existing.qualityLabel.orEmpty()
+                }.trim().lowercase(Locale.ROOT)
+                val exAudioSig = existing.audioLanguage.orEmpty().trim().lowercase(Locale.ROOT)
+
+                // Never merge clearly different durations (>10s apart).
+                if (exDur > 0.0 && itemDur > 0.0 && kotlin.math.abs(exDur - itemDur) > 10.0) {
+                    return@indexOfFirst false
+                }
+                // Never merge different explicit formats (e.g. HLS vs DASH).
+                if (exFormat.isNotEmpty() && itemFormat.isNotEmpty() && exFormat != itemFormat) {
+                    return@indexOfFirst false
+                }
+                val samePage = itemRef.isNotEmpty() && itemRef == exRef
+                val sameParent = itemParent != null && itemParent == exParent
+                val sameTitle = itemTitle.length >= 6 && itemTitle == exTitle
+
+                // 1. Same page + same stream title + matching duration or identical quality/audio signature (handles CDN mirrors & tokens).
+                val isMirrorDuplicate = samePage && sameTitle && (
+                    (itemDurBucket > 0L && itemDurBucket == exDurBucket) ||
+                        (itemQualSig.isNotEmpty() && itemQualSig == exQualSig) ||
+                        (itemAudioSig.isNotEmpty() && itemAudioSig == exAudioSig && itemDurBucket == exDurBucket)
+                    )
+                // 2. Same embed referer + same title + same parent directory (unverified/Auto duplicates).
+                val isSameFolderDuplicate = samePage && sameTitle && sameParent
+                isMirrorDuplicate || isSameFolderDuplicate
             }
-            val groupKey = "${ref.lowercase(Locale.ROOT)}|${title.lowercase(Locale.ROOT)}|$parentKey|${qualSig.lowercase(Locale.ROOT)}|${item.audioLanguage.orEmpty().lowercase(Locale.ROOT)}"
-            seenSameEmbedStreamKeys.add(groupKey)
+
+            if (matchIdx >= 0) {
+                result[matchIdx] = mergeStreamMetadata(result[matchIdx], item)
+            } else {
+                result += item
+            }
         }
-        return deduped.take(maxItems)
+        return result
     }
 
     fun isMainVideoItem(item: SniffedMediaItem): Boolean = mediaPriorityRank(item) <= 2
@@ -3668,6 +3789,8 @@ object PageMediaSniffer {
         var hasSeparateAudioRenditions = false
         var bestEstimatedAudioBw = 0L
         var totalDurationSec = 0.0
+        var totalByteRangeBytes = 0L
+        var byteRangeCount = 0
         var hasExtInf = false
         var hasEndList = false
         var isDeclaredVod = false
@@ -3742,7 +3865,17 @@ object PageMediaSniffer {
                     }
                     val fps = parseFrameRate(attrs["FRAME-RATE"])
                     val codecs = attrs["CODECS"]?.takeIf { it.isNotBlank() }
-                    if (h > bestHeight || (h == bestHeight && bandwidth > bestBandwidth)) {
+                    val isAudioOnlyVariant = h <= 0 &&
+                        codecs != null &&
+                        formatPrimaryVideoCodecDisplay(codecs) == null &&
+                        formatPrimaryAudioCodecDisplay(codecs) != null
+                    if (isAudioOnlyVariant) {
+                        val aCodec = formatPrimaryAudioCodecDisplay(codecs)
+                        if (aCodec != null) audioCodecs.add(aCodec)
+                        val aBw = avgBw.takeIf { it > 0L } ?: peakBw
+                        if (aBw > bestEstimatedAudioBw) bestEstimatedAudioBw = aBw
+                        pendingStreamInfNeedsHeight = false
+                    } else if (h > bestHeight || (h == bestHeight && bandwidth > bestBandwidth)) {
                         bestHeight = h
                         bestWidth = w
                         bestBandwidth = bandwidth
@@ -3776,6 +3909,13 @@ object PageMediaSniffer {
                     if (aCodec != null) audioCodecs.add(aCodec)
                     val estAud = estimateAudioBitrateFromHints(attrs["CODECS"], attrs["CHANNELS"])
                     if (estAud > bestEstimatedAudioBw) bestEstimatedAudioBw = estAud
+                }
+                line.startsWith("#EXT-X-BYTERANGE:", ignoreCase = true) -> {
+                    val rangeLen = line.substringAfter(':').trim().substringBefore('@').toLongOrNull()
+                    if (rangeLen != null && rangeLen > 0L) {
+                        totalByteRangeBytes += rangeLen
+                        byteRangeCount++
+                    }
                 }
                 line.startsWith("#EXTINF:", ignoreCase = true) -> {
                     hasExtInf = true
@@ -3818,6 +3958,8 @@ object PageMediaSniffer {
         val bitrateForEstimate = (bestAverageBandwidth.takeIf { it > 0L } ?: bestBandwidth) + separateAudioBwForEstimate
         val estimatedSize = if (!isLive && bitrateForEstimate > 0L && totalDurationSec >= 1.0) {
             ((bitrateForEstimate / 8.0) * totalDurationSec).toLong().takeIf { it > 0L }
+        } else if (!isLive && byteRangeCount > 0 && totalByteRangeBytes > 0L) {
+            totalByteRangeBytes
         } else {
             null
         }
@@ -4004,24 +4146,34 @@ object PageMediaSniffer {
                         val rAttrs = MPD_ATTR_REGEX.findAll(repMatch.groupValues[1])
                             .associate { it.groupValues[1].lowercase(Locale.ROOT) to it.groupValues[2] }
                         val rMime = rAttrs["mimetype"]?.lowercase(Locale.ROOT) ?: mimeType
-                        if (rMime.startsWith("audio/")) {
+                        val codecs = rAttrs["codecs"] ?: attrs["codecs"]
+                        val inferredAudio = rMime.isEmpty() && codecs != null &&
+                            formatPrimaryAudioCodecDisplay(codecs) != null &&
+                            formatPrimaryVideoCodecDisplay(codecs) == null
+                        val inferredVideo = rMime.isEmpty() && codecs != null &&
+                            formatPrimaryVideoCodecDisplay(codecs) != null
+                        if (rMime.startsWith("audio/") || inferredAudio) {
                             val bw = rAttrs["bandwidth"]?.toLongOrNull() ?: 0L
                             if (bw > bestAudioBandwidth) {
                                 bestAudioBandwidth = bw
-                                bestAudioCodecs = rAttrs["codecs"] ?: attrs["codecs"]
+                                bestAudioCodecs = codecs
+                            } else if (bestAudioCodecs == null && !codecs.isNullOrBlank()) {
+                                bestAudioCodecs = codecs
                             }
-                            normalizeAudioLanguage(rAttrs["lang"])?.let { audioLanguages.add(it) }
+                            (normalizeAudioLanguage(rAttrs["lang"]) ?: normalizeAudioLanguage(attrs["lang"]))
+                                ?.let { audioLanguages.add(it) }
                             audioTrackCount++
                             continue
                         }
-                        if (!isVideoSet && !rMime.startsWith("video/") && rAttrs["height"] == null && rAttrs["width"] == null) {
+                        if (!isVideoSet && !rMime.startsWith("video/") && !inferredVideo &&
+                            rAttrs["height"] == null && rAttrs["width"] == null
+                        ) {
                             continue
                         }
                         val w = rAttrs["width"]?.toIntOrNull() ?: 0
                         val rawH = rAttrs["height"]?.toIntOrNull() ?: 0
                         val h = effectiveVideoHeight(w, rawH)
                         val bw = rAttrs["bandwidth"]?.toLongOrNull() ?: 0L
-                        val codecs = rAttrs["codecs"] ?: attrs["codecs"]
                         val fps = parseFrameRate(rAttrs["framerate"] ?: attrs["framerate"])
                         if (h >= 120) {
                             allHeights.add(h)
@@ -4045,11 +4197,17 @@ object PageMediaSniffer {
                 val attrs = MPD_ATTR_REGEX.findAll(match.groupValues[1])
                     .associate { it.groupValues[1].lowercase(Locale.ROOT) to it.groupValues[2] }
                 val rMime = attrs["mimetype"]?.lowercase(Locale.ROOT).orEmpty()
+                val codecs = attrs["codecs"]
                 val bw = attrs["bandwidth"]?.toLongOrNull() ?: 0L
-                if (rMime.startsWith("audio/")) {
+                val inferredAudio = rMime.isEmpty() && codecs != null &&
+                    formatPrimaryAudioCodecDisplay(codecs) != null &&
+                    formatPrimaryVideoCodecDisplay(codecs) == null
+                if (rMime.startsWith("audio/") || inferredAudio) {
                     if (bw > bestAudioBandwidth) {
                         bestAudioBandwidth = bw
-                        bestAudioCodecs = attrs["codecs"]
+                        bestAudioCodecs = codecs
+                    } else if (bestAudioCodecs == null && !codecs.isNullOrBlank()) {
+                        bestAudioCodecs = codecs
                     }
                     normalizeAudioLanguage(attrs["lang"])?.let { audioLanguages.add(it) }
                     audioTrackCount++

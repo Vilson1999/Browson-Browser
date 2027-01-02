@@ -34,7 +34,10 @@ data class DownloadEntity(
     val directoryType: String? = null,
     val treeUri: String? = null,
     val etag: String? = null,
-    val lastModified: String? = null
+    val lastModified: String? = null,
+    val lastPhase: String? = null,
+    val failureCategory: String? = null,
+    val recoveryHint: String? = null
 ) {
     fun toDownloadItem(): DownloadItem {
         val parsedStatus = runCatching { DownloadStatus.valueOf(status) }
@@ -59,7 +62,10 @@ data class DownloadEntity(
             directoryType = directoryType,
             treeUri = treeUri,
             etag = etag,
-            lastModified = lastModified
+            lastModified = lastModified,
+            lastPhase = lastPhase,
+            failureCategory = failureCategory,
+            recoveryHint = recoveryHint
         )
     }
 }
@@ -84,5 +90,8 @@ fun DownloadItem.toEntity(): DownloadEntity = DownloadEntity(
     directoryType = directoryType,
     treeUri = treeUri,
     etag = etag,
-    lastModified = lastModified
+    lastModified = lastModified,
+    lastPhase = lastPhase,
+    failureCategory = failureCategory,
+    recoveryHint = recoveryHint
 )

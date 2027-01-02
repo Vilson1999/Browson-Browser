@@ -206,7 +206,7 @@ internal fun BrowserHeaderBar(
     val innerContentAlpha = if (morph >= 0.999f) 1f else (0.35f + morph * 0.65f).coerceIn(0f, 1f)
     val useGradientAddressBar = !hasSiteBarColor && appTheme.hasExplicitUiGradient
     val gradientBarBrush = if (useGradientAddressBar) appTheme.uiGradientBarBrush else null
-    val frostedBarBrush = if (useGradientAddressBar) appTheme.uiGradientFrostedBarBrush(enabled = appTheme.allowBlur, alphaFactor = 0.50f) else null
+    val frostedBarBrush = if (useGradientAddressBar) appTheme.uiGradientFrostedBarBrush(enabled = appTheme.allowBlur, alphaFactor = 0.90f) else null
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -232,7 +232,7 @@ internal fun BrowserHeaderBar(
                             if (frostedBarBrush != null) {
                                 Modifier.background(frostedBarBrush)
                             } else {
-                                Modifier.background(outerPillBg.frostedSurface(enabled = true, alphaFactor = 0.50f))
+                                Modifier.background(outerPillBg.frostedSurface(enabled = true, alphaFactor = 0.90f))
                             }
                         )
                 )
@@ -252,9 +252,9 @@ internal fun BrowserHeaderBar(
                         .background(
                             Brush.verticalGradient(
                                 colors = listOf(
-                                    outerPillBg.copy(alpha = if (appTheme.allowBlur) 0.55f else 0.90f),
-                                    outerPillBg.copy(alpha = if (appTheme.allowBlur) 0.35f else 0.55f),
-                                    outerPillBg.copy(alpha = if (appTheme.allowBlur) 0.12f else 0.20f)
+                                    outerPillBg.copy(alpha = 0.90f),
+                                    outerPillBg.copy(alpha = 0.55f),
+                                    outerPillBg.copy(alpha = 0.20f)
                                 )
                             )
                         )
@@ -311,7 +311,7 @@ internal fun BrowserHeaderBar(
                             if (frostedBarBrush != null) {
                                 Modifier.background(frostedBarBrush)
                             } else {
-                                Modifier.background(morphedSurfaceColor.frostedSurface(enabled = true, alphaFactor = 0.50f))
+                                Modifier.background(morphedSurfaceColor.frostedSurface(enabled = true, alphaFactor = 0.90f))
                             }
                         )
                 )

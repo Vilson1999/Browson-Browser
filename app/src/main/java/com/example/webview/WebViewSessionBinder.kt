@@ -221,7 +221,8 @@ object WebViewSessionBinder {
             manualTrigger: Boolean = false
         ) {
             val liveCfg = cfg() ?: return
-            if ((!manualTrigger && !liveCfg.pageMediaSniffingEnabled) ||
+            if (!liveCfg.mediaGrabberEnabled ||
+                (!manualTrigger && !liveCfg.pageMediaSniffingEnabled) ||
                 isMediaGrabberBlacklisted(pageContextUrl, liveCfg)
             ) {
                 return
@@ -280,10 +281,11 @@ object WebViewSessionBinder {
         ) {
             if (wv == null || session.isDestroyed) return
             val config = cfg() ?: return
-            if ((!manualTrigger && !config.pageMediaSniffingEnabled) ||
+            if (!config.mediaGrabberEnabled ||
+                (!manualTrigger && !config.pageMediaSniffingEnabled) ||
                 isMediaGrabberBlacklisted(targetUrlSnapshot, config)
             ) {
-                if (isMediaGrabberBlacklisted(targetUrlSnapshot, config)) {
+                if (!config.mediaGrabberEnabled || isMediaGrabberBlacklisted(targetUrlSnapshot, config)) {
                     pool.sniffedMediaByTab.remove(tabKey)
                     if (isCurrentTab()) {
                         ui()?.onPageMediaSheetItemsUpdatedUi(emptyList())
@@ -295,10 +297,11 @@ object WebViewSessionBinder {
                 wv.evaluateJavascript(PageMediaSniffer.buildDomMediaExtractJs()) { rawJson ->
                     if (session.isDestroyed) return@evaluateJavascript
                     val liveCfg = cfg() ?: return@evaluateJavascript
-                    if ((!manualTrigger && !liveCfg.pageMediaSniffingEnabled) ||
+                    if (!liveCfg.mediaGrabberEnabled ||
+                        (!manualTrigger && !liveCfg.pageMediaSniffingEnabled) ||
                         isMediaGrabberBlacklisted(targetUrlSnapshot, liveCfg)
                     ) {
-                        if (isMediaGrabberBlacklisted(targetUrlSnapshot, liveCfg)) {
+                        if (!liveCfg.mediaGrabberEnabled || isMediaGrabberBlacklisted(targetUrlSnapshot, liveCfg)) {
                             pool.sniffedMediaByTab.remove(tabKey)
                         }
                         return@evaluateJavascript
@@ -320,7 +323,8 @@ object WebViewSessionBinder {
         fun scheduleStaggeredMediaScans(wv: WebView?, targetUrl: String, delaysMs: LongArray) {
             if (wv == null || session.isDestroyed) return
             val liveCfg = cfg() ?: return
-            if (!liveCfg.pageMediaSniffingEnabled ||
+            if (!liveCfg.mediaGrabberEnabled ||
+                !liveCfg.pageMediaSniffingEnabled ||
                 isMediaGrabberBlacklisted(targetUrl, liveCfg) ||
                 SystemWebViewEngine.isPureBenchmarkHost(targetUrl)
             ) {
@@ -680,7 +684,7 @@ object WebViewSessionBinder {
                         antiTrackingStrict = config.antiTrackingStrictEnabled,
                         loginCaptureEnabled = !config.isIncognitoMode && config.saveLoginDetailsEnabled,
                         dataSavingEnabled = config.dataSavingEnabled,
-                        mediaSniffingEnabled = config.pageMediaSniffingEnabled
+                        mediaSniffingEnabled = config.mediaGrabberEnabled && config.pageMediaSniffingEnabled
                     ),
                     null
                 )
@@ -2238,7 +2242,9 @@ object WebViewSessionBinder {
                         val quickDnsCfg = WebViewDnsResolver.currentActiveConfig()
                         val quickDnsCanBlock = quickDnsCfg.enabled &&
                             (quickDnsCfg.effectiveProvider.blocksAds || quickDnsCfg.effectiveCustomDns != null)
-                        if (!quickAdBlock && !quickDnsCanBlock && !liveCfg.dataSavingEnabled && !liveCfg.pageMediaSniffingEnabled) {
+                        if (!quickAdBlock && !quickDnsCanBlock && !liveCfg.dataSavingEnabled &&
+                            !(liveCfg.mediaGrabberEnabled && liveCfg.pageMediaSniffingEnabled)
+                        ) {
                             return super.shouldInterceptRequest(view, request)
                         }
                     }
@@ -2433,7 +2439,7 @@ object WebViewSessionBinder {
                         }
                     }
 
-                    if (!request.isForMainFrame && liveCfg.pageMediaSniffingEnabled) {
+                    if (!request.isForMainFrame && liveCfg.mediaGrabberEnabled && liveCfg.pageMediaSniffingEnabled) {
                         val pageContextUrl = session.currentDisplayUrl.ifBlank { session.pageUrlRef.get() }
                         val itemTitleHint = session.pageTitle.takeIf { it.isNotBlank() }
                         PageMediaSniffer.classifyMediaResource(
@@ -2545,7 +2551,7 @@ object WebViewSessionBinder {
                                 antiTrackingStrict = liveCfgAtStart?.antiTrackingStrictEnabled == true,
                                 loginCaptureEnabled = liveCfgAtStart?.isIncognitoMode != true && liveCfgAtStart?.saveLoginDetailsEnabled != false,
                                 dataSavingEnabled = liveCfgAtStart?.dataSavingEnabled == true,
-                                mediaSniffingEnabled = liveCfgAtStart?.pageMediaSniffingEnabled == true
+                                mediaSniffingEnabled = liveCfgAtStart?.mediaGrabberEnabled == true && liveCfgAtStart.pageMediaSniffingEnabled
                             )
                         ).append('\n')
                         append(earlySchemeJs)
@@ -2650,7 +2656,7 @@ object WebViewSessionBinder {
                                     antiTrackingStrict = liveCfg?.antiTrackingStrictEnabled == true,
                                     loginCaptureEnabled = liveCfg?.isIncognitoMode != true && liveCfg?.saveLoginDetailsEnabled != false,
                                     dataSavingEnabled = liveCfg?.dataSavingEnabled == true,
-                                    mediaSniffingEnabled = liveCfg?.pageMediaSniffingEnabled == true
+                                    mediaSniffingEnabled = liveCfg?.mediaGrabberEnabled == true && liveCfg.pageMediaSniffingEnabled
                                 )
                             ).append('\n')
                             if (inYouTube) {
@@ -2730,7 +2736,7 @@ object WebViewSessionBinder {
                             }
                         }
                     }
-                    if (liveCfg?.pageMediaSniffingEnabled == true && isMediaGrabberWishlisted(targetUrl, liveCfg)) {
+                    if (liveCfg?.mediaGrabberEnabled == true && liveCfg.pageMediaSniffingEnabled && isMediaGrabberWishlisted(targetUrl, liveCfg)) {
                         runDomMediaScanForSession(
                             wv = view,
                             pageTitleSnapshot = session.pageTitle.ifBlank { view?.title ?: targetUrl },
@@ -3078,7 +3084,7 @@ object WebViewSessionBinder {
                                     antiTrackingStrict = liveCfg?.antiTrackingStrictEnabled == true,
                                     loginCaptureEnabled = liveCfg?.isIncognitoMode != true && liveCfg?.saveLoginDetailsEnabled != false,
                                     dataSavingEnabled = liveCfg?.dataSavingEnabled == true,
-                                    mediaSniffingEnabled = liveCfg?.pageMediaSniffingEnabled == true
+                                    mediaSniffingEnabled = liveCfg?.mediaGrabberEnabled == true && liveCfg.pageMediaSniffingEnabled
                                 )
                             ).append('\n')
                             if (!inYouTube) {
@@ -3186,7 +3192,8 @@ object WebViewSessionBinder {
                         view?.postDelayed({ runAdultContentScan() }, 1200L)
                     }
                     val finishNavGen = session.navigationGeneration.get()
-                    if (liveCfg?.pageMediaSniffingEnabled == true &&
+                    if (liveCfg?.mediaGrabberEnabled == true &&
+                        liveCfg.pageMediaSniffingEnabled &&
                         !isMediaGrabberBlacklisted(targetUrl, liveCfg) &&
                         !isPureBenchmark
                     ) {

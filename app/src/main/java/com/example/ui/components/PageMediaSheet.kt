@@ -109,12 +109,15 @@ fun PageMediaSheet(
     val appTheme = LocalAppTheme.current
     val clipboardManager = LocalClipboardManager.current
     val eligibleItems = remember(items, mediaFilterConfig) {
-        items
+        val filtered = items
             .filter { PageMediaSniffer.matchesMediaFilter(it, mediaFilterConfig) }
             .map { PageMediaSniffer.applyQualityLimitToItem(it, mediaFilterConfig) }
+        PageMediaSniffer.collapseDuplicateStreamCards(filtered)
     }
-    val hiddenByFilterCount = remember(items, eligibleItems, mediaFilterConfig) {
-        if (mediaFilterConfig.enabled) (items.size - eligibleItems.size).coerceAtLeast(0) else 0
+    val hiddenByFilterCount = remember(items, mediaFilterConfig) {
+        if (mediaFilterConfig.enabled) {
+            items.count { !PageMediaSniffer.matchesMediaFilter(it, mediaFilterConfig) }
+        } else 0
     }
     val videoCount = remember(eligibleItems) {
         eligibleItems.count { it.toMediaCategory() == PageMediaCategory.VIDEO }
@@ -621,8 +624,21 @@ private fun PageMediaItemCard(
         PageMediaSniffer.formatStreamDurationDisplay(item.durationSeconds)?.takeIf { it.isNotBlank() }
     } else null
     val audioDetailsBadgeText = item.audioDetails?.takeIf { it.isNotBlank() }
-    val hasStatusBadges = item.isPlaying || item.isDrmProtected || item.isMseBlob ||
-        showLiveBadge || techMetaText != null || durationBadgeText != null || audioDetailsBadgeText != null
+    val fallbackTypeLabel = remember(item.url, item.kind, item.mimeHint) {
+        val lowerUrl = item.url.lowercase(java.util.Locale.ROOT)
+        val lowerMime = item.mimeHint.orEmpty().lowercase(java.util.Locale.ROOT)
+        when {
+            lowerUrl.contains(".m3u8") || lowerMime.contains("mpegurl") -> "HLS"
+            lowerUrl.contains(".mpd") || lowerMime.contains("dash+xml") -> "DASH"
+            item.kind == SniffedMediaKind.STREAM -> "Stream"
+            lowerUrl.contains(".mp4") || lowerMime.contains("video/mp4") -> "MP4"
+            lowerUrl.contains(".webm") || lowerMime.contains("webm") -> "WebM"
+            else -> item.kind.label
+        }
+    }
+    val row1FormatLabel = techMetaText ?: fallbackTypeLabel
+    val hasRow1 = showLiveBadge || item.isPlaying || row1FormatLabel.isNotBlank() ||
+        durationBadgeText != null || item.isDrmProtected || item.isMseBlob
     val isBlobUrl = item.url.startsWith("blob:", ignoreCase = true)
     val isStreamingMedia = !isBlobUrl && (
         item.kind == SniffedMediaKind.STREAM ||
@@ -730,68 +746,67 @@ private fun PageMediaItemCard(
                 }
             }
 
-            if (hasStatusBadges) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    if (showLiveBadge) {
-                        MediaMetadataBadge(
-                            label = "LIVE",
-                            accent = Color(0xFFDC2626),
-                            modifier = Modifier.testTag("page_media_live_$idx")
-                        )
-                    }
-                    if (item.isPlaying) {
-                        MediaMetadataBadge(
-                            label = "Playing",
-                            accent = Color(0xFF16A34A),
-                            modifier = Modifier.testTag("page_media_playing_$idx")
-                        )
-                    }
-                    if (techMetaText != null) {
-                        MediaMetadataBadge(
-                            label = techMetaText,
-                            accent = Color(0xFF4F46E5),
-                            modifier = Modifier.testTag("page_media_tech_$idx")
-                        )
-                    }
-                    if (durationBadgeText != null) {
-                        MediaMetadataBadge(
-                            label = durationBadgeText,
-                            accent = Color(0xFF0F766E),
-                            modifier = Modifier.testTag("page_media_duration_$idx")
-                        )
-                    }
-                    if (audioDetailsBadgeText != null) {
-                        MediaMetadataBadge(
-                            label = audioDetailsBadgeText,
-                            accent = Color(0xFF047857),
-                            modifier = Modifier.testTag("page_media_audio_details_$idx")
-                        )
-                    }
-                    if (item.isDrmProtected) {
-                        MediaMetadataBadge(
-                            label = "DRM protected",
-                            accent = Color(0xFFDC2626),
-                            modifier = Modifier.testTag("page_media_drm_$idx")
-                        )
-                    }
-                    if (item.isMseBlob) {
-                        MediaMetadataBadge(
-                            label = "Blob stream",
-                            accent = Color(0xFF475569),
-                            modifier = Modifier.testTag("page_media_blob_$idx")
-                        )
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                // Row 1: Stream format/type (HLS, DASH, Stream, M3U8, etc.) + duration
+                if (hasRow1) {
+                    FlowRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("page_media_type_duration_row_$idx"),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (row1FormatLabel.isNotBlank()) {
+                            MediaMetadataBadge(
+                                label = row1FormatLabel,
+                                accent = Color(0xFF4F46E5),
+                                modifier = Modifier.testTag("page_media_tech_$idx")
+                            )
+                        }
+                        if (durationBadgeText != null) {
+                            MediaMetadataBadge(
+                                label = durationBadgeText,
+                                accent = Color(0xFF0F766E),
+                                modifier = Modifier.testTag("page_media_duration_$idx")
+                            )
+                        }
+                        if (showLiveBadge) {
+                            MediaMetadataBadge(
+                                label = "LIVE",
+                                accent = Color(0xFFDC2626),
+                                modifier = Modifier.testTag("page_media_live_$idx")
+                            )
+                        }
+                        if (item.isPlaying) {
+                            MediaMetadataBadge(
+                                label = "Playing",
+                                accent = Color(0xFF16A34A),
+                                modifier = Modifier.testTag("page_media_playing_$idx")
+                            )
+                        }
+                        if (item.isDrmProtected) {
+                            MediaMetadataBadge(
+                                label = "DRM protected",
+                                accent = Color(0xFFDC2626),
+                                modifier = Modifier.testTag("page_media_drm_$idx")
+                            )
+                        }
+                        if (item.isMseBlob) {
+                            MediaMetadataBadge(
+                                label = "Blob stream",
+                                accent = Color(0xFF475569),
+                                modifier = Modifier.testTag("page_media_blob_$idx")
+                            )
+                        }
                     }
                 }
-            }
 
-            if (qualityText != null || audioLangText != null || sizeBadgeText != null) {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    if (qualityText != null) {
+                // Row 2: Quality (e.g., 240p / 360p / 480p / ...)
+                if (qualityText != null) {
+                    Row(modifier = Modifier.fillMaxWidth()) {
                         MediaMetadataBadge(
                             label = "Quality: $qualityText",
                             accent = Color(0xFF7C3AED),
@@ -799,32 +814,47 @@ private fun PageMediaItemCard(
                             modifier = Modifier.testTag("page_media_quality_$idx")
                         )
                     }
-                    if (audioLangText != null || sizeBadgeText != null) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("page_media_audio_size_row_$idx"),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (audioLangText != null) {
-                                MediaMetadataBadge(
-                                    label = "Audio: $audioLangText",
-                                    accent = Color(0xFF059669),
-                                    maxLines = 2,
-                                    modifier = Modifier
-                                        .weight(1f, fill = false)
-                                        .testTag("page_media_audio_lang_$idx")
-                                )
-                            }
-                            if (sizeBadgeText != null) {
-                                MediaMetadataBadge(
-                                    label = sizeBadgeText,
-                                    accent = Color(0xFF0284C7),
-                                    modifier = Modifier.testTag("page_media_size_$idx")
-                                )
-                            }
+                }
+
+                // Row 3: Audio (e.g., English, Hindi, ...)
+                if (audioLangText != null || audioDetailsBadgeText != null) {
+                    FlowRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("page_media_audio_row_$idx"),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (audioLangText != null) {
+                            MediaMetadataBadge(
+                                label = "Audio: $audioLangText",
+                                accent = Color(0xFF059669),
+                                maxLines = 2,
+                                modifier = Modifier.testTag("page_media_audio_lang_$idx")
+                            )
                         }
+                        if (audioDetailsBadgeText != null) {
+                            MediaMetadataBadge(
+                                label = audioDetailsBadgeText,
+                                accent = Color(0xFF047857),
+                                modifier = Modifier.testTag("page_media_audio_details_$idx")
+                            )
+                        }
+                    }
+                }
+
+                // Row 4: Size (e.g., 1.5 GB, 500 MB, ...)
+                if (sizeBadgeText != null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("page_media_size_row_$idx")
+                    ) {
+                        MediaMetadataBadge(
+                            label = sizeBadgeText,
+                            accent = Color(0xFF0284C7),
+                            modifier = Modifier.testTag("page_media_size_$idx")
+                        )
                     }
                 }
             }

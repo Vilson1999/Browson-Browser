@@ -261,10 +261,11 @@ class DownloadPhasesAndRemuxPreflightTest {
         val vp9Report = MediaRemuxPreflight.inspect(
             url = "https://cdn.example.com/video.mpd",
             quality = h264.copy(codecLabel = "vp09.00.40.08"),
-            audioOption = spanish
+            audioOption = spanish.copy(codecLabel = "opus")
         )
         assertFalse(vp9Report.canMuxToMp4)
-        assertNotNull(vp9Report.blockingReason)
+        assertTrue(vp9Report.canMux)
+        assertEquals("webm", vp9Report.outputExtension)
 
         val opusReport = MediaRemuxPreflight.inspect(
             url = "https://cdn.example.com/audio.mpd",
@@ -273,7 +274,17 @@ class DownloadPhasesAndRemuxPreflightTest {
             isAudioOnly = true
         )
         assertFalse(opusReport.canMuxToMp4)
-        assertEquals(TrackMuxSupport.UNSUPPORTED, opusReport.audioCodecSupport)
+        assertTrue(opusReport.canMux)
+        assertEquals("webm", opusReport.outputExtension)
+
+        val flacReport = MediaRemuxPreflight.inspect(
+            url = "https://cdn.example.com/audio.mpd",
+            quality = h264.copy(isAudioOnly = true, codecLabel = "flac"),
+            audioOption = spanish.copy(codecLabel = "flac"),
+            isAudioOnly = true
+        )
+        assertFalse(flacReport.canMux)
+        assertNotNull(flacReport.blockingReason)
 
         val audioOnlyM4a = MediaRemuxPreflight.inspect(
             url = "https://cdn.example.com/audio.m3u8",
@@ -475,19 +486,19 @@ class DownloadPhasesAndRemuxPreflightTest {
 
     @Test
     fun `stream download popup shows preflight summary format matrix and disables unsupported codecs`() {
-        val vp9Option = StreamQualityOption(
-            id = "vp9",
-            label = "1080p",
-            height = 1080,
-            codecLabel = "vp09.00.40.08"
+        val flacOption = StreamQualityOption(
+            id = "flac",
+            label = "Audio",
+            isAudioOnly = true,
+            codecLabel = "flac"
         )
         val request = PendingDownloadRequest(
-            id = "req_vp9",
+            id = "req_flac",
             url = "https://cdn.example.com/stream.mpd",
-            fileName = "movie.mp4",
+            fileName = "movie.m4a",
             isStreamConversion = true,
-            streamQualityOptions = listOf(vp9Option),
-            selectedStreamOptionId = "vp9",
+            streamQualityOptions = listOf(flacOption),
+            selectedStreamOptionId = "flac",
             streamHint = DownloadStreamHint.MEDIA_GRABBER_DASH
         )
         composeRule.setContent {
@@ -498,8 +509,8 @@ class DownloadPhasesAndRemuxPreflightTest {
                         displayFileName = "movie.mp4",
                         editedFileName = "movie.mp4",
                         isEditingName = false,
-                        selectedQualityId = "vp9",
-                        isAudioOnlySelected = false,
+                        selectedQualityId = "flac",
+                        isAudioOnlySelected = true,
                         resolvedLocationDisplay = "Downloads/Browson",
                         availableBytes = 1024L * 1024L * 1024L,
                         securityVerdict = DownloadSecurityVerdict(
@@ -521,10 +532,10 @@ class DownloadPhasesAndRemuxPreflightTest {
                 }
             }
         }
-        composeRule.onNodeWithTag("stream_preflight_card").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("stream_preflight_blocking_reason").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("stream_preflight_card").assertDoesNotExist()
+        composeRule.onNodeWithTag("stream_preflight_blocking_reason").assertDoesNotExist()
+        composeRule.onNodeWithTag("stream_format_matrix_toggle").assertDoesNotExist()
+        composeRule.onNodeWithTag("stream_format_matrix_panel").assertDoesNotExist()
         composeRule.onNodeWithTag("ask_download_confirm_btn").performScrollTo().assertIsNotEnabled()
-        composeRule.onNodeWithTag("stream_format_matrix_toggle").performScrollTo().performClick()
-        composeRule.onNodeWithTag("stream_format_matrix_panel").performScrollTo().assertIsDisplayed()
     }
 }

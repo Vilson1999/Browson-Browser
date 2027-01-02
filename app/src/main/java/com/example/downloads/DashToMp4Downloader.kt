@@ -173,16 +173,32 @@ class DashToMp4Downloader(
         }
 
         val safeAudio = bestAudio?.takeUnless { it.isDrmProtected }
+        val targetIsWebm = outputPartMp4File.extension.equals("webm", ignoreCase = true)
+        val videoIsWebm = bestVideo != null && isWebmTrack(bestVideo.mimeType, bestVideo.codecs)
+        val audioIsWebm = safeAudio != null && isWebmTrack(safeAudio.mimeType, safeAudio.codecs)
 
-        if (bestVideo != null && isWebmTrack(bestVideo.mimeType, bestVideo.codecs)) {
-            throw HlsConversionException(
-                "Unsupported video codec (${bestVideo.codecs ?: bestVideo.mimeType}) cannot be muxed into a valid MP4"
-            )
-        }
-        if (safeAudio != null && isWebmTrack(safeAudio.mimeType, safeAudio.codecs)) {
-            throw HlsConversionException(
-                "Unsupported audio codec (${safeAudio.codecs ?: safeAudio.mimeType}) cannot be muxed into a valid MP4"
-            )
+        if (!targetIsWebm) {
+            if (videoIsWebm) {
+                throw HlsConversionException(
+                    "Unsupported video codec (${bestVideo!!.codecs ?: bestVideo.mimeType}) cannot be muxed into a valid MP4"
+                )
+            }
+            if (audioIsWebm) {
+                throw HlsConversionException(
+                    "Unsupported audio codec (${safeAudio!!.codecs ?: safeAudio.mimeType}) cannot be muxed into a valid MP4"
+                )
+            }
+        } else {
+            if (bestVideo != null && !videoIsWebm) {
+                throw HlsConversionException(
+                    "Unsupported video codec (${bestVideo.codecs ?: bestVideo.mimeType}) cannot be muxed into a valid WebM"
+                )
+            }
+            if (safeAudio != null && !audioIsWebm) {
+                throw HlsConversionException(
+                    "Unsupported audio codec (${safeAudio.codecs ?: safeAudio.mimeType}) cannot be muxed into a valid WebM"
+                )
+            }
         }
 
         suspend fun resolveSidxIfNeeded(track: DashRepresentationTrack?): DashRepresentationTrack? {
@@ -678,6 +694,29 @@ class DashToMp4Downloader(
             return m.contains("mp4") || c.contains("mp4a") || c.contains("aac") || c.isBlank()
         }
 
+        fun videoCodecReliabilityRank(mimeType: String?, codecs: String?): Int {
+            val m = mimeType.orEmpty().lowercase(Locale.US)
+            val c = codecs.orEmpty().lowercase(Locale.US)
+            return when {
+                isWebmTrack(m, c) || c.startsWith("av01") || c.startsWith("av1") -> 0
+                c.contains("avc1") || c.contains("avc3") -> 3
+                c.contains("hvc1") || c.contains("hev1") -> 1
+                else -> 2
+            }
+        }
+
+        fun audioCodecReliabilityRank(mimeType: String?, codecs: String?): Int {
+            val m = mimeType.orEmpty().lowercase(Locale.US)
+            val c = codecs.orEmpty().lowercase(Locale.US)
+            return when {
+                isWebmTrack(m, c) -> 0
+                c.contains("ac-3") || c.contains("ec-3") || c.contains("eac3") || c.contains("ac3") -> 0
+                c.contains("mp4a") || c.contains("aac") -> 3
+                c.contains("mp3") || m.contains("mpeg") -> 1
+                else -> 2
+            }
+        }
+
         fun parseSidxSegmentRanges(
             sidxBytes: ByteArray,
             firstReferencedOffset: Long,
@@ -961,13 +1000,17 @@ class DashToMp4Downloader(
             fun buildTrackFromRep(rep: MutableRepBuilder): DashRepresentationTrack? {
                 val effectiveMime = (rep.mimeType ?: adaptMimeType).orEmpty().lowercase(Locale.US)
                 val effectiveContentType = adaptContentType.orEmpty().lowercase(Locale.US)
+                val codecs = rep.codecs ?: adaptCodecs
+                val inferredVideoFromCodec = codecs != null && PageMediaSniffer.formatPrimaryVideoCodecDisplay(codecs) != null
+                val inferredAudioFromCodec = codecs != null && PageMediaSniffer.formatPrimaryAudioCodecDisplay(codecs) != null
                 val kind = when {
                     effectiveContentType == "video" || effectiveMime.startsWith("video/") -> "video"
                     effectiveContentType == "audio" || effectiveMime.startsWith("audio/") -> "audio"
+                    inferredVideoFromCodec -> "video"
+                    inferredAudioFromCodec -> "audio"
                     else -> return null
                 }
                 val repBase = rep.baseUrl ?: adaptBaseUrl ?: periodBaseUrl ?: mpdBaseUrl
-                val codecs = rep.codecs ?: adaptCodecs
                 val isDrm = rep.hasDrm || adaptHasDrm
 
                 val tpl = mergeTemplates(adaptSegTemplate, rep.segmentTemplate)
@@ -1352,7 +1395,12 @@ class DashToMp4Downloader(
             val mp4Compatible = unencrypted.filter { isMp4CompatibleVideo(it.mimeType, it.codecs) }
                 .ifEmpty { unencrypted }
             return mp4Compatible.maxWithOrNull(
-                compareBy<DashRepresentationTrack>({ it.height }, { it.width }, { it.bandwidth })
+                compareBy<DashRepresentationTrack>(
+                    { it.height },
+                    { videoCodecReliabilityRank(it.mimeType, it.codecs) },
+                    { it.width },
+                    { it.bandwidth }
+                )
             )
         }
 
@@ -1361,7 +1409,12 @@ class DashToMp4Downloader(
             val unencrypted = tracks.filterNot { it.isDrmProtected }.ifEmpty { tracks }
             val mp4Compatible = unencrypted.filter { isMp4CompatibleAudio(it.mimeType, it.codecs) }
                 .ifEmpty { unencrypted }
-            return mp4Compatible.maxByOrNull { it.bandwidth }
+            return mp4Compatible.maxWithOrNull(
+                compareBy<DashRepresentationTrack>(
+                    { audioCodecReliabilityRank(it.mimeType, it.codecs) },
+                    { it.bandwidth }
+                )
+            )
         }
 
         private fun formatDashRole(role: String?): String {
@@ -1409,6 +1462,7 @@ class DashToMp4Downloader(
             val bestAudioId = pickBestAudioTrack(unencrypted)?.id
             val sorted = unencrypted.sortedWith(
                 compareByDescending<DashRepresentationTrack> { isMp4CompatibleAudio(it.mimeType, it.codecs) }
+                    .thenByDescending { audioCodecReliabilityRank(it.mimeType, it.codecs) }
                     .thenByDescending { if (hasExplicitMainRole) dashRolePriority(it.role) else 0 }
                     .thenByDescending { it.id == bestAudioId }
                     .thenByDescending { it.bandwidth }
@@ -1474,18 +1528,26 @@ class DashToMp4Downloader(
             val audioLabel = defaultAudioOpt?.label ?: formatStreamLanguageLabel(
                 bestAudio?.label?.takeIf { it.isNotBlank() } ?: bestAudio?.language
             )
-            val audioBw = defaultAudioOpt?.bitrateBps?.takeIf { it > 0L } ?: bestAudio?.bandwidth ?: 0L
+            val rawAudioBw = defaultAudioOpt?.bitrateBps?.takeIf { it > 0L } ?: bestAudio?.bandwidth ?: 0L
+            val audioBw = if (rawAudioBw > 0L) {
+                rawAudioBw
+            } else if (bestAudio != null) {
+                PageMediaSniffer.estimateAudioBitrateFromHints(bestAudio.codecs, bestAudio.channels)
+            } else {
+                0L
+            }
             val durSec = parsed.durationSeconds
             val isLive = parsed.isDynamic
             val unencryptedVideos = parsed.videoTracks.filterNot { it.isDrmProtected }
                 .sortedWith(
                     compareByDescending<DashRepresentationTrack> { it.height }
                         .thenByDescending { isMp4CompatibleVideo(it.mimeType, it.codecs) }
+                        .thenByDescending { videoCodecReliabilityRank(it.mimeType, it.codecs) }
                         .thenByDescending { it.width }
                         .thenByDescending { it.frameRate }
                         .thenByDescending { it.bandwidth }
                 )
-            val seenHeights = HashSet<String>()
+            val seenKeys = HashSet<String>()
             unencryptedVideos.forEachIndexed { idx, track ->
                 val label = when {
                     track.height > 0 || track.width > 0 ->
@@ -1494,8 +1556,9 @@ class DashToMp4Downloader(
                     track.bandwidth > 0L -> "${(track.bandwidth / 1000L).coerceAtLeast(1L)} kbps"
                     else -> "Video ${idx + 1}"
                 }
-                val key = if (track.height > 0) label else track.id.ifBlank { label }
-                if (seenHeights.add(key)) {
+                val containerFamily = if (isWebmTrack(track.mimeType, track.codecs)) "webm" else "mp4"
+                val key = if (track.height > 0) "$label|$containerFamily" else "${track.id.ifBlank { label }}|$containerFamily"
+                if (seenKeys.add(key)) {
                     val bwSub = if (track.bandwidth > 0L) {
                         PageMediaSniffer.formatBitrateDisplay(track.bandwidth).orEmpty()
                     } else ""
@@ -1533,11 +1596,12 @@ class DashToMp4Downloader(
                     ?: PageMediaSniffer.formatPrimaryAudioCodecDisplay(bestAudio.codecs).orEmpty()
                 val audioChannels = defaultAudioOpt?.channelsLabel?.takeIf { it.isNotBlank() }
                     ?: formatDashChannels(bestAudio.channels)
+                val audioExtFallback = if (isWebmTrack(bestAudio.mimeType, bestAudio.codecs)) ".webm" else ".m4a"
                 val audioSub = listOfNotNull(
                     audioCodec.takeIf { it.isNotBlank() },
                     audioChannels.takeIf { it.isNotBlank() },
                     if (audioBw > 0L) PageMediaSniffer.formatBitrateDisplay(audioBw)?.takeIf { it.isNotBlank() } else null
-                ).joinToString(" • ").ifBlank { ".m4a" }
+                ).joinToString(" • ").ifBlank { audioExtFallback }
                 options += StreamQualityOption(
                     id = "audio_only",
                     label = "Audio Only",

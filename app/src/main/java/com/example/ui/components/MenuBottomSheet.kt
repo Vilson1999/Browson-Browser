@@ -255,7 +255,7 @@ fun MenuBottomSheet(
 
     BackHandler { onDismiss() }
 
-    val containerColor = appTheme.surface
+    val containerColor = appTheme.toolbarBg
     val tileBorder = appTheme.cardBorder
     val statPillAlpha = MENU_STAT_PILL_ALPHA
     val statBackgrounds = remember(appTheme.isDark) {
@@ -298,7 +298,7 @@ fun MenuBottomSheet(
                 )
         )
         val sheetShape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
-        val gradientMenuBrush = appTheme.uiGradientMenuBrush
+        val gradientMenuBrush = appTheme.uiGradientBarBrush
         val useTransparentSurface = appTheme.allowBlur || gradientMenuBrush != null
         Surface(
             shape = sheetShape,
@@ -315,7 +315,7 @@ fun MenuBottomSheet(
         ) {
             Box(modifier = Modifier.fillMaxWidth()) {
                 if (appTheme.allowBlur) {
-                    val frostedMenuBrush = appTheme.uiGradientFrostedMenuBrush(enabled = true, alphaFactor = 0.55f)
+                    val frostedMenuBrush = appTheme.uiGradientFrostedBarBrush(enabled = true, alphaFactor = 0.90f)
                     Box(
                         modifier = Modifier
                             .matchParentSize()
@@ -325,7 +325,7 @@ fun MenuBottomSheet(
                                 if (frostedMenuBrush != null) {
                                     Modifier.background(frostedMenuBrush)
                                 } else {
-                                    Modifier.background(containerColor.frostedSurface(enabled = true, alphaFactor = 0.55f))
+                                    Modifier.background(containerColor.frostedSurface(enabled = true, alphaFactor = 0.90f))
                                 }
                             )
                     )

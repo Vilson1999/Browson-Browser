@@ -49,6 +49,20 @@ class DownloadRepository(private val downloadDao: DownloadDao) {
         )
     }
 
+    suspend fun updateFailureMetadata(
+        id: String,
+        lastPhase: String?,
+        failureCategory: String?,
+        recoveryHint: String?
+    ) {
+        downloadDao.updateFailureMetadata(
+            id = id,
+            lastPhase = lastPhase,
+            failureCategory = failureCategory,
+            recoveryHint = recoveryHint
+        )
+    }
+
     suspend fun updateSystemDownloadId(
         id: String,
         systemId: Long,

@@ -176,7 +176,12 @@ object DownloadErrorClassifier {
 
     fun classifyItem(item: DownloadItem): ClassifiedDownloadError {
         val reason = item.errorReason.orEmpty()
-        return classifyException(RuntimeException(reason))
+        val classified = classifyException(RuntimeException(reason))
+        return if (!item.recoveryHint.isNullOrBlank()) {
+            classified.copy(recoveryHint = item.recoveryHint)
+        } else {
+            classified
+        }
     }
 
     fun isLowStorageError(error: Throwable): Boolean =
@@ -244,7 +249,45 @@ object OutputFileVerifier {
         if (verifyContainerStructure && (ext == "mp4" || ext == "m4a" || ext == "m4v" || ext == "mov")) {
             return verifyIsoBmff(file, length)
         }
+        if (verifyContainerStructure && (ext == "webm" || ext == "mkv")) {
+            return verifyWebm(file, length)
+        }
         return VerificationResult.Valid(length)
+    }
+
+    /**
+     * Verifies the 4-byte EBML magic header (`1A 45 DF A3`) for WebM/MKV containers
+     * before marking a stream download DONE.
+     */
+    fun verifyWebm(file: File, fileLength: Long = file.length()): VerificationResult {
+        if (fileLength < 16L) {
+            return VerificationResult.Invalid(
+                "Invalid WebM output (file too small: $fileLength bytes)",
+                DownloadFailureCategory.UNSUPPORTED_MEDIA
+            )
+        }
+        return runCatching {
+            val magic = ByteArray(4)
+            RandomAccessFile(file, "r").use { raf ->
+                if (raf.read(magic) < 4) {
+                    return@use VerificationResult.Invalid("Truncated WebM header")
+                }
+                val isEbml = (magic[0].toInt() and 0xFF) == 0x1A &&
+                    (magic[1].toInt() and 0xFF) == 0x45 &&
+                    (magic[2].toInt() and 0xFF) == 0xDF &&
+                    (magic[3].toInt() and 0xFF) == 0xA3
+                if (!isEbml) {
+                    VerificationResult.Invalid(
+                        "Invalid WebM header (missing EBML signature)",
+                        DownloadFailureCategory.UNSUPPORTED_MEDIA
+                    )
+                } else {
+                    VerificationResult.Valid(fileLength)
+                }
+            }
+        }.getOrElse { err ->
+            VerificationResult.Invalid("File verification failed: ${err.message ?: "I/O error"}")
+        }
     }
 
     /**

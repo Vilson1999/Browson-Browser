@@ -312,6 +312,20 @@ class BrowserDownloadManager(
     @Volatile
     var wifiOnlyDownloads: Boolean = false
 
+    @Volatile
+    var mediaGrabberEnabled: Boolean = true
+
+    @Volatile
+    var detectHlsStreamsEnabled: Boolean = true
+
+    private val allowStreamInterceptForNormalDownloads: Boolean
+        get() = mediaGrabberEnabled && detectHlsStreamsEnabled
+
+    @Volatile
+    var expiredLinkRefresher: (suspend (DownloadItem) -> String?)? = null
+
+    private val autoRefreshedLinkIds: MutableSet<String> = ConcurrentHashMap.newKeySet<String>()
+
     fun setWifiOnlyEnabled(enabled: Boolean) {
         wifiOnlyDownloads = enabled
         if (!enabled) {
@@ -1184,8 +1198,8 @@ class BrowserDownloadManager(
             DownloadStreamHint.MEDIA_GRABBER_HLS,
             DownloadStreamHint.MEDIA_GRABBER_DASH,
             DownloadStreamHint.MEDIA_GRABBER_MPEG_TS -> true
-            DownloadStreamHint.MEDIA_GRABBER_DIRECT,
-            DownloadStreamHint.NORMAL -> isExplicitStreamMime
+            DownloadStreamHint.MEDIA_GRABBER_DIRECT -> isExplicitStreamMime && mediaGrabberEnabled
+            DownloadStreamHint.NORMAL -> isExplicitStreamMime && allowStreamInterceptForNormalDownloads
         }
         val rawResolvedMime = resolveMimeType(trimmedUrl, mimeType)
         val initialMime = if (
@@ -1200,7 +1214,16 @@ class BrowserDownloadManager(
             rawResolvedMime
         }
         val isAudioOnly = isStreamTarget && selectedStreamOption?.isAudioOnly == true
+        val prefersWebmOutput = isStreamTarget && MediaRemuxPreflight.shouldUseWebmContainer(
+            url = trimmedUrl,
+            videoCodec = selectedStreamOption?.codecLabel.orEmpty(),
+            audioCodec = selectedStreamOption?.selectedAudioOption?.codecLabel
+                ?: selectedStreamOption?.audioLabel.orEmpty(),
+            isAudioOnly = isAudioOnly
+        )
         val resolvedMime = when {
+            prefersWebmOutput && isAudioOnly -> "audio/webm"
+            prefersWebmOutput -> "video/webm"
             isAudioOnly -> "audio/mp4"
             isStreamTarget -> "video/mp4"
             else -> initialMime
@@ -1209,6 +1232,10 @@ class BrowserDownloadManager(
         val baseFileName = sanitizedOverride?.takeIf { it.isNotBlank() }
             ?: guessSafeFileName(trimmedUrl, contentDisposition, initialMime)
         val rawFileName = when {
+            prefersWebmOutput -> {
+                val baseNoExt = baseFileName.substringBeforeLast('.').ifBlank { baseFileName }
+                "$baseNoExt.webm"
+            }
             isAudioOnly -> DownloadMetadataUtils.ensureM4aFileName(baseFileName)
             isStreamTarget -> DownloadMetadataUtils.ensureMp4FileName(baseFileName)
             else -> baseFileName
@@ -1777,21 +1804,24 @@ class BrowserDownloadManager(
             }
 
             val streamHint = streamHintsById[currentItem.id] ?: DownloadStreamHint.NORMAL
-            val streamHintMime = streamHintMimesById[currentItem.id]
-                ?: currentItem.mimeType.takeIf {
-                    DownloadMetadataUtils.isHlsMimeType(it) ||
-                        DownloadMetadataUtils.isDashMimeType(it) ||
-                        DownloadMetadataUtils.isMpegTsMimeType(it)
-                }
+            val allowNormalIntercept = streamHint == DownloadStreamHint.NORMAL && allowStreamInterceptForNormalDownloads
+            val streamHintMime = if (streamHint.isFromMediaGrabber || allowNormalIntercept) {
+                streamHintMimesById[currentItem.id]
+                    ?: currentItem.mimeType.takeIf {
+                        DownloadMetadataUtils.isHlsMimeType(it) ||
+                            DownloadMetadataUtils.isDashMimeType(it) ||
+                            DownloadMetadataUtils.isMpegTsMimeType(it)
+                    }
+            } else null
             val preHls = streamHint == DownloadStreamHint.MEDIA_GRABBER_HLS ||
-                DownloadMetadataUtils.isHlsMimeType(streamHintMime)
+                ((streamHint.isFromMediaGrabber || allowNormalIntercept) && DownloadMetadataUtils.isHlsMimeType(streamHintMime))
             val preDash = !preHls && (
                 streamHint == DownloadStreamHint.MEDIA_GRABBER_DASH ||
-                    DownloadMetadataUtils.isDashMimeType(streamHintMime)
+                    ((streamHint.isFromMediaGrabber || allowNormalIntercept) && DownloadMetadataUtils.isDashMimeType(streamHintMime))
                 )
             val preMpegTs = !preHls && !preDash && (
                 streamHint == DownloadStreamHint.MEDIA_GRABBER_MPEG_TS ||
-                    DownloadMetadataUtils.isMpegTsMimeType(streamHintMime)
+                    ((streamHint.isFromMediaGrabber || allowNormalIntercept) && DownloadMetadataUtils.isMpegTsMimeType(streamHintMime))
                 )
 
             if (preHls || preDash || preMpegTs) {
@@ -2014,8 +2044,9 @@ class BrowserDownloadManager(
                     currentItem.fileName,
                     probeDisposition
                 )
-                val probeIsHls = DownloadMetadataUtils.isHlsMimeType(probeMimeHeader)
-                val probeIsDash = !probeIsHls && DownloadMetadataUtils.isDashMimeType(probeMimeHeader)
+                val allowProbeStreamIntercept = streamHint.isFromMediaGrabber || allowStreamInterceptForNormalDownloads
+                val probeIsHls = allowProbeStreamIntercept && DownloadMetadataUtils.isHlsMimeType(probeMimeHeader)
+                val probeIsDash = !probeIsHls && allowProbeStreamIntercept && DownloadMetadataUtils.isDashMimeType(probeMimeHeader)
                 val probeIsMpegTs = !probeIsHls && !probeIsDash && (
                     streamHint == DownloadStreamHint.MEDIA_GRABBER_MPEG_TS ||
                         (streamHint.isFromMediaGrabber && !probeDefiniteNonStream && DownloadMetadataUtils.isMpegTsMimeType(probeMimeHeader))
@@ -2295,6 +2326,24 @@ class BrowserDownloadManager(
             if (!alreadyCompleteOnDisk) {
                 val activeResp = response!!
                 if (!activeResp.isSuccessful && activeResp.code != 206) {
+                    val isExpiredAuthCode = activeResp.code in listOf(401, 403, 410)
+                    val refresher = expiredLinkRefresher
+                    if (isExpiredAuthCode && refresher != null && autoRefreshedLinkIds.add(currentItem.id)) {
+                        DownloadPhaseTracker.update(currentItem.id, DownloadPhase.PREPARING, detail = "Refreshing expired link")
+                        val refreshedUrl = runCatching { refresher(currentItem) }.getOrNull()?.trim()
+                        if (!refreshedUrl.isNullOrBlank() &&
+                            !refreshedUrl.equals(currentItem.url, ignoreCase = true) &&
+                            (refreshedUrl.startsWith("http://", ignoreCase = true) ||
+                                refreshedUrl.startsWith("https://", ignoreCase = true))
+                        ) {
+                            activeResp.close()
+                            handle.unregisterResponse(activeResp)
+                            response = null
+                            currentItem = currentItem.copy(url = refreshedUrl, errorReason = null)
+                            runIfHandleActive(handle) { repository.upsert(currentItem) }
+                            continue
+                        }
+                    }
                     val msg = DownloadHttpCompat.formatHttpErrorMessage(activeResp.code)
                     markFailedIfActive(handle, currentItem, existingBytes, msg)
                     return
@@ -2309,8 +2358,9 @@ class BrowserDownloadManager(
                 val respMimeHeader = activeResp.header("Content-Type")?.substringBefore(';')?.trim()
                 val effectiveUrl = activeResp.request.url.toString()
 
-                val respIsHls = !isResumed && DownloadMetadataUtils.isHlsMimeType(respMimeHeader)
-                val respIsDash = !isResumed && !respIsHls && DownloadMetadataUtils.isDashMimeType(respMimeHeader)
+                val allowRespStreamIntercept = streamHint.isFromMediaGrabber || allowStreamInterceptForNormalDownloads
+                val respIsHls = !isResumed && allowRespStreamIntercept && DownloadMetadataUtils.isHlsMimeType(respMimeHeader)
+                val respIsDash = !isResumed && !respIsHls && allowRespStreamIntercept && DownloadMetadataUtils.isDashMimeType(respMimeHeader)
                 if (respIsHls || respIsDash) {
                     activeResp.close()
                     handle.unregisterResponse(activeResp)
@@ -2681,17 +2731,31 @@ class BrowserDownloadManager(
         playlistUrlOverride: String,
         initialManifestBody: String?
     ) {
+        if (!mediaGrabberEnabled) {
+            markFailedIfActive(handle, initialItem, 0L, "Media Grabber is disabled in Settings")
+            return
+        }
         val streamChoice = streamSelectionsById[initialItem.id]
         val isAudioOnly = streamChoice?.isAudioOnly == true ||
             initialItem.fileName.endsWith(".m4a", ignoreCase = true) ||
-            initialItem.mimeType.equals("audio/mp4", ignoreCase = true)
+            initialItem.mimeType.equals("audio/mp4", ignoreCase = true) ||
+            initialItem.mimeType.equals("audio/webm", ignoreCase = true)
+        val preferWebm = initialItem.fileName.endsWith(".webm", ignoreCase = true) ||
+            MediaRemuxPreflight.shouldUseWebmContainer(
+                url = playlistUrlOverride,
+                videoCodec = streamChoice?.codecLabel.orEmpty(),
+                audioCodec = streamChoice?.selectedAudioOption?.codecLabel
+                    ?: streamChoice?.audioLabel.orEmpty(),
+                isAudioOnly = isAudioOnly
+            )
         executeStreamConversionDownload(
             handle = handle,
             initialItem = initialItem,
             downloadsDir = downloadsDir,
             destination = destination,
             stageLabel = "hlsStart",
-            audioOnly = isAudioOnly
+            audioOnly = isAudioOnly,
+            preferWebm = preferWebm
         ) { currentItem, workDir, muxedTempMp4, reportProgress ->
             val subtitleTempFile = if (!isAudioOnly) File(workDir, "subtitles.vtt") else null
             try {
@@ -2760,17 +2824,31 @@ class BrowserDownloadManager(
         mpdUrlOverride: String,
         initialManifestBody: String?
     ) {
+        if (!mediaGrabberEnabled) {
+            markFailedIfActive(handle, initialItem, 0L, "Media Grabber is disabled in Settings")
+            return
+        }
         val streamChoice = streamSelectionsById[initialItem.id]
         val isAudioOnly = streamChoice?.isAudioOnly == true ||
             initialItem.fileName.endsWith(".m4a", ignoreCase = true) ||
-            initialItem.mimeType.equals("audio/mp4", ignoreCase = true)
+            initialItem.mimeType.equals("audio/mp4", ignoreCase = true) ||
+            initialItem.mimeType.equals("audio/webm", ignoreCase = true)
+        val preferWebm = initialItem.fileName.endsWith(".webm", ignoreCase = true) ||
+            MediaRemuxPreflight.shouldUseWebmContainer(
+                url = mpdUrlOverride,
+                videoCodec = streamChoice?.codecLabel.orEmpty(),
+                audioCodec = streamChoice?.selectedAudioOption?.codecLabel
+                    ?: streamChoice?.audioLabel.orEmpty(),
+                isAudioOnly = isAudioOnly
+            )
         executeStreamConversionDownload(
             handle = handle,
             initialItem = initialItem,
             downloadsDir = downloadsDir,
             destination = destination,
             stageLabel = "dashStart",
-            audioOnly = isAudioOnly
+            audioOnly = isAudioOnly,
+            preferWebm = preferWebm
         ) { currentItem, workDir, muxedTempMp4, reportProgress ->
             dashDownloader.downloadAndConvertToMp4(
                 mpdUrl = mpdUrlOverride,
@@ -2803,6 +2881,10 @@ class BrowserDownloadManager(
         referer: String?,
         streamUrlOverride: String
     ) {
+        if (!mediaGrabberEnabled) {
+            markFailedIfActive(handle, initialItem, 0L, "Media Grabber is disabled in Settings")
+            return
+        }
         var streamResp: Response? = null
         try {
             val (resp, _) = openHttpCallWith403Fallback(
@@ -2899,6 +2981,10 @@ class BrowserDownloadManager(
         inputStream: java.io.InputStream,
         expectedTotalBytes: Long
     ) {
+        if (!mediaGrabberEnabled) {
+            markFailedIfActive(handle, initialItem, 0L, "Media Grabber is disabled in Settings")
+            return
+        }
         executeStreamConversionDownload(
             handle = handle,
             initialItem = initialItem,
@@ -2979,6 +3065,7 @@ class BrowserDownloadManager(
         destination: DownloadDestination?,
         stageLabel: String,
         audioOnly: Boolean = false,
+        preferWebm: Boolean = false,
         converter: suspend (
             currentItem: DownloadItem,
             workDir: File,
@@ -2987,21 +3074,45 @@ class BrowserDownloadManager(
         ) -> HlsToMp4Downloader.ConversionResult
     ) {
         if (!isHandleStillValid(handle)) return
-        val targetExt = if (audioOnly) "m4a" else "mp4"
-        val targetMime = if (audioOnly) "audio/mp4" else "video/mp4"
-        val desiredOutName = if (audioOnly) {
-            if (initialItem.fileName.endsWith(".m4a", ignoreCase = true)) {
-                initialItem.fileName
-            } else {
-                val m4aCandidate = DownloadMetadataUtils.ensureM4aFileName(initialItem.fileName)
-                deduplicateFileName(appContext, m4aCandidate, downloadsDir)
+        if (!mediaGrabberEnabled) {
+            markFailedIfActive(handle, initialItem, 0L, "Media Grabber is disabled in Settings")
+            return
+        }
+        val targetExt = when {
+            preferWebm -> "webm"
+            audioOnly -> "m4a"
+            else -> "mp4"
+        }
+        val targetMime = when {
+            preferWebm && audioOnly -> "audio/webm"
+            preferWebm -> "video/webm"
+            audioOnly -> "audio/mp4"
+            else -> "video/mp4"
+        }
+        val desiredOutName = when {
+            preferWebm -> {
+                if (initialItem.fileName.endsWith(".webm", ignoreCase = true)) {
+                    initialItem.fileName
+                } else {
+                    val base = initialItem.fileName.substringBeforeLast('.').ifBlank { initialItem.fileName }
+                    deduplicateFileName(appContext, "$base.webm", downloadsDir)
+                }
             }
-        } else {
-            if (initialItem.fileName.endsWith(".mp4", ignoreCase = true)) {
-                initialItem.fileName
-            } else {
-                val mp4Candidate = DownloadMetadataUtils.ensureMp4FileName(initialItem.fileName)
-                deduplicateFileName(appContext, mp4Candidate, downloadsDir)
+            audioOnly -> {
+                if (initialItem.fileName.endsWith(".m4a", ignoreCase = true)) {
+                    initialItem.fileName
+                } else {
+                    val m4aCandidate = DownloadMetadataUtils.ensureM4aFileName(initialItem.fileName)
+                    deduplicateFileName(appContext, m4aCandidate, downloadsDir)
+                }
+            }
+            else -> {
+                if (initialItem.fileName.endsWith(".mp4", ignoreCase = true)) {
+                    initialItem.fileName
+                } else {
+                    val mp4Candidate = DownloadMetadataUtils.ensureMp4FileName(initialItem.fileName)
+                    deduplicateFileName(appContext, mp4Candidate, downloadsDir)
+                }
             }
         }
         val resolvedDest = destination ?: resolveDestination(initialItem.id)
@@ -3095,6 +3206,7 @@ class BrowserDownloadManager(
             )
             if (prePromoteVerification is VerificationResult.Invalid) {
                 runCatching { result.outputFile.delete() }
+                cleanupPendingMediaStoreEntry(appContext, directDest)
                 markFailedIfActive(handle, currentItem, result.outputBytes, prePromoteVerification.reason)
                 return
             }
@@ -3103,6 +3215,7 @@ class BrowserDownloadManager(
             if (directDest.fallbackFile != null) {
                 val promoted = OutputFileVerifier.promoteTempToFinal(result.outputFile, directDest.fallbackFile)
                 if (!promoted) {
+                    cleanupPendingMediaStoreEntry(appContext, directDest)
                     markFailedIfActive(handle, currentItem, result.outputBytes, "Failed to save finalized file")
                     return
                 }
@@ -3484,6 +3597,7 @@ class BrowserDownloadManager(
                 verifyContainerStructure = false
             )
             if (verification is VerificationResult.Invalid) {
+                cleanupPendingMediaStoreEntry(appContext, directDest)
                 markFailedIfActive(handle, currentItem, downloaded, verification.reason)
                 return
             }
@@ -3504,7 +3618,10 @@ class BrowserDownloadManager(
             isDownloading = false,
             status = DownloadStatus.COMPLETED,
             localUri = directDest.localUriString,
-            errorReason = null
+            errorReason = null,
+            lastPhase = null,
+            failureCategory = null,
+            recoveryHint = null
         )
         debugStage = "upsertCompleted"
         val completedOk = runIfHandleActive(handle) {
@@ -3512,6 +3629,7 @@ class BrowserDownloadManager(
             streamSelectionsById.remove(currentItem.id)
             clearStreamHintFor(currentItem.id)
             speedTracker.remove(currentItem.id)
+            autoRefreshedLinkIds.remove(currentItem.id)
             DownloadPhaseTracker.clear(currentItem.id)
             if (waitForWifiIds.remove(currentItem.id)) {
                 persistAndPublishTurtleState()
@@ -3754,12 +3872,17 @@ class BrowserDownloadManager(
         downloadedBytes: Long,
         reason: String
     ) {
+        val lastPhaseLabel = DownloadPhaseTracker.get(item.id)?.phase?.label
+        val classified = DownloadErrorClassifier.classifyException(RuntimeException(reason))
         val failed = item.copy(
             downloadedBytes = downloadedBytes,
             speedBytesPerSec = 0L,
             isDownloading = false,
             status = DownloadStatus.FAILED,
-            errorReason = reason
+            errorReason = reason,
+            lastPhase = lastPhaseLabel,
+            failureCategory = classified.category.name,
+            recoveryHint = classified.recoveryHint
         )
         val wrote = runIfHandleActive(handle) {
             speedTracker.remove(item.id)
@@ -3774,6 +3897,12 @@ class BrowserDownloadManager(
                 localUri = item.localUri,
                 errorReason = reason
             )
+            repository.updateFailureMetadata(
+                id = item.id,
+                lastPhase = lastPhaseLabel,
+                failureCategory = classified.category.name,
+                recoveryHint = classified.recoveryHint
+            )
         }
         if (wrote) {
             // Release the slot immediately after persisting FAILED so queued downloads start right away
@@ -3786,6 +3915,8 @@ class BrowserDownloadManager(
     }
 
     private suspend fun markFailed(item: DownloadItem, downloadedBytes: Long, reason: String) {
+        val lastPhaseLabel = DownloadPhaseTracker.get(item.id)?.phase?.label
+        val classified = DownloadErrorClassifier.classifyException(RuntimeException(reason))
         speedTracker.remove(item.id)
         DownloadPhaseTracker.clear(item.id)
         val failed = item.copy(
@@ -3793,7 +3924,10 @@ class BrowserDownloadManager(
             speedBytesPerSec = 0L,
             isDownloading = false,
             status = DownloadStatus.FAILED,
-            errorReason = reason
+            errorReason = reason,
+            lastPhase = lastPhaseLabel,
+            failureCategory = classified.category.name,
+            recoveryHint = classified.recoveryHint
         )
         repository.updateProgress(
             id = item.id,
@@ -3804,6 +3938,12 @@ class BrowserDownloadManager(
             status = DownloadStatus.FAILED,
             localUri = item.localUri,
             errorReason = reason
+        )
+        repository.updateFailureMetadata(
+            id = item.id,
+            lastPhase = lastPhaseLabel,
+            failureCategory = classified.category.name,
+            recoveryHint = classified.recoveryHint
         )
         cancelProgressNotification(item.id)
         postCompletionNotification(failed)
@@ -4160,12 +4300,16 @@ class BrowserDownloadManager(
             return
         }
         userTouchedIds.add(downloadId)
+        autoRefreshedLinkIds.remove(downloadId)
         controlMutexFor(downloadId).withLock {
             val current = repository.getById(downloadId) ?: return
             if (current.isCompleted) return
             val updated = current.copy(
                 url = trimmed,
-                errorReason = null
+                errorReason = null,
+                lastPhase = null,
+                failureCategory = null,
+                recoveryHint = null
             )
             repository.upsert(updated)
             resumeLocked(updated)
@@ -5314,6 +5458,16 @@ class BrowserDownloadManager(
                     }
                     context.contentResolver.update(dest.uri, values, null, null)
                 }
+            }
+        }
+
+        private fun cleanupPendingMediaStoreEntry(
+            context: Context,
+            dest: DirectDestination
+        ) {
+            val uri = dest.uri ?: return
+            if (uri.scheme == "content" && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                runCatching { context.contentResolver.delete(uri, null, null) }
             }
         }
 

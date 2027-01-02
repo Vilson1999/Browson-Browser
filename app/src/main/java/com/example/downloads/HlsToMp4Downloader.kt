@@ -211,8 +211,14 @@ object AndroidMediaMuxerEngine : HlsMp4MuxerEngine {
 
         var muxer: MediaMuxer? = null
         var muxerStarted = false
+        val targetExt = outputMp4File.extension.lowercase(Locale.US)
+        val outputFormat = if (targetExt == "webm") {
+            MediaMuxer.OutputFormat.MUXER_OUTPUT_WEBM
+        } else {
+            MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4
+        }
         try {
-            muxer = MediaMuxer(outputMp4File.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            muxer = MediaMuxer(outputMp4File.absolutePath, outputFormat)
             val mimeToMuxTrack = mutableMapOf<String, Int>()
             val lastWrittenPts = mutableMapOf<Int, Long>()
             var orientationHintApplied = false
@@ -237,13 +243,14 @@ object AndroidMediaMuxerEngine : HlsMp4MuxerEngine {
                         }
                     }
                     if (runIdx == 0) {
-                        val preflight = MediaRemuxPreflight.validateExtractorTracksForMp4(
+                        val preflight = MediaRemuxPreflight.validateExtractorTracksForContainer(
                             mimeTypes = discoveredMimes,
-                            audioOnly = excludeVideo || run.audioOnly
+                            audioOnly = excludeVideo || run.audioOnly,
+                            targetExtension = targetExt
                         )
                         if (preflight.isFailure) {
                             throw preflight.exceptionOrNull()
-                                ?: HlsConversionException("Unsupported codec for MP4 muxing")
+                                ?: HlsConversionException("Unsupported codec for ${targetExt.uppercase(Locale.US)} muxing")
                         }
                     }
 
@@ -504,7 +511,7 @@ object AndroidMediaMuxerEngine : HlsMp4MuxerEngine {
             }
         }
 
-        fun initializeTrack(muxer: MediaMuxer): Boolean {
+        fun initializeTrack(muxer: MediaMuxer, targetExtension: String = "mp4"): Boolean {
             if (runs.isEmpty()) return false
             for (idx in runs.indices) {
                 val ext = MediaExtractor()
@@ -517,13 +524,14 @@ object AndroidMediaMuxerEngine : HlsMp4MuxerEngine {
                         if (mime.startsWith(familyPrefix)) discoveredMimes += mime
                     }
                     if (discoveredMimes.isNotEmpty()) {
-                        val preflight = MediaRemuxPreflight.validateExtractorTracksForMp4(
+                        val preflight = MediaRemuxPreflight.validateExtractorTracksForContainer(
                             mimeTypes = discoveredMimes,
-                            audioOnly = familyPrefix == "audio/"
+                            audioOnly = familyPrefix == "audio/",
+                            targetExtension = targetExtension
                         )
                         if (preflight.isFailure) {
                             throw preflight.exceptionOrNull()
-                                ?: HlsConversionException("Unsupported codec for MP4 muxing")
+                                ?: HlsConversionException("Unsupported codec for ${targetExtension.uppercase(Locale.US)} muxing")
                         }
                     }
                     for (i in 0 until ext.trackCount) {
@@ -699,12 +707,18 @@ object AndroidMediaMuxerEngine : HlsMp4MuxerEngine {
     ) {
         val videoCursor = RunTrackCursor(videoRuns, "video/", discontinuityGapUs = 33_333L)
         val audioCursor = RunTrackCursor(audioRuns, "audio/", discontinuityGapUs = 23_220L)
+        val targetExt = outputMp4File.extension.lowercase(Locale.US)
+        val outputFormat = if (targetExt == "webm") {
+            MediaMuxer.OutputFormat.MUXER_OUTPUT_WEBM
+        } else {
+            MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4
+        }
         var muxer: MediaMuxer? = null
         var muxerStarted = false
         try {
-            muxer = MediaMuxer(outputMp4File.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-            val hasVideoTrack = videoCursor.initializeTrack(muxer)
-            val hasAudioTrack = audioCursor.initializeTrack(muxer)
+            muxer = MediaMuxer(outputMp4File.absolutePath, outputFormat)
+            val hasVideoTrack = videoCursor.initializeTrack(muxer, targetExt)
+            val hasAudioTrack = audioCursor.initializeTrack(muxer, targetExt)
 
             if (!hasVideoTrack && !hasAudioTrack) {
                 throw HlsConversionException("No supported video or audio tracks found")
@@ -814,11 +828,23 @@ class HlsToMp4Downloader(
             val parsed = parsePlaylist(effectiveUrl, bodyText)
             when (parsed) {
                 is ParsedHlsPlaylist.Master -> {
-                    val sampleVariantUrl = pickBestVariant(parsed.master.variants)?.url
-                    val (durationSec, isLive) = if (!sampleVariantUrl.isNullOrBlank()) {
-                        runCatching {
+                    val orderedProbeCandidates = buildList {
+                        pickBestVariant(parsed.master.variants)?.url?.let { add(it) }
+                        parsed.master.variants
+                            .sortedByDescending { it.height }
+                            .map { it.url }
+                            .forEach { if (it !in this) add(it) }
+                        parsed.master.mediaRenditions
+                            .firstOrNull { it.type == "AUDIO" && !it.uri.isNullOrBlank() }
+                            ?.uri?.let { if (it !in this) add(it) }
+                    }.take(3)
+                    var durationSec = 0.0
+                    var isLive = false
+                    val exactBytesByUrl = mutableMapOf<String, Long>()
+                    for (candidateUrl in orderedProbeCandidates) {
+                        val probedMedia = runCatching {
                             val (mediaUrl, mediaBody) = fetchText(
-                                url = sampleVariantUrl,
+                                url = candidateUrl,
                                 userAgent = userAgent,
                                 referer = referer,
                                 isStillActive = { true },
@@ -830,16 +856,31 @@ class HlsToMp4Downloader(
                                 val dur = mediaParsed.media.segments.sumOf { it.durationSeconds }
                                 val live = !mediaParsed.media.isEndList &&
                                     !mediaBody.contains("#EXT-X-PLAYLIST-TYPE:VOD", ignoreCase = true)
-                                dur to live
-                            } else 0.0 to false
-                        }.getOrDefault(0.0 to false)
-                    } else 0.0 to false
-                    extractMasterQualityOptions(parsed.master, durationSeconds = durationSec, isLive = isLive)
+                                val exactBytes = if (!live) computeExactByteRangeSize(mediaParsed.media) else -1L
+                                Triple(dur, live, exactBytes)
+                            } else null
+                        }.getOrNull()
+                        if (probedMedia != null) {
+                            durationSec = probedMedia.first
+                            isLive = probedMedia.second
+                            if (probedMedia.third > 0L) {
+                                exactBytesByUrl[candidateUrl] = probedMedia.third
+                            }
+                            if (durationSec > 0.0 || isLive) break
+                        }
+                    }
+                    extractMasterQualityOptions(
+                        master = parsed.master,
+                        durationSeconds = durationSec,
+                        isLive = isLive,
+                        exactBytesByVariantUrl = exactBytesByUrl
+                    )
                 }
                 is ParsedHlsPlaylist.Media -> {
                     val dur = parsed.media.segments.sumOf { it.durationSeconds }
                     val isLive = !parsed.media.isEndList &&
                         !bodyText.contains("#EXT-X-PLAYLIST-TYPE:VOD", ignoreCase = true)
+                    val exactTotalBytes = if (!isLive) computeExactByteRangeSize(parsed.media) else -1L
                     // If a single variant playlist was sniffed (e.g. /360p/index.m3u8), check real sibling master playlists
                     val siblingCandidates = buildSiblingMasterCandidates(effectiveUrl)
                     for (candidateUrl in siblingCandidates) {
@@ -855,10 +896,12 @@ class HlsToMp4Downloader(
                             if (isManifestContent(sibBody)) parsePlaylist(sibFinalUrl, sibBody) else null
                         }.getOrNull()
                         if (siblingParsed is ParsedHlsPlaylist.Master && siblingParsed.master.variants.size >= 2) {
+                            val exactMap = if (exactTotalBytes > 0L) mapOf(effectiveUrl to exactTotalBytes) else emptyMap()
                             return@withContext extractMasterQualityOptions(
-                                siblingParsed.master,
+                                master = siblingParsed.master,
                                 durationSeconds = dur,
-                                isLive = isLive
+                                isLive = isLive,
+                                exactBytesByVariantUrl = exactMap
                             )
                         }
                     }
@@ -867,20 +910,28 @@ class HlsToMp4Downloader(
                     val estAudioBytes = if (!isLive && dur > 0.0) {
                         ((128_000.0 / 8.0) * dur).toLong().coerceAtLeast(1024L)
                     } else -1L
+                    val inferredBitrate = if (exactTotalBytes > 0L && dur > 0.0) {
+                        ((exactTotalBytes * 8.0) / dur).toLong().coerceAtLeast(0L)
+                    } else 0L
+                    val videoSub = when {
+                        isLive -> "Live"
+                        inferredBitrate > 0L -> PageMediaSniffer.formatBitrateDisplay(inferredBitrate) ?: "HLS"
+                        else -> "HLS"
+                    }
                     listOf(
                         StreamQualityOption(
                             id = "hls_media_best",
                             label = videoLabel,
-                            subtitle = if (isLive) "Live" else "HLS",
+                            subtitle = videoSub,
                             height = inferredH,
-                            bandwidth = 0L,
+                            bandwidth = inferredBitrate,
                             isAudioOnly = false,
                             variantUrl = effectiveUrl,
                             audioLabel = "Default",
-                            estimatedBytes = -1L,
+                            estimatedBytes = exactTotalBytes,
                             durationSeconds = if (!isLive) dur else 0.0,
                             isLive = isLive,
-                            isEstimatedSize = true
+                            isEstimatedSize = exactTotalBytes <= 0L
                         ),
                         StreamQualityOption(
                             id = "audio_only",
@@ -2283,12 +2334,26 @@ class HlsToMp4Downloader(
             return c.contains("mp4a") || c.contains("aac") || c.contains("mp3") || c.contains("ac-3") || c.contains("ec-3")
         }
 
+        fun videoCodecReliabilityRank(codecs: String?): Int {
+            val c = codecs.orEmpty().lowercase(Locale.US)
+            if (c.isBlank()) return 2
+            val parts = c.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+            if (parts.isEmpty()) return 2
+            return when {
+                parts.any { it.startsWith("avc1") || it.startsWith("avc3") } -> 3
+                parts.any { it.startsWith("hvc1") || it.startsWith("hev1") } -> 1
+                parts.any { it.startsWith("vp09") || it.startsWith("vp9") || it.startsWith("vp8") || it.startsWith("av01") || it.startsWith("av1") } -> 0
+                else -> 2
+            }
+        }
+
         fun pickBestVariant(variants: List<HlsVariant>): HlsVariant? {
             if (variants.isEmpty()) return null
             val compatible = variants.filter { isMp4CompatibleVariant(it) }.ifEmpty { variants }
             return compatible.maxWithOrNull(
                 compareBy<HlsVariant>(
                     { it.height },
+                    { videoCodecReliabilityRank(it.codecs) },
                     { it.width },
                     { it.bandwidth }
                 )
@@ -2419,20 +2484,56 @@ class HlsToMp4Downloader(
             return score
         }
 
+        fun isAudioOnlyVariant(variant: HlsVariant): Boolean {
+            if (variant.height > 0 || variant.width > 0) return false
+            val codecs = variant.codecs.orEmpty().trim()
+            if (codecs.isEmpty()) return false
+            val hasVideo = PageMediaSniffer.formatPrimaryVideoCodecDisplay(codecs) != null
+            val hasAudio = PageMediaSniffer.formatPrimaryAudioCodecDisplay(codecs) != null
+            return !hasVideo && hasAudio
+        }
+
+        internal fun computeExactByteRangeSize(media: HlsMediaPlaylist): Long {
+            if (media.segments.isEmpty()) return -1L
+            var total = 0L
+            for (seg in media.segments) {
+                val len = seg.byteRangeLength ?: return -1L
+                if (len <= 0L) return -1L
+                total += len
+            }
+            val initLen = media.segments.firstOrNull()?.initMap?.byteRangeLength
+            if (initLen != null && initLen > 0L) {
+                total += initLen
+            }
+            return total.takeIf { it > 0L } ?: -1L
+        }
+
+        private fun containerFamilyForVariant(variant: HlsVariant): String =
+            if (MediaRemuxPreflight.shouldUseWebmContainer(url = variant.url, videoCodec = variant.codecs.orEmpty())) {
+                "webm"
+            } else {
+                "mp4"
+            }
+
         fun extractMasterQualityOptions(
             master: HlsMasterPlaylist,
             durationSeconds: Double = 0.0,
-            isLive: Boolean = false
+            isLive: Boolean = false,
+            exactBytesByVariantUrl: Map<String, Long> = emptyMap()
         ): List<StreamQualityOption> {
             val options = mutableListOf<StreamQualityOption>()
-            val sortedVariants = master.variants.sortedWith(
+            val audioOnlyVariants = master.variants.filter { isAudioOnlyVariant(it) }
+                .sortedByDescending { it.averageBandwidth.takeIf { avg -> avg > 0L } ?: it.bandwidth }
+            val videoVariants = master.variants.filterNot { isAudioOnlyVariant(it) }
+            val sortedVariants = videoVariants.sortedWith(
                 compareByDescending<HlsVariant> { it.height }
                     .thenByDescending { isMp4CompatibleVariant(it) }
+                    .thenByDescending { videoCodecReliabilityRank(it.codecs) }
                     .thenByDescending { it.width }
                     .thenByDescending { it.frameRate }
                     .thenByDescending { it.bandwidth }
             )
-            val seenLabels = HashSet<String>()
+            val seenKeys = HashSet<String>()
             sortedVariants.forEachIndexed { idx, variant ->
                 val primaryLabel = when {
                     variant.height > 0 || variant.width > 0 ->
@@ -2441,8 +2542,13 @@ class HlsToMp4Downloader(
                     variant.bandwidth > 0L -> "${(variant.bandwidth / 1000L).coerceAtLeast(1L)} kbps"
                     else -> "Stream ${idx + 1}"
                 }
-                val dedupKey = if (variant.height > 0) primaryLabel else primaryLabel
-                if (seenLabels.add(dedupKey)) {
+                val containerFamily = containerFamilyForVariant(variant)
+                val dedupKey = if (variant.height == 0 && variant.bandwidth == 0L) {
+                    "$primaryLabel|$containerFamily|${variant.url}"
+                } else {
+                    "$primaryLabel|$containerFamily"
+                }
+                if (seenKeys.add(dedupKey)) {
                     val effectiveBw = variant.averageBandwidth.takeIf { it > 0L } ?: variant.bandwidth
                     val bwSub = if (effectiveBw > 0L) {
                         PageMediaSniffer.formatBitrateDisplay(effectiveBw).orEmpty()
@@ -2454,7 +2560,8 @@ class HlsToMp4Downloader(
                     val sepAudioBw = if (videoOnlyHasSeparateAudio) {
                         defaultAudioOpt?.bitrateBps?.takeIf { it > 0L } ?: 128_000L
                     } else 0L
-                    val estBytes = if (!isLive && durationSeconds > 0.0 && effectiveBw > 0L) {
+                    val exactBytes = exactBytesByVariantUrl[variant.url]?.takeIf { it > 0L && !videoOnlyHasSeparateAudio }
+                    val estBytes = exactBytes ?: if (!isLive && durationSeconds > 0.0 && effectiveBw > 0L) {
                         (((effectiveBw + sepAudioBw).toDouble() / 8.0) * durationSeconds).toLong().coerceAtLeast(1024L)
                     } else -1L
                     val videoCodecLabel = PageMediaSniffer.formatPrimaryVideoCodecDisplay(variant.codecs).orEmpty()
@@ -2476,38 +2583,47 @@ class HlsToMp4Downloader(
                         frameRate = variant.frameRate,
                         durationSeconds = if (!isLive) durationSeconds else 0.0,
                         isLive = isLive,
-                        isEstimatedSize = true
+                        isEstimatedSize = exactBytes == null
                     )
                 }
             }
             val audioOnlyOptions = collectAudioOptions(master, null)
             val defaultAudioOpt = audioOnlyOptions.firstOrNull { it.isDefault } ?: audioOnlyOptions.firstOrNull()
-            val hasAudioTrack = audioOnlyOptions.any { !it.renditionUrl.isNullOrBlank() } || master.variants.isNotEmpty()
+            val bestAudioOnlyVariant = audioOnlyVariants.firstOrNull()
+            val hasAudioTrack = audioOnlyOptions.any { !it.renditionUrl.isNullOrBlank() } ||
+                bestAudioOnlyVariant != null ||
+                videoVariants.isNotEmpty()
             if (hasAudioTrack) {
                 val audioLabel = defaultAudioOpt?.label ?: "Default"
                 val defaultRendition = master.mediaRenditions.firstOrNull {
                     it.type == "AUDIO" && (it.uri != null && it.uri == defaultAudioOpt?.renditionUrl)
                 } ?: master.mediaRenditions.firstOrNull { it.type == "AUDIO" && it.isDefault }
                     ?: master.mediaRenditions.firstOrNull { it.type == "AUDIO" }
-                val audioBps = defaultAudioOpt?.bitrateBps?.takeIf { it > 0L }
+                val variantAudioBw = bestAudioOnlyVariant?.let {
+                    it.averageBandwidth.takeIf { avg -> avg > 0L } ?: it.bandwidth
+                }?.takeIf { it > 0L } ?: 0L
+                val audioBps = variantAudioBw.takeIf { it > 0L }
+                    ?: defaultAudioOpt?.bitrateBps?.takeIf { it > 0L }
                     ?: PageMediaSniffer.estimateAudioBitrateFromHints(
-                        defaultRendition?.codecs,
+                        defaultRendition?.codecs ?: bestAudioOnlyVariant?.codecs,
                         defaultRendition?.channels
                     )
-                val estAudioBytes = if (!isLive && durationSeconds > 0.0) {
+                val exactAudioBytes = bestAudioOnlyVariant?.url?.let { exactBytesByVariantUrl[it] }?.takeIf { it > 0L }
+                val estAudioBytes = exactAudioBytes ?: if (!isLive && durationSeconds > 0.0) {
                     ((audioBps.toDouble() / 8.0) * durationSeconds).toLong().coerceAtLeast(1024L)
                 } else -1L
                 val audioCodec = defaultAudioOpt?.codecLabel?.takeIf { it.isNotBlank() }
-                    ?: PageMediaSniffer.formatPrimaryAudioCodecDisplay(defaultRendition?.codecs).orEmpty()
+                    ?: PageMediaSniffer.formatPrimaryAudioCodecDisplay(defaultRendition?.codecs ?: bestAudioOnlyVariant?.codecs).orEmpty()
                 val audioChannels = defaultAudioOpt?.channelsLabel?.takeIf { it.isNotBlank() }
                     ?: PageMediaSniffer.formatAudioChannels(defaultRendition?.channels).orEmpty()
+                val audioExtFallback = if (MediaRemuxPreflight.isWebmCodec(audioCodec)) ".webm" else ".m4a"
                 val audioSub = listOfNotNull(
                     audioCodec.takeIf { it.isNotBlank() },
                     audioChannels.takeIf { it.isNotBlank() },
                     if (audioBps > 0L && (audioCodec.isNotBlank() || audioChannels.isNotBlank())) {
                         PageMediaSniffer.formatBitrateDisplay(audioBps)?.takeIf { it.isNotBlank() }
                     } else null
-                ).joinToString(" • ").ifBlank { ".m4a" }
+                ).joinToString(" • ").ifBlank { audioExtFallback }
                 options += StreamQualityOption(
                     id = "audio_only",
                     label = "Audio Only",
@@ -2515,6 +2631,7 @@ class HlsToMp4Downloader(
                     height = 0,
                     bandwidth = audioBps,
                     isAudioOnly = true,
+                    variantUrl = bestAudioOnlyVariant?.url,
                     audioLabel = audioLabel,
                     estimatedBytes = estAudioBytes,
                     audioOptions = audioOnlyOptions,
@@ -2523,7 +2640,7 @@ class HlsToMp4Downloader(
                     channelsLabel = audioChannels,
                     durationSeconds = if (!isLive) durationSeconds else 0.0,
                     isLive = isLive,
-                    isEstimatedSize = true
+                    isEstimatedSize = exactAudioBytes == null
                 )
             }
             return options

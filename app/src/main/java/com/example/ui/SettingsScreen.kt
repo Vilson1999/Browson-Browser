@@ -315,6 +315,7 @@ fun SettingsScreen(
         uiState.visitedDomains.forEach { onClearSiteDataForDomain(it) }
         SiteSettingsStore.clearVisitedDomains()
     },
+    onToggleMediaGrabberEnabled: (Boolean) -> Unit = {},
     onTogglePageMediaSniffing: (Boolean) -> Unit = {},
     onToggleDetectHlsStreams: (Boolean) -> Unit = {},
     onToggleDetectAudioMedia: (Boolean) -> Unit = {},
@@ -750,6 +751,7 @@ fun SettingsScreen(
             )
             SettingsMenuPage.MEDIA_VIDEOS -> settingsMediaVideosSubPage(
                 uiState = uiState,
+                onToggleMediaGrabberEnabled = onToggleMediaGrabberEnabled,
                 onTogglePageMediaSniffing = onTogglePageMediaSniffing,
                 onToggleDetectHlsStreams = onToggleDetectHlsStreams,
                 onToggleDetectAudioMedia = onToggleDetectAudioMedia,
@@ -884,7 +886,7 @@ fun SettingsScreen(
                 val detailParent = parentSubPageFor(detailPage)
                 val detailContentMaxWidth = adaptiveMaxContentWidth(widthClass, compactFallback = 860.dp)
                 val settingsBgBrush = appTheme.uiGradientBrush
-                val settingsFrostedBgBrush = appTheme.uiGradientFrostedVerticalBrush(enabled = true, alphaFactor = 0.58f)
+                val settingsFrostedBgBrush = appTheme.uiGradientFrostedVerticalBrush(enabled = true, alphaFactor = 0.90f)
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -903,7 +905,7 @@ fun SettingsScreen(
                                     colors = listOf(
                                         appTheme.primary.copy(alpha = if (appTheme.isDark) 0.14f else 0.10f),
                                         appTheme.surfaceVariant.copy(alpha = if (appTheme.isDark) 0.18f else 0.22f),
-                                        appTheme.background.frostedSurface(enabled = true, alphaFactor = 0.58f)
+                                        appTheme.background.frostedSurface(enabled = true, alphaFactor = 0.90f)
                                     )
                                 )
                             )
@@ -1009,7 +1011,7 @@ fun SettingsScreen(
                                 )
                         ) {
                             if (appTheme.allowBlur) {
-                                val frostedDetailBar = appTheme.uiGradientFrostedBarBrush(enabled = true, alphaFactor = 0.50f)
+                                val frostedDetailBar = appTheme.uiGradientFrostedBarBrush(enabled = true, alphaFactor = 0.90f)
                                 Box(
                                     modifier = Modifier
                                         .matchParentSize()
@@ -1018,7 +1020,7 @@ fun SettingsScreen(
                                             if (frostedDetailBar != null) {
                                                 Modifier.background(frostedDetailBar)
                                             } else {
-                                                Modifier.background(appTheme.topBarBg.frostedSurface(enabled = true, alphaFactor = 0.50f))
+                                                Modifier.background(appTheme.topBarBg.frostedSurface(enabled = true, alphaFactor = 0.90f))
                                             }
                                         )
                                 )
@@ -1124,7 +1126,7 @@ fun SettingsScreen(
                     val backTag = if (targetPage != null) "settings_subpage_back_button" else "settings_back_button"
 
                     val compactSettingsBgBrush = appTheme.uiGradientBrush
-                    val compactFrostedBgBrush = appTheme.uiGradientFrostedVerticalBrush(enabled = true, alphaFactor = 0.58f)
+                    val compactFrostedBgBrush = appTheme.uiGradientFrostedVerticalBrush(enabled = true, alphaFactor = 0.90f)
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -1143,7 +1145,7 @@ fun SettingsScreen(
                                         colors = listOf(
                                             appTheme.primary.copy(alpha = if (appTheme.isDark) 0.14f else 0.10f),
                                             appTheme.surfaceVariant.copy(alpha = if (appTheme.isDark) 0.18f else 0.22f),
-                                            appTheme.background.frostedSurface(enabled = true, alphaFactor = 0.58f)
+                                            appTheme.background.frostedSurface(enabled = true, alphaFactor = 0.90f)
                                         )
                                     )
                                 )

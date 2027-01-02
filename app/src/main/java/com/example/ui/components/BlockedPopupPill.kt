@@ -192,7 +192,7 @@ fun BlockedPopupPill(
                             .matchParentSize()
                             .clip(RoundedCornerShape(24.dp))
                             .browsonBackdropBlur(enabled = true, radius = 14.dp)
-                            .background(appTheme.cardBg.frostedSurface(enabled = true, alphaFactor = 0.52f))
+                            .background(appTheme.cardBg.frostedSurface(enabled = true, alphaFactor = 0.90f))
                     )
                 }
                 Row(

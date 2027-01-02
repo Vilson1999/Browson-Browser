@@ -114,17 +114,17 @@ data class AppThemeColors(
             Brush.linearGradient(it)
         }
 
-    fun uiGradientFrostedBarBrush(enabled: Boolean, alphaFactor: Float = 0.50f): Brush? =
+    fun uiGradientFrostedBarBrush(enabled: Boolean, alphaFactor: Float = BLUR_UI_OPACITY): Brush? =
         explicitUiGradientColors?.takeIf { it.size >= 2 }?.let { cols ->
             Brush.horizontalGradient(cols.map { it.frostedSurface(enabled, alphaFactor) })
         }
 
-    fun uiGradientFrostedMenuBrush(enabled: Boolean, alphaFactor: Float = 0.58f): Brush? =
+    fun uiGradientFrostedMenuBrush(enabled: Boolean, alphaFactor: Float = BLUR_UI_OPACITY): Brush? =
         explicitUiGradientColors?.takeIf { it.size >= 2 }?.let { cols ->
             Brush.linearGradient(cols.map { it.frostedSurface(enabled, alphaFactor) })
         }
 
-    fun uiGradientFrostedVerticalBrush(enabled: Boolean, alphaFactor: Float = 0.58f): Brush? =
+    fun uiGradientFrostedVerticalBrush(enabled: Boolean, alphaFactor: Float = BLUR_UI_OPACITY): Brush? =
         explicitUiGradientColors?.takeIf { it.size >= 2 }?.let { cols ->
             Brush.verticalGradient(cols.map { it.frostedSurface(enabled, alphaFactor) })
         }
@@ -915,12 +915,14 @@ fun Modifier.browsonBackdropBlur(
     this
 }
 
+const val BLUR_UI_OPACITY: Float = 0.90f
+
 /**
  * Returns a frosted translucent tint when Blur UI is enabled so layers softly blend on all API
  * levels, while staying solid/crisp when Blur UI is disabled.
  */
 fun Color.frostedSurface(
     enabled: Boolean,
-    alphaFactor: Float = 0.50f
+    alphaFactor: Float = BLUR_UI_OPACITY
 ): Color = if (enabled) this.copy(alpha = (this.alpha * alphaFactor).coerceIn(0f, 1f)) else this
 

@@ -42,6 +42,7 @@ data class TabWebViewHostConfig(
     val areBarsVisible: Boolean = true,
     val smartCacheEnabled: Boolean = true,
     val siteThemeColorBarEnabled: Boolean = true,
+    val mediaGrabberEnabled: Boolean = true,
     val pageMediaSniffingEnabled: Boolean = false,
     val detectHlsStreamsEnabled: Boolean = true,
     val detectAudioMediaEnabled: Boolean = true,

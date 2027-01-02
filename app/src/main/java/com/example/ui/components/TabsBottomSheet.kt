@@ -241,7 +241,7 @@ fun TabsBottomSheet(
         closedTabs.distinctBy { "${it.tab.id}_${it.closedAtMillis}" }.sortedByDescending { it.closedAtMillis }
     }
 
-    val panelBgColor = appTheme.surface
+    val panelBgColor = appTheme.toolbarBg
     val panelBorderColor = appTheme.cardBorder
     val dragHandleColor = appTheme.onSurfaceVariant.copy(alpha = 0.35f)
     val pillContainerBg = appTheme.surfaceVariant
@@ -532,7 +532,7 @@ fun TabsBottomSheet(
         )
 
         val panelShape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
-        val gradientMenuBrush = appTheme.uiGradientMenuBrush
+        val gradientMenuBrush = appTheme.uiGradientBarBrush
         val useTransparentPanel = appTheme.allowBlur || gradientMenuBrush != null
         Surface(
             modifier = Modifier
@@ -546,13 +546,13 @@ fun TabsBottomSheet(
                 .testTag("tabs_menu_panel"),
             color = if (useTransparentPanel) Color.Transparent else panelBgColor,
             shape = panelShape,
-            border = if (useTransparentPanel) null else BorderStroke(1.dp, panelBorderColor),
+            border = null,
             tonalElevation = 0.dp,
             shadowElevation = 0.dp
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 if (appTheme.allowBlur) {
-                    val frostedMenuBrush = appTheme.uiGradientFrostedMenuBrush(enabled = true, alphaFactor = 0.55f)
+                    val frostedMenuBrush = appTheme.uiGradientFrostedBarBrush(enabled = true, alphaFactor = 0.90f)
                     Box(
                         modifier = Modifier
                             .matchParentSize()
@@ -562,7 +562,7 @@ fun TabsBottomSheet(
                                 if (frostedMenuBrush != null) {
                                     Modifier.background(frostedMenuBrush)
                                 } else {
-                                    Modifier.background(panelBgColor.frostedSurface(enabled = true, alphaFactor = 0.55f))
+                                    Modifier.background(panelBgColor.frostedSurface(enabled = true, alphaFactor = 0.90f))
                                 }
                             )
                     )

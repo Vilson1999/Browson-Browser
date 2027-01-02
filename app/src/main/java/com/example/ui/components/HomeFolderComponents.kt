@@ -765,10 +765,10 @@ internal fun HomeFolderTile(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Box(modifier = Modifier.size(50.dp), contentAlignment = Alignment.Center) {
+            Box(modifier = Modifier.size(44.dp), contentAlignment = Alignment.Center) {
                 Box(
                     modifier = Modifier
-                        .size(50.dp)
+                        .size(44.dp)
                         .graphicsLayer {
                             val s = (if (isDropTarget) 1.08f else 1f) * tileBounce.scale
                             scaleX = s
@@ -791,7 +791,7 @@ internal fun HomeFolderTile(
                             onDrop = onDropAction,
                             onDragActiveChange = onDragActiveChange
                         )
-                        .padding(5.dp)
+                        .padding(4.dp)
                         .testTag("${tileTagPrefix}_folder_${folder.id}"),
                     contentAlignment = Alignment.Center
                 ) {
@@ -806,7 +806,7 @@ internal fun HomeFolderTile(
                                     val visual = preview.getOrNull(rowIdx * 2 + colIdx)
                                     Box(
                                         modifier = Modifier
-                                            .size(18.dp)
+                                            .size(16.dp)
                                             .clip(RoundedCornerShape(5.dp))
                                             .background(
                                                 if (visual != null) {
@@ -921,11 +921,12 @@ internal fun HomeFolderTile(
                 }
             }
 
-            Spacer(modifier = Modifier.height(5.dp))
+            Spacer(modifier = Modifier.height(2.dp))
 
             Text(
                 text = folder.name,
-                fontSize = 11.sp,
+                fontSize = 10.5.sp,
+                lineHeight = 13.sp,
                 fontWeight = FontWeight.Medium,
                 color = appTheme.onSurface,
                 maxLines = 1,

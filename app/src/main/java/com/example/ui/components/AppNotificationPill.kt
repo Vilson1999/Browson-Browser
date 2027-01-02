@@ -118,7 +118,7 @@ fun GlobalStatusNotificationPill(
                             .matchParentSize()
                             .clip(pillShape)
                             .browsonBackdropBlur(enabled = true, radius = 14.dp)
-                            .background(pillBaseColor.frostedSurface(enabled = true, alphaFactor = 0.52f))
+                            .background(pillBaseColor.frostedSurface(enabled = true, alphaFactor = 0.90f))
                     )
                 }
                 Row(

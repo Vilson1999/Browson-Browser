@@ -51,6 +51,22 @@ interface DownloadDao {
         errorReason: String?
     )
 
+    @Query(
+        """
+        UPDATE downloads
+        SET lastPhase = :lastPhase,
+            failureCategory = :failureCategory,
+            recoveryHint = :recoveryHint
+        WHERE id = :id
+        """
+    )
+    suspend fun updateFailureMetadata(
+        id: String,
+        lastPhase: String?,
+        failureCategory: String?,
+        recoveryHint: String?
+    )
+
     @Query("UPDATE downloads SET systemDownloadId = :systemId, status = :status, isDownloading = :isDownloading, errorReason = NULL WHERE id = :id")
     suspend fun updateSystemDownloadId(
         id: String,

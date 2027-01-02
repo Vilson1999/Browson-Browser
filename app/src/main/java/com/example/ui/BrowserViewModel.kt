@@ -487,10 +487,15 @@ class BrowserViewModel(
                 onStatusNotice = { notice -> handleDownloadStatusNotice(notice) }
             ).apply {
                 wifiOnlyDownloads = _uiState.value.wifiOnlyDownloads
+                mediaGrabberEnabled = _uiState.value.mediaGrabberEnabled
+                detectHlsStreamsEnabled = _uiState.value.detectHlsStreamsEnabled
                 setMaxConcurrentDownloads(_uiState.value.maxConcurrentDownloads)
                 multiThreadEnabled = _uiState.value.multiThreadEnabled
                 setMultiThreadCount(_uiState.value.multiThreadCount)
                 setDownloadSpeedLimitKbps(_uiState.value.downloadSpeedLimitKbps)
+                expiredLinkRefresher = { failedItem ->
+                    resolveFreshDownloadLink(failedItem)
+                }
             }
             downloadManager = dlMgr
 
@@ -2943,14 +2948,39 @@ class BrowserViewModel(
         }
     }
 
+    fun setMediaGrabberEnabled(enabled: Boolean) {
+        downloadManager?.mediaGrabberEnabled = enabled
+        _uiState.update { it.copy(mediaGrabberEnabled = enabled) }
+        persistSettings()
+    }
+
     fun setPageMediaSniffingEnabled(enabled: Boolean) {
         _uiState.update { it.copy(pageMediaSniffingEnabled = enabled) }
         persistSettings()
     }
 
     fun setDetectHlsStreamsEnabled(enabled: Boolean) {
+        downloadManager?.detectHlsStreamsEnabled = enabled
         _uiState.update { it.copy(detectHlsStreamsEnabled = enabled) }
         persistSettings()
+    }
+
+    /**
+     * Lightweight expired-link auto-refresh hook. Checks if the active tab or recent downloads
+     * expose a fresher URL for the same file name/referer without forcing disruptive background reloads.
+     */
+    private fun resolveFreshDownloadLink(failedItem: DownloadItem): String? {
+        val state = _uiState.value
+        val candidate = state.downloadItems
+            .asSequence()
+            .filter { it.id != failedItem.id && it.isCompleted }
+            .firstOrNull {
+                !it.url.equals(failedItem.url, ignoreCase = true) &&
+                    it.fileName.equals(failedItem.fileName, ignoreCase = true) &&
+                    (it.url.startsWith("http://", ignoreCase = true) || it.url.startsWith("https://", ignoreCase = true))
+            }
+            ?.url
+        return candidate
     }
 
     fun setDetectAudioMediaEnabled(enabled: Boolean) {
@@ -6569,6 +6599,7 @@ class BrowserViewModel(
                 externalAppLinkMode = ExternalAppLinkMode.ASK,
                 pullToRefreshEnabled = true,
                 swipeToolbarToSwitchTabsEnabled = true,
+                mediaGrabberEnabled = true,
                 pageMediaSniffingEnabled = false,
                 detectHlsStreamsEnabled = true,
                 detectAudioMediaEnabled = true,
@@ -6610,6 +6641,8 @@ class BrowserViewModel(
         com.example.proxy.ProxyStore.saveDirectFallback(false)
         com.example.proxy.ProxyStore.saveIncognitoOnly(false)
         syncActiveProxyConfig()
+        downloadManager?.mediaGrabberEnabled = true
+        downloadManager?.detectHlsStreamsEnabled = true
         downloadManager?.setMaxConcurrentDownloads(BrowserDownloadManager.DEFAULT_MAX_CONCURRENT_DOWNLOADS)
         downloadManager?.multiThreadEnabled = BrowserDownloadManager.DEFAULT_MULTI_THREAD_ENABLED
         downloadManager?.setMultiThreadCount(BrowserDownloadManager.DEFAULT_MULTI_THREAD_COUNT)

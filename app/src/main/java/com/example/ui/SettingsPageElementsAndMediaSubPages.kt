@@ -314,6 +314,7 @@ private fun PageElementsSettingsContent(
 
 internal fun LazyListScope.settingsMediaVideosSubPage(
     uiState: BrowserUiState,
+    onToggleMediaGrabberEnabled: (Boolean) -> Unit = {},
     onTogglePageMediaSniffing: (Boolean) -> Unit,
     onToggleDetectHlsStreams: (Boolean) -> Unit,
     onToggleDetectAudioMedia: (Boolean) -> Unit,
@@ -324,6 +325,29 @@ internal fun LazyListScope.settingsMediaVideosSubPage(
     onMediaFilterMaxQualityChange: (Int) -> Unit = {},
     onOpenFolderPage: (SettingsMenuPage) -> Unit = {}
 ) {
+    val grabberMasterEnabled = uiState.mediaGrabberEnabled
+    item {
+        val appTheme = LocalAppTheme.current
+        SettingsOptionCard(
+            title = "Disable Media Grabber",
+            subtitle = if (grabberMasterEnabled) {
+                "Media detection, remuxer, and HLS/DASH/M3U8 downloader are active"
+            } else {
+                "Media detection, remuxer, and HLS/DASH/M3U8 downloader are completely turned off"
+            },
+            icon = Icons.Filled.VideoLibrary,
+            iconTint = if (grabberMasterEnabled) Color(0xFF7C3AED) else Color(0xFFDC2626),
+            trailingContent = {
+                Switch(
+                    checked = !grabberMasterEnabled,
+                    onCheckedChange = { disabled -> onToggleMediaGrabberEnabled(!disabled) },
+                    modifier = Modifier.testTag("settings_toggle_disable_media_grabber")
+                )
+            },
+            modifier = Modifier.testTag("settings_disable_media_grabber_card")
+        ) {}
+    }
+
     item {
         Column(
             modifier = Modifier
@@ -337,7 +361,7 @@ internal fun LazyListScope.settingsMediaVideosSubPage(
                 siteCount = uiState.mediaGrabberWishlist.size,
                 accentColor = Color(0xFF10B981),
                 testTag = "media_grabber_wishlist_folder_card",
-                onClick = { onOpenFolderPage(SettingsMenuPage.MEDIA_GRABBER_WISHLIST) }
+                onClick = { if (grabberMasterEnabled) onOpenFolderPage(SettingsMenuPage.MEDIA_GRABBER_WISHLIST) }
             )
 
             MediaGrabberSiteFolderRow(
@@ -346,23 +370,28 @@ internal fun LazyListScope.settingsMediaVideosSubPage(
                 siteCount = uiState.mediaGrabberBlacklist.size,
                 accentColor = Color(0xFFEF4444),
                 testTag = "media_grabber_blacklist_folder_card",
-                onClick = { onOpenFolderPage(SettingsMenuPage.MEDIA_GRABBER_BLACKLIST) }
+                onClick = { if (grabberMasterEnabled) onOpenFolderPage(SettingsMenuPage.MEDIA_GRABBER_BLACKLIST) }
             )
         }
     }
 
     item {
-        val mediaGrabberEnabled = uiState.pageMediaSniffingEnabled
+        val mediaGrabberEnabled = grabberMasterEnabled && uiState.pageMediaSniffingEnabled
         val appTheme = LocalAppTheme.current
         SettingsOptionCard(
-            title = "Media Grabber",
-            subtitle = "Turn on to auto-scan, or run Media Grabber manually anytime",
+            title = "Auto-Scan Media",
+            subtitle = if (grabberMasterEnabled) {
+                "Turn on to auto-scan, or run Media Grabber manually anytime"
+            } else {
+                "Disabled while Media Grabber is turned off"
+            },
             icon = Icons.Filled.VideoLibrary,
             iconTint = Color(0xFF7C3AED),
             trailingContent = {
                 Switch(
                     checked = mediaGrabberEnabled,
                     onCheckedChange = onTogglePageMediaSniffing,
+                    enabled = grabberMasterEnabled,
                     colors = if (appTheme.isMaterialDesignUi) {
                         SwitchDefaults.colors(
                             checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
@@ -380,12 +409,12 @@ internal fun LazyListScope.settingsMediaVideosSubPage(
         ) {
             SettingsIconToggleRow(
                 title = "Detect HLS & DASH Streams",
-                subtitle = "Include .m3u8 and .mpd adaptive streams in Media Grabber",
+                subtitle = "Detect & convert .m3u8/.mpd streams. Off = normal downloads are never intercepted",
                 icon = Icons.Filled.LiveTv,
                 iconTint = Color(0xFFEA580C),
                 checked = uiState.detectHlsStreamsEnabled,
                 onCheckedChange = onToggleDetectHlsStreams,
-                enabled = mediaGrabberEnabled,
+                enabled = grabberMasterEnabled,
                 modifier = Modifier.testTag("settings_toggle_detect_hls_streams")
             )
             HorizontalDivider(color = appTheme.cardBorder, thickness = 1.dp)
@@ -404,7 +433,8 @@ internal fun LazyListScope.settingsMediaVideosSubPage(
 
     item {
         MediaFilterSettingsCard(
-            enabled = uiState.mediaFilterEnabled,
+            enabled = grabberMasterEnabled && uiState.mediaFilterEnabled,
+            switchEnabled = grabberMasterEnabled,
             minDurationSeconds = uiState.mediaFilterMinDurationSec,
             minSizeBytes = uiState.mediaFilterMinSizeBytes,
             maxQualityHeight = uiState.mediaFilterMaxQualityP,
@@ -453,6 +483,7 @@ internal fun LazyListScope.settingsMediaVideosSubPage(
 @Composable
 private fun MediaFilterSettingsCard(
     enabled: Boolean,
+    switchEnabled: Boolean = true,
     minDurationSeconds: Int,
     minSizeBytes: Long,
     maxQualityHeight: Int,
@@ -475,6 +506,7 @@ private fun MediaFilterSettingsCard(
             Switch(
                 checked = enabled,
                 onCheckedChange = onToggleEnabled,
+                enabled = switchEnabled,
                 colors = if (appTheme.isMaterialDesignUi) {
                     SwitchDefaults.colors(
                         checkedThumbColor = MaterialTheme.colorScheme.onPrimary,

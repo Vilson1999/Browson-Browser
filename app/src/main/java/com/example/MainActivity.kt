@@ -1247,6 +1247,7 @@ class MainActivity : FragmentActivity() {
                                         pinchToZoomEnabled = uiState.pinchToZoomEnabled,
                                         textWrapEnabled = uiState.textWrapEnabled,
                                         onWebZoomChange = { viewModel.setWebZoomPercent(it) },
+                                        mediaGrabberEnabled = uiState.mediaGrabberEnabled,
                                         pageMediaSniffingEnabled = uiState.pageMediaSniffingEnabled,
                                         detectHlsStreamsEnabled = uiState.detectHlsStreamsEnabled,
                                         detectAudioMediaEnabled = uiState.detectAudioMediaEnabled,

@@ -25,7 +25,6 @@ import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -289,7 +288,6 @@ fun TabletTabStrip(
                     }
                 }
             }
-            HorizontalDivider(thickness = 1.dp, color = appTheme.topBarBorder)
         }
     }
 }

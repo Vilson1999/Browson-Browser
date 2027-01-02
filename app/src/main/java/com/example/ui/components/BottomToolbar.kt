@@ -206,12 +206,12 @@ fun BottomToolbar(
     val animatedBarHeight by animateDpAsState(targetBarHeight, animationSpec = geometrySpec, label = "toolbar_height")
     val animatedRowHPad by animateDpAsState(if (isFloating) 10.dp else 6.dp, animationSpec = geometrySpec, label = "toolbar_row_hpad")
     val animatedBorderWidth by animateDpAsState(
-        if (isFloating) appTheme.cardBorderWidthDp else 0.5.dp,
+        if (isFloating) appTheme.cardBorderWidthDp else 0.dp,
         animationSpec = geometrySpec,
         label = "toolbar_border_width"
     )
     val animatedShadowElevation by animateDpAsState(
-        if (isFloating && !hasWallpaperTint) appTheme.floatingBarShadowElevation else if (appTheme.isAmoled || hasWallpaperTint) 0.dp else 1.dp,
+        if (isFloating && !hasWallpaperTint) appTheme.floatingBarShadowElevation else 0.dp,
         animationSpec = geometrySpec,
         label = "toolbar_shadow_elevation"
     )
@@ -311,7 +311,7 @@ fun BottomToolbar(
                         .clipToBounds()
                 ) {
                     val frostedBarBrush = if (useGradientBackdrop) {
-                        appTheme.uiGradientFrostedBarBrush(enabled = appTheme.allowBlur, alphaFactor = 0.50f)
+                        appTheme.uiGradientFrostedBarBrush(enabled = appTheme.allowBlur, alphaFactor = 0.90f)
                     } else {
                         null
                     }
@@ -323,7 +323,7 @@ fun BottomToolbar(
                                 if (frostedBarBrush != null) {
                                     Modifier.background(frostedBarBrush)
                                 } else {
-                                    Modifier.background(backdropColor.frostedSurface(enabled = appTheme.allowBlur, alphaFactor = 0.50f))
+                                    Modifier.background(backdropColor.frostedSurface(enabled = appTheme.allowBlur, alphaFactor = 0.90f))
                                 }
                             )
                     )
@@ -337,7 +337,7 @@ fun BottomToolbar(
                     isFloating -> solidBarBg
                     else -> Color.Transparent
                 },
-                border = BorderStroke(animatedBorderWidth.coerceAtLeast(0.dp), effectiveBorderColor),
+                border = if (animatedBorderWidth > 0.dp) BorderStroke(animatedBorderWidth, effectiveBorderColor) else null,
                 tonalElevation = if (isFloating && !hasSiteBarColor && !hasWallpaperTint && !appTheme.isAmoled && appTheme.allowTransparency && appTheme.allowBlur) 2.dp else 0.dp,
                 shadowElevation = animatedShadowElevation.coerceAtLeast(0.dp),
                 modifier = Modifier

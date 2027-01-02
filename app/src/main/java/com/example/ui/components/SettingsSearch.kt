@@ -434,7 +434,7 @@ internal fun SettingsSearchTopBar(
             )
     ) {
     if (appTheme.allowBlur) {
-        val frostedBrush = appTheme.uiGradientFrostedBarBrush(enabled = true, alphaFactor = 0.50f)
+        val frostedBrush = appTheme.uiGradientFrostedBarBrush(enabled = true, alphaFactor = 0.90f)
         Box(
             modifier = Modifier
                 .matchParentSize()
@@ -443,7 +443,7 @@ internal fun SettingsSearchTopBar(
                     if (frostedBrush != null) {
                         Modifier.background(frostedBrush)
                     } else {
-                        Modifier.background(appTheme.topBarBg.frostedSurface(enabled = true, alphaFactor = 0.50f))
+                        Modifier.background(appTheme.topBarBg.frostedSurface(enabled = true, alphaFactor = 0.90f))
                     }
                 )
         )

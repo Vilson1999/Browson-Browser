@@ -21,7 +21,7 @@ import java.net.ServerSocket
 import java.util.concurrent.Executors
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [36])
 class MediaGrabberUpgradeTest {
 
     @Test

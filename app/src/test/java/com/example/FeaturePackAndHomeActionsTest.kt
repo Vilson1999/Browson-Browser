@@ -99,6 +99,23 @@ class FeaturePackAndHomeActionsTest {
             items.value = items.value.filterNot { it.id == entity.id } + entity
         }
 
+        override suspend fun updateFailureMetadata(
+            id: String,
+            lastPhase: String?,
+            failureCategory: String?,
+            recoveryHint: String?
+        ) {
+            items.value = items.value.map {
+                if (it.id == id) {
+                    it.copy(
+                        lastPhase = lastPhase,
+                        failureCategory = failureCategory,
+                        recoveryHint = recoveryHint
+                    )
+                } else it
+            }
+        }
+
         override suspend fun updateSystemDownloadId(
             id: String,
             systemId: Long,
@@ -591,18 +608,14 @@ class FeaturePackAndHomeActionsTest {
         composeRule.onNodeWithText("Audio: English, Hindi").assertIsDisplayed()
         composeRule.onNodeWithTag("page_media_size_0").performScrollTo().assertIsDisplayed()
 
-        // Audio must be stacked below Quality; Size must sit to the right of Audio in the same row
+        // 4 stacked rows: (1) type/format + duration, (2) Quality, (3) Audio, (4) Size
+        val t0 = composeRule.onNodeWithTag("page_media_type_duration_row_0").getUnclippedBoundsInRoot()
         val q0 = composeRule.onNodeWithTag("page_media_quality_0").getUnclippedBoundsInRoot()
         val a0 = composeRule.onNodeWithTag("page_media_audio_lang_0").getUnclippedBoundsInRoot()
         val s0 = composeRule.onNodeWithTag("page_media_size_0").getUnclippedBoundsInRoot()
-        assertTrue("Audio badge should appear below Quality badge", a0.top.value >= q0.bottom.value)
-        assertTrue("Size badge should appear to the right of Audio badge", s0.left.value >= a0.right.value - 1f)
-        val a0CenterY = (a0.top.value + a0.bottom.value) / 2f
-        val s0CenterY = (s0.top.value + s0.bottom.value) / 2f
-        assertTrue(
-            "Audio and Size badges should be aligned on a single row",
-            kotlin.math.abs(a0CenterY - s0CenterY) <= 4f
-        )
+        assertTrue("Quality row should appear below Type+Duration row", q0.top.value >= t0.bottom.value)
+        assertTrue("Audio row should appear below Quality row", a0.top.value >= q0.bottom.value)
+        assertTrue("Size row should appear below Audio row", s0.top.value >= a0.bottom.value)
 
         // Open pill on left, Download pill on right
         composeRule.onNodeWithTag("page_media_open_0").performScrollTo()

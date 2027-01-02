@@ -1,0 +1,56 @@
+name: Media Stack Device Matrix
+
+on:
+  workflow_dispatch:
+    inputs:
+      test_class:
+        description: 'Optional test class filter'
+        required: false
+        default: 'com.example.DownloadPhasesAndRemuxPreflightTest'
+
+permissions:
+  contents: read
+
+jobs:
+  media-smoke-matrix:
+    name: Media Stack (API ${{ matrix.api-level }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        api-level: [28, 30, 33, 36]
+        target: [default]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Verify unit & Robolectric media tests (API ${{ matrix.api-level }})
+        run: |
+          ./gradlew :app:testDebugUnitTest \
+            --tests "com.example.DownloadPhasesAndRemuxPreflightTest" \
+            --tests "com.example.MediaGrabberDisableAndUpgradesTest" \
+            --tests "com.example.HlsToMp4DownloadTest" \
+            --tests "com.example.DownloadManagerTest"
+
+      - name: Build Debug APK for device testing
+        if: matrix.api-level == 36
+        run: ./gradlew :app:assembleDebug
+
+      - name: Upload Debug APK artifact
+        if: matrix.api-level == 36
+        uses: actions/upload-artifact@v4
+        with:
+          name: browson-media-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: warn
+          retention-days: 7

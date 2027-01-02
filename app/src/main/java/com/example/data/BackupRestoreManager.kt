@@ -83,7 +83,8 @@ data class BackupPayload(
     val mediaFilterMinSizeBytes: Long = com.example.webview.PageMediaSniffer.DEFAULT_MEDIA_FILTER_MIN_SIZE_BYTES,
     val mediaFilterMaxQualityP: Int = com.example.webview.PageMediaSniffer.DEFAULT_MEDIA_FILTER_MAX_QUALITY_P,
     val antiTrackingStrictEnabled: Boolean = false,
-    val downloadSwipeGesturesEnabled: Boolean = true
+    val downloadSwipeGesturesEnabled: Boolean = true,
+    val mediaGrabberEnabled: Boolean = true
 )
 
 data class BackupRestoreSummary(
@@ -414,6 +415,7 @@ object BackupRestoreManager {
             put("tabFreezeTimeoutMinutes", uiState.tabFreezeTimeoutMinutes.coerceIn(1, 10))
             put("smartCacheEnabled", uiState.smartCacheEnabled)
             put("clearUnnecessaryCacheOnExit", uiState.clearUnnecessaryCacheOnExit)
+            put("mediaGrabberEnabled", uiState.mediaGrabberEnabled)
             put("mediaGrabberWishlist", JSONArray(uiState.mediaGrabberWishlist))
             put("mediaGrabberBlacklist", JSONArray(uiState.mediaGrabberBlacklist))
             put("mediaFilterEnabled", uiState.mediaFilterEnabled)
@@ -686,7 +688,8 @@ object BackupRestoreManager {
                     "mediaFilterMaxQualityP",
                     com.example.webview.PageMediaSniffer.DEFAULT_MEDIA_FILTER_MAX_QUALITY_P
                 )
-            )
+            ),
+            mediaGrabberEnabled = s.optBoolean("mediaGrabberEnabled", true)
         )
     }
 

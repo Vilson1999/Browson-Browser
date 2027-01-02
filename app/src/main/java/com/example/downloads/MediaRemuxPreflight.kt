@@ -26,7 +26,8 @@ data class RemuxPreflightReport(
     val selectedLanguage: String = "",
     val warnings: List<String> = emptyList(),
     val blockingReason: String? = null,
-    val formatMatrix: List<RemuxFormatMatrixEntry> = MediaRemuxPreflight.SUPPORTED_FORMAT_MATRIX
+    val formatMatrix: List<RemuxFormatMatrixEntry> = MediaRemuxPreflight.SUPPORTED_FORMAT_MATRIX,
+    val canMux: Boolean = canMuxToMp4
 )
 
 object MediaRemuxPreflight {
@@ -34,17 +35,44 @@ object MediaRemuxPreflight {
         RemuxFormatMatrixEntry("Container", "HLS MPEG-TS (.ts)", TrackMuxSupport.SUPPORTED, "Remuxed to MP4 / M4A"),
         RemuxFormatMatrixEntry("Container", "HLS fMP4 (.m4s / .mp4)", TrackMuxSupport.SUPPORTED, "Preserves init segments"),
         RemuxFormatMatrixEntry("Container", "DASH fMP4 (.mpd)", TrackMuxSupport.SUPPORTED, "Separate A/V tracks muxed"),
-        RemuxFormatMatrixEntry("Container", "WebM / MKV", TrackMuxSupport.UNSUPPORTED, "Cannot mux into valid MP4"),
+        RemuxFormatMatrixEntry("Container", "WebM (VP8/VP9 + Opus/Vorbis)", TrackMuxSupport.SUPPORTED, "Saved natively as .webm (API 21+)"),
         RemuxFormatMatrixEntry("Video", "H.264 / AVC (avc1)", TrackMuxSupport.SUPPORTED, "Best compatibility across Android"),
         RemuxFormatMatrixEntry("Video", "HEVC / H.265 (hvc1 / hev1)", TrackMuxSupport.CONDITIONAL, "Requires device MediaMuxer support"),
         RemuxFormatMatrixEntry("Video", "AV1 (av01)", TrackMuxSupport.CONDITIONAL, "Android 10+ / vendor stack dependent"),
-        RemuxFormatMatrixEntry("Video", "VP8 / VP9 (vp09)", TrackMuxSupport.UNSUPPORTED, "Not supported by Android MP4 MediaMuxer"),
+        RemuxFormatMatrixEntry("Video", "VP8 / VP9 (vp09)", TrackMuxSupport.SUPPORTED, "Saved natively in .webm container"),
         RemuxFormatMatrixEntry("Audio", "AAC-LC / HE-AAC (mp4a.40)", TrackMuxSupport.SUPPORTED, "Best compatibility across Android"),
         RemuxFormatMatrixEntry("Audio", "AC-3 / E-AC-3", TrackMuxSupport.CONDITIONAL, "Android 10+ / Dolby-capable devices"),
         RemuxFormatMatrixEntry("Audio", "MP3 (mp4a.69 / 6b)", TrackMuxSupport.CONDITIONAL, "Support varies by device vendor"),
-        RemuxFormatMatrixEntry("Audio", "Opus / Vorbis / FLAC", TrackMuxSupport.UNSUPPORTED, "Cannot mux reliably into MP4 MediaMuxer"),
+        RemuxFormatMatrixEntry("Audio", "Opus / Vorbis", TrackMuxSupport.SUPPORTED, "Saved natively in .webm container"),
+        RemuxFormatMatrixEntry("Audio", "FLAC", TrackMuxSupport.UNSUPPORTED, "Cannot mux reliably into MP4 or WebM"),
         RemuxFormatMatrixEntry("Protection", "DRM (Widevine / FairPlay / PlayReady)", TrackMuxSupport.UNSUPPORTED, "Encrypted streams cannot be downloaded")
     )
+
+    fun isWebmCodec(rawCodec: String): Boolean {
+        val c = rawCodec.trim().lowercase(Locale.US)
+        if (c.isBlank()) return false
+        return c.contains("vp9") || c.contains("vp09") || c.contains("vp8") || c.contains("vp08") ||
+            c.contains("opus") || c.contains("vorbis") || c.contains("webm")
+    }
+
+    fun isFlacOrUnsupportedCodec(rawCodec: String): Boolean {
+        val c = rawCodec.trim().lowercase(Locale.US)
+        if (c.isBlank()) return false
+        return c.contains("flac") || c.contains("theora")
+    }
+
+    fun shouldUseWebmContainer(
+        url: String = "",
+        videoCodec: String = "",
+        audioCodec: String = "",
+        isAudioOnly: Boolean = false
+    ): Boolean {
+        val lowerUrl = url.lowercase(Locale.US)
+        if (lowerUrl.endsWith(".webm")) return true
+        if (!isAudioOnly && isWebmCodec(videoCodec)) return true
+        if (isWebmCodec(audioCodec)) return true
+        return false
+    }
 
     fun evaluateVideoCodec(rawCodec: String): TrackMuxSupport {
         val c = rawCodec.trim().lowercase(Locale.US)
@@ -97,6 +125,42 @@ object MediaRemuxPreflight {
         return Result.success(Unit)
     }
 
+    fun validateExtractorTracksForWebm(mimeTypes: List<String>, audioOnly: Boolean): Result<Unit> {
+        val relevant = mimeTypes.map { it.lowercase(Locale.US) }.filter {
+            if (audioOnly) it.startsWith("audio/") else it.startsWith("video/") || it.startsWith("audio/")
+        }
+        if (relevant.isEmpty()) {
+            return Result.failure(HlsConversionException("No supported ${if (audioOnly) "audio" else "video or audio"} tracks found"))
+        }
+        val unsupported = relevant.firstOrNull { mime ->
+            val okVideo = mime.startsWith("video/") && (
+                mime.contains("vp8") || mime.contains("vp9") || mime.contains("x-vnd.on2.vp")
+                )
+            val okAudio = mime.startsWith("audio/") && (
+                mime.contains("opus") || mime.contains("vorbis")
+                )
+            !(okVideo || okAudio)
+        }
+        if (unsupported != null) {
+            return Result.failure(
+                HlsConversionException("Unsupported codec for WebM muxing: $unsupported")
+            )
+        }
+        return Result.success(Unit)
+    }
+
+    fun validateExtractorTracksForContainer(
+        mimeTypes: List<String>,
+        audioOnly: Boolean,
+        targetExtension: String
+    ): Result<Unit> {
+        return if (targetExtension.equals("webm", ignoreCase = true)) {
+            validateExtractorTracksForWebm(mimeTypes, audioOnly)
+        } else {
+            validateExtractorTracksForMp4(mimeTypes, audioOnly)
+        }
+    }
+
     fun inspect(
         url: String,
         quality: StreamQualityOption?,
@@ -107,11 +171,11 @@ object MediaRemuxPreflight {
     ): RemuxPreflightReport {
         val warnings = mutableListOf<String>()
         val lowerUrl = url.lowercase(Locale.US)
-        val ext = if (isAudioOnly) "m4a" else "mp4"
 
         if (drmDetected || lowerUrl.contains("widevine") || lowerUrl.contains("playready") || lowerUrl.contains("fairplay")) {
             return RemuxPreflightReport(
                 canMuxToMp4 = false,
+                canMux = false,
                 outputExtension = "",
                 outputSummary = "Blocked • DRM-protected stream",
                 videoCodecSupport = TrackMuxSupport.UNSUPPORTED,
@@ -121,38 +185,80 @@ object MediaRemuxPreflight {
         }
 
         val videoCodecRaw = if (isAudioOnly) "" else quality?.codecLabel.orEmpty()
-        val audioCodecRaw = audioOption?.codecLabel?.ifBlank { quality?.codecLabel.orEmpty() }
+        val audioCodecRaw = audioOption?.codecLabel?.takeIf { it.isNotBlank() }
+            ?: (if (isAudioOnly) quality?.codecLabel?.takeIf { it.isNotBlank() } else null)
             ?: quality?.audioLabel.orEmpty()
 
-        val videoSupport = if (isAudioOnly) TrackMuxSupport.SUPPORTED else evaluateVideoCodec(videoCodecRaw)
-        val audioSupport = evaluateAudioCodec(audioCodecRaw)
+        val rawVideoSupport = if (isAudioOnly) TrackMuxSupport.SUPPORTED else evaluateVideoCodec(videoCodecRaw)
+        val rawAudioSupport = evaluateAudioCodec(audioCodecRaw)
         val lang = audioOption?.languageCode?.ifBlank { audioOption.label }.orEmpty()
 
+        val videoIsWebm = !isAudioOnly && (isWebmCodec(videoCodecRaw) || lowerUrl.endsWith(".webm"))
+        val audioIsWebm = isWebmCodec(audioCodecRaw)
+        val wantsWebm = videoIsWebm || audioIsWebm
+
+        val videoIsFlacOrTheora = !isAudioOnly && isFlacOrUnsupportedCodec(videoCodecRaw)
+        val audioIsFlacOrTheora = isFlacOrUnsupportedCodec(audioCodecRaw)
+        val isMixedMp4AndWebm = !isAudioOnly && (
+            (videoIsWebm && audioCodecRaw.isNotBlank() && !audioIsWebm && rawAudioSupport != TrackMuxSupport.UNSUPPORTED) ||
+                (!videoIsWebm && videoCodecRaw.isNotBlank() && audioIsWebm)
+            )
+
         val blocking = when {
-            !isAudioOnly && videoSupport == TrackMuxSupport.UNSUPPORTED ->
-                "Video codec (${videoCodecRaw.ifBlank { "WebM/VP9" }}) cannot be muxed into a valid MP4 on Android MediaMuxer."
-            audioSupport == TrackMuxSupport.UNSUPPORTED ->
-                "Audio codec (${audioCodecRaw.ifBlank { "Opus/FLAC" }}) cannot be muxed into a valid MP4 on Android MediaMuxer."
-            !isAudioOnly && (lowerUrl.endsWith(".webm") || lowerUrl.endsWith(".mkv")) ->
-                "WebM/MKV containers cannot be remuxed into a valid MP4 by Android MediaMuxer."
+            lowerUrl.endsWith(".mkv") ->
+                "MKV containers cannot be remuxed into MP4 or WebM on Android MediaMuxer."
+            videoIsFlacOrTheora ->
+                "Video codec (${videoCodecRaw.ifBlank { "Unsupported" }}) cannot be muxed on Android MediaMuxer."
+            audioIsFlacOrTheora ->
+                "Audio codec (${audioCodecRaw.ifBlank { "FLAC" }}) cannot be muxed reliably on Android MediaMuxer."
+            isMixedMp4AndWebm ->
+                "Mixed MP4/WebM codecs ($videoCodecRaw + $audioCodecRaw) cannot share one container."
             else -> null
         }
 
-        if (videoSupport == TrackMuxSupport.CONDITIONAL && videoCodecRaw.isNotBlank()) {
+        val outputExt = when {
+            blocking != null -> ""
+            wantsWebm -> "webm"
+            isAudioOnly -> "m4a"
+            else -> "mp4"
+        }
+        val canMuxAny = blocking == null
+        val canMuxMp4 = canMuxAny && !wantsWebm
+
+        val effectiveVideoSupport = when {
+            videoIsWebm && canMuxAny -> TrackMuxSupport.SUPPORTED
+            else -> rawVideoSupport
+        }
+        val effectiveAudioSupport = when {
+            audioIsWebm && canMuxAny -> TrackMuxSupport.SUPPORTED
+            else -> rawAudioSupport
+        }
+
+        if (wantsWebm && canMuxAny) {
+            warnings += "VP8/VP9/Opus tracks will be saved natively as .webm."
+        }
+        if (effectiveVideoSupport == TrackMuxSupport.CONDITIONAL && videoCodecRaw.isNotBlank()) {
             warnings += "$videoCodecRaw support varies by Android device media stack."
         }
-        if (audioSupport == TrackMuxSupport.CONDITIONAL && audioCodecRaw.isNotBlank()) {
+        if (effectiveAudioSupport == TrackMuxSupport.CONDITIONAL && audioCodecRaw.isNotBlank()) {
             warnings += "$audioCodecRaw audio support varies by Android device."
         }
-        if (audioOption != null && (audioOption.renditionUrl != null || audioOption.trackId != null) && !isAudioOnly) {
-            warnings += "Separate video and audio tracks will be muxed into one MP4."
+        if (audioOption != null && (audioOption.renditionUrl != null || audioOption.trackId != null) && !isAudioOnly && canMuxAny) {
+            warnings += "Separate video and audio tracks will be muxed into one ${outputExt.uppercase(Locale.US)}."
         }
         if (isLive) {
             warnings += "Live stream will record until you tap Stop & Save."
         }
 
         val summary = buildString {
-            append(if (isAudioOnly) "M4A Audio" else "MP4 Video")
+            append(
+                when {
+                    wantsWebm && isAudioOnly -> "WebM Audio"
+                    wantsWebm -> "WebM Video"
+                    isAudioOnly -> "M4A Audio"
+                    else -> "MP4 Video"
+                }
+            )
             if (!isAudioOnly && quality != null) {
                 val res = quality.label.ifBlank { if (quality.height > 0) "${quality.height}p" else "" }
                 if (res.isNotBlank()) append(" • ").append(res)
@@ -175,11 +281,12 @@ object MediaRemuxPreflight {
         }
 
         return RemuxPreflightReport(
-            canMuxToMp4 = blocking == null,
-            outputExtension = if (blocking == null) ext else "",
+            canMuxToMp4 = canMuxMp4,
+            canMux = canMuxAny,
+            outputExtension = outputExt,
             outputSummary = summary,
-            videoCodecSupport = videoSupport,
-            audioCodecSupport = audioSupport,
+            videoCodecSupport = effectiveVideoSupport,
+            audioCodecSupport = effectiveAudioSupport,
             selectedLanguage = lang,
             warnings = warnings,
             blockingReason = blocking

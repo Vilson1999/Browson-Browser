@@ -707,7 +707,7 @@ fun LiteTopAppBar(
             )
     ) {
     if (appTheme.allowBlur) {
-        val frostedBrush = appTheme.uiGradientFrostedBarBrush(enabled = true, alphaFactor = 0.50f)
+        val frostedBrush = appTheme.uiGradientFrostedBarBrush(enabled = true, alphaFactor = 0.90f)
         Box(
             modifier = Modifier
                 .matchParentSize()
@@ -716,7 +716,7 @@ fun LiteTopAppBar(
                     if (frostedBrush != null) {
                         Modifier.background(frostedBrush)
                     } else {
-                        Modifier.background(appTheme.topBarBg.frostedSurface(enabled = true, alphaFactor = 0.50f))
+                        Modifier.background(appTheme.topBarBg.frostedSurface(enabled = true, alphaFactor = 0.90f))
                     }
                 )
         )
@@ -920,8 +920,8 @@ fun BrowsonDropdownMenu(
     if (!expanded) return
     val appTheme = LocalAppTheme.current
     val density = LocalDensity.current
-    val resolvedContainerColor = containerColor ?: appTheme.surface.frostedSurface(appTheme.allowBlur, 0.58f)
-    val gradientMenuBrush = appTheme.uiGradientFrostedMenuBrush(enabled = appTheme.allowBlur, alphaFactor = 0.60f)
+    val resolvedContainerColor = containerColor ?: appTheme.surface.frostedSurface(appTheme.allowBlur, 0.90f)
+    val gradientMenuBrush = appTheme.uiGradientFrostedMenuBrush(enabled = appTheme.allowBlur, alphaFactor = 0.90f)
     val menuShape = MaterialTheme.shapes.extraSmall
     val offsetX = with(density) { offset.x.roundToPx() }
     val offsetY = with(density) { offset.y.roundToPx() }

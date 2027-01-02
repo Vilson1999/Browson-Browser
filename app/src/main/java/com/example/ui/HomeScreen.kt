@@ -364,7 +364,7 @@ fun HomeScreen(
                     .padding(horizontal = 14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
                 val addressBarShape = RoundedCornerShape(999.dp)
                 Box(
@@ -473,7 +473,7 @@ fun HomeScreen(
                 Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
                     if (pages.isNotEmpty()) {
                         Column(modifier = Modifier.fillMaxSize()) {
-                            Spacer(modifier = Modifier.height(12.dp))
+                            Spacer(modifier = Modifier.height(8.dp))
 
                             key(pages) {
                                 val initialPageIndex = remember(pages) {
@@ -524,7 +524,7 @@ fun HomeScreen(
                                         }
                                     )
 
-                                    Spacer(modifier = Modifier.height(12.dp))
+                                    Spacer(modifier = Modifier.height(8.dp))
                                 }
 
                                 HorizontalPager(
@@ -713,7 +713,7 @@ fun HomeScreen(
                                                 tonalElevation = 0.dp,
                                                 shadowElevation = 0.dp
                                             ) {
-                                                Box(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
+                                                Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 10.dp)) {
                                                     sectionContent()
                                                 }
                                             }
@@ -721,13 +721,13 @@ fun HomeScreen(
                                             Box(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .padding(horizontal = 2.dp, vertical = 4.dp)
+                                                    .padding(horizontal = 2.dp, vertical = 2.dp)
                                                     .testTag(pageTag)
                                             ) {
                                                 sectionContent()
                                             }
                                         }
-                                        Spacer(modifier = Modifier.height(18.dp))
+                                        Spacer(modifier = Modifier.height(8.dp))
                                     }
                                 }
                             }
@@ -1037,7 +1037,7 @@ private fun NarrowPillItem(
                 scaleX = combinedScale
                 scaleY = combinedScale
             }
-            .height(38.dp)
+            .height(34.dp)
     ) {
         HomePillBlurBackdrop(
             color = bgColor,
@@ -1112,7 +1112,7 @@ private fun RecentVisitedIconsSection(
             items = orderedUnique,
             folders = folders,
             idSelector = { it.url }
-        ).take((resolvedColumns * 3).coerceAtLeast(15))
+        ).take((resolvedColumns * 7).coerceAtLeast(35))
     }
     val orderedEntryIds = remember(gridEntries) {
         gridEntries.map { entry ->
@@ -1157,7 +1157,7 @@ private fun RecentVisitedIconsSection(
                     }
                 }
             } else {
-                Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     gridEntries.chunked(resolvedColumns).forEach { rowEntries ->
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             rowEntries.forEach { entry ->
@@ -1224,7 +1224,7 @@ private fun RecentWebsiteIconItem(
     val appTheme = LocalAppTheme.current
     val host = extractDomain(item.url)
     val isDark = appTheme.isDark || appTheme.isAmoled
-    val tileShape = RoundedCornerShape(14.dp)
+    val tileShape = RoundedCornerShape(12.dp)
     val tapBounce = rememberBouncyClickAnimation(pressedScale = 0.88f)
     val visual = remember(item.url, item.title, isDark) { item.toTileVisual(isDark) }
     val resolvedTileAlpha = tileBackgroundAlpha.coerceIn(0f, 1f)
@@ -1244,10 +1244,10 @@ private fun RecentWebsiteIconItem(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Box(modifier = Modifier.size(50.dp), contentAlignment = Alignment.Center) {
+            Box(modifier = Modifier.size(44.dp), contentAlignment = Alignment.Center) {
                 Box(
                     modifier = Modifier
-                        .size(50.dp)
+                        .size(44.dp)
                         .graphicsLayer {
                             val s = (if (isDropTarget) 1.08f else 1f) * tapBounce.scale
                             scaleX = s
@@ -1273,7 +1273,7 @@ private fun RecentWebsiteIconItem(
                             onDrop = onDrop,
                             onDragActiveChange = onDragActiveChange
                         )
-                        .padding(4.dp)
+                        .padding(3.dp)
                         .testTag("recent_icon_${host.lowercase()}"),
                     contentAlignment = Alignment.Center
                 ) {
@@ -1282,7 +1282,7 @@ private fun RecentWebsiteIconItem(
                         contentDescription = "${item.title} Logo",
                         fallbackText = item.title.ifBlank { host }.take(1),
                         fallbackColor = if (isDark) Color(0xFF0F766E) else Color(0xFF14B8A6),
-                        iconSize = 38.dp
+                        iconSize = 34.dp
                     )
                 }
 
@@ -1351,11 +1351,12 @@ private fun RecentWebsiteIconItem(
                 }
             }
 
-            Spacer(modifier = Modifier.height(5.dp))
+            Spacer(modifier = Modifier.height(2.dp))
 
             Text(
                 text = item.title.ifBlank { host },
-                fontSize = 11.sp,
+                fontSize = 10.5.sp,
+                lineHeight = 13.sp,
                 fontWeight = FontWeight.Medium,
                 color = appTheme.onSurface,
                 maxLines = 1,

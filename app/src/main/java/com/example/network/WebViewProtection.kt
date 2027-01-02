@@ -1205,7 +1205,7 @@ object WebViewDnsResolver {
         startMs: Long
     ): DnsLookupResult? {
         var truncated = false
-        repeat(2) {
+        for (attemptIdx in 0 until 2) {
             val attempt = runCatching {
                 val txId = ThreadLocalRandom.current().nextInt(1, 0xFFFF)
                 val query = buildDnsQuery(host, qType = qType, txId = txId, includeEdns0 = false)
@@ -1233,7 +1233,7 @@ object WebViewDnsResolver {
                 }
             }.getOrNull()
             if (attempt != null) return attempt
-            if (truncated) return@repeat
+            if (truncated) break
         }
         // RFC 1035 Section 4.2.2: fall back to TCP DNS on truncation or UDP failure.
         return queryTcpDns(host, qType, serverAddr, port, customDnsName, fallbackProvider, startMs)

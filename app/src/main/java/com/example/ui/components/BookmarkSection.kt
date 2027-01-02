@@ -104,7 +104,7 @@ fun BookmarkSection(
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             val resolvedColumns = columns.coerceAtLeast(1)
-            Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 gridEntries.chunked(resolvedColumns).forEach { rowEntries ->
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         rowEntries.forEach { entry ->
@@ -173,7 +173,7 @@ internal fun BookmarkIconItem(
 ) {
     var showContextMenu by remember { mutableStateOf(false) }
     val appTheme = LocalAppTheme.current
-    val tileShape = RoundedCornerShape(14.dp)
+    val tileShape = RoundedCornerShape(12.dp)
     val tapBounce = rememberBouncyClickAnimation(pressedScale = 0.88f)
     val resolvedTileAlpha = tileBackgroundAlpha.coerceIn(0f, 1f)
 
@@ -191,10 +191,10 @@ internal fun BookmarkIconItem(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Box(modifier = Modifier.size(50.dp), contentAlignment = Alignment.Center) {
+            Box(modifier = Modifier.size(44.dp), contentAlignment = Alignment.Center) {
                 Box(
                     modifier = Modifier
-                        .size(50.dp)
+                        .size(44.dp)
                         .graphicsLayer {
                             val s = (if (isDropTarget) 1.08f else 1f) * tapBounce.scale
                             scaleX = s
@@ -216,7 +216,7 @@ internal fun BookmarkIconItem(
                             onDrop = onDrop,
                             onDragActiveChange = onDragActiveChange
                         )
-                        .padding(4.dp)
+                        .padding(3.dp)
                         .testTag("bookmark_${item.title.lowercase()}"),
                     contentAlignment = Alignment.Center
                 ) {
@@ -225,7 +225,7 @@ internal fun BookmarkIconItem(
                         contentDescription = "${item.title} Logo",
                         fallbackText = item.initial,
                         fallbackColor = Color(item.colorHex),
-                        iconSize = 38.dp
+                        iconSize = 34.dp
                     )
                 }
 
@@ -309,11 +309,12 @@ internal fun BookmarkIconItem(
                 }
             }
 
-            Spacer(modifier = Modifier.height(5.dp))
+            Spacer(modifier = Modifier.height(2.dp))
 
             Text(
                 text = item.title,
-                fontSize = 11.sp,
+                fontSize = 10.5.sp,
+                lineHeight = 13.sp,
                 fontWeight = FontWeight.Medium,
                 color = appTheme.onSurface,
                 maxLines = 1,

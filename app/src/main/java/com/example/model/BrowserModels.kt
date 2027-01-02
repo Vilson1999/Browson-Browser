@@ -533,7 +533,10 @@ data class DownloadItem(
         mimeType.contains("dash+xml", ignoreCase = true)
     ) DownloadKind.STREAM else DownloadKind.NORMAL,
     val qualityLabel: String = "",
-    val estimatedBytes: Long = -1L
+    val estimatedBytes: Long = -1L,
+    val lastPhase: String? = null,
+    val failureCategory: String? = null,
+    val recoveryHint: String? = null
 ) {
     val isCompleted: Boolean
         get() = status == DownloadStatus.COMPLETED

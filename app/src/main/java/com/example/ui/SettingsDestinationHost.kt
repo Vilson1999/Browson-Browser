@@ -185,6 +185,7 @@ private class SettingsHostBindings(
     val onUpdateSiteRule: (String, (SiteRule) -> SiteRule) -> Unit = viewModel::updateSiteRule
     val onResetSiteRule: (String) -> Unit = viewModel::resetSiteRule
     val onClearAllSiteData: () -> Unit = viewModel::clearAllSiteData
+    val onToggleMediaGrabberEnabled: (Boolean) -> Unit = viewModel::setMediaGrabberEnabled
     val onTogglePageMediaSniffing: (Boolean) -> Unit = viewModel::setPageMediaSniffingEnabled
     val onToggleDetectHlsStreams: (Boolean) -> Unit = viewModel::setDetectHlsStreamsEnabled
     val onToggleDetectAudioMedia: (Boolean) -> Unit = viewModel::setDetectAudioMediaEnabled
@@ -480,6 +481,7 @@ internal fun SettingsDestinationHost(
         onUpdateSiteRule = bindings.onUpdateSiteRule,
         onResetSiteRule = bindings.onResetSiteRule,
         onClearAllSiteData = bindings.onClearAllSiteData,
+        onToggleMediaGrabberEnabled = bindings.onToggleMediaGrabberEnabled,
         onTogglePageMediaSniffing = bindings.onTogglePageMediaSniffing,
         onToggleDetectHlsStreams = bindings.onToggleDetectHlsStreams,
         onToggleDetectAudioMedia = bindings.onToggleDetectAudioMedia,

@@ -193,6 +193,7 @@ fun BrowserScreen(
     webZoomPercent: Int = 100,
     pinchToZoomEnabled: Boolean = true,
     textWrapEnabled: Boolean = false,
+    mediaGrabberEnabled: Boolean = true,
     pageMediaSniffingEnabled: Boolean = false,
     detectHlsStreamsEnabled: Boolean = true,
     detectAudioMediaEnabled: Boolean = true,
@@ -384,6 +385,7 @@ fun BrowserScreen(
     val latestOnUpdateSiteRule by rememberUpdatedState(onUpdateSiteRule)
     val latestSmartCacheEnabled by rememberUpdatedState(smartCacheEnabled)
     val latestSiteThemeColorBarEnabled by rememberUpdatedState(siteThemeColorBarEnabled)
+    val latestMediaGrabberEnabled by rememberUpdatedState(mediaGrabberEnabled)
     val latestPageMediaSniffingEnabled by rememberUpdatedState(pageMediaSniffingEnabled)
     val latestDetectHlsStreamsEnabled by rememberUpdatedState(detectHlsStreamsEnabled)
     val latestDetectAudioMediaEnabled by rememberUpdatedState(detectAudioMediaEnabled)
@@ -641,8 +643,11 @@ fun BrowserScreen(
     ) {
         val activeSessionForScan = pool.peek(tabKeySnapshot)
         if (wv == null || activeSessionForScan?.isDestroyed == true) return
-        if ((!manualTrigger && !latestPageMediaSniffingEnabled) || isMediaGrabberBlacklisted(targetUrlSnapshot)) {
-            if (isMediaGrabberBlacklisted(targetUrlSnapshot)) {
+        if (!latestMediaGrabberEnabled ||
+            (!manualTrigger && !latestPageMediaSniffingEnabled) ||
+            isMediaGrabberBlacklisted(targetUrlSnapshot)
+        ) {
+            if (!latestMediaGrabberEnabled || isMediaGrabberBlacklisted(targetUrlSnapshot)) {
                 pool.sniffedMediaByTab.remove(tabKeySnapshot)
                 if (tabKeySnapshot == latestActiveTabId.ifBlank { "default-single-tab" }) {
                     pageMediaSheetItems = emptyList()
@@ -698,6 +703,7 @@ fun BrowserScreen(
     }
 
     fun refreshDomMediaScan(resetJsState: Boolean = true) {
+        if (!latestMediaGrabberEnabled) return
         val wv = webViewInstance?.takeIf { activeSession?.isDestroyed != true } ?: return
         if (resetJsState) {
             runCatching {
@@ -1038,6 +1044,7 @@ fun BrowserScreen(
         areBarsVisible = areBarsVisible,
         smartCacheEnabled = smartCacheEnabled,
         siteThemeColorBarEnabled = siteThemeColorBarEnabled,
+        mediaGrabberEnabled = mediaGrabberEnabled,
         pageMediaSniffingEnabled = pageMediaSniffingEnabled,
         detectHlsStreamsEnabled = detectHlsStreamsEnabled,
         detectAudioMediaEnabled = detectAudioMediaEnabled,
@@ -1798,11 +1805,12 @@ fun BrowserScreen(
         }
     }
 
-    LaunchedEffect(mediaGrabberWishlist, mediaGrabberBlacklist, pageMediaSniffingEnabled, currentDisplayUrl, activeTabId) {
-        if (isMediaGrabberBlacklisted(currentDisplayUrl)) {
+    LaunchedEffect(mediaGrabberEnabled, mediaGrabberWishlist, mediaGrabberBlacklist, pageMediaSniffingEnabled, currentDisplayUrl, activeTabId) {
+        if (!mediaGrabberEnabled || isMediaGrabberBlacklisted(currentDisplayUrl)) {
             pool.sniffedMediaByTab.remove(effectiveTabKey)
             pageMediaSheetItems = emptyList()
             activeSession?.lastAutoMediaScanUrl = null
+            if (!mediaGrabberEnabled) showPageMediaSheet = false
         } else if (pageMediaSniffingEnabled && isMediaGrabberWishlisted(currentDisplayUrl) && hasPageCommitted) {
             runDomMediaScanForSession(
                 wv = webViewInstance,
@@ -2143,17 +2151,21 @@ fun BrowserScreen(
                     AppNotificationBus.show("Open an online page to save offline", isError = true)
                 }
                 "media_grab" -> {
-                    val blacklisted = isMediaGrabberBlacklisted(currentDisplayUrl)
-                    if (blacklisted) {
-                        pool.sniffedMediaByTab.remove(effectiveTabKey)
-                        pageMediaSheetItems = emptyList()
+                    if (!latestMediaGrabberEnabled) {
+                        AppNotificationBus.show("Media Grabber is disabled in Settings", isError = true)
                     } else {
-                        pageMediaSheetItems = pool.sniffedMediaByTab[effectiveTabKey].orEmpty()
-                        if (latestPageMediaSniffingEnabled) {
-                            refreshDomMediaScan()
+                        val blacklisted = isMediaGrabberBlacklisted(currentDisplayUrl)
+                        if (blacklisted) {
+                            pool.sniffedMediaByTab.remove(effectiveTabKey)
+                            pageMediaSheetItems = emptyList()
+                        } else {
+                            pageMediaSheetItems = pool.sniffedMediaByTab[effectiveTabKey].orEmpty()
+                            if (latestPageMediaSniffingEnabled) {
+                                refreshDomMediaScan()
+                            }
                         }
+                        showPageMediaSheet = true
                     }
-                    showPageMediaSheet = true
                 }
                 "page_element" -> {
                     if (isZapperActive) stopZapperMode() else startZapperMode()
@@ -2321,6 +2333,7 @@ fun BrowserScreen(
         antiTrackingStrictEnabled,
         dataSavingEnabled,
         saveLoginDetailsEnabled,
+        mediaGrabberEnabled,
         pageMediaSniffingEnabled,
         isIncognitoMode,
         webViewInstance
@@ -2335,7 +2348,7 @@ fun BrowserScreen(
                     antiTrackingStrict = antiTrackingStrictEnabled,
                     loginCaptureEnabled = loginCaptureEnabled,
                     dataSavingEnabled = dataSavingEnabled,
-                    mediaSniffingEnabled = pageMediaSniffingEnabled
+                    mediaSniffingEnabled = mediaGrabberEnabled && pageMediaSniffingEnabled
                 ),
                 null
             )
@@ -2481,7 +2494,7 @@ fun BrowserScreen(
         appTheme.primary
     }
     val showTopAddressBar = !effectiveFullscreen && when {
-        isFloatingPillOverWeb -> floatingPillVisible || isEditingUrl || showMenu || showFindInPage || showZoomBar
+        isFloatingPillOverWeb -> floatingPillVisible || isLoading || isEditingUrl || showMenu || showFindInPage || showZoomBar
         else -> !hideAddressBarOnScroll || areBarsVisible || isEditingUrl || showFindInPage || showZoomBar
     }
     val pinTopBarImmediately = isEditingUrl || showFindInPage || showZoomBar || (isFloatingPillOverWeb && showMenu)
@@ -2502,13 +2515,14 @@ fun BrowserScreen(
         floatingPillInteractionSeq,
         isFloatingPillOverWeb,
         isScreenActive,
+        isLoading,
         isEditingUrl,
         showMenu,
         showFindInPage,
         showZoomBar
     ) {
         if (!isFloatingPillOverWeb || !isScreenActive) return@LaunchedEffect
-        if (isEditingUrl || showMenu || showFindInPage || showZoomBar) {
+        if (isLoading || isEditingUrl || showMenu || showFindInPage || showZoomBar) {
             floatingPillVisible = true
             return@LaunchedEffect
         }
@@ -2519,6 +2533,7 @@ fun BrowserScreen(
     LaunchedEffect(
         isFloatingPillOverWeb,
         floatingPillVisible,
+        isLoading,
         pinTopBarImmediately,
         appTheme.isAnimationEnabled
     ) {
@@ -2526,7 +2541,7 @@ fun BrowserScreen(
             floatingPillVisibilityAnim.snapTo(1f)
             return@LaunchedEffect
         }
-        val target = if (floatingPillVisible || pinTopBarImmediately) 1f else 0f
+        val target = if (floatingPillVisible || isLoading || pinTopBarImmediately) 1f else 0f
         if (!appTheme.isAnimationEnabled || pinTopBarImmediately) {
             floatingPillVisibilityAnim.snapTo(target)
         } else if (floatingPillVisibilityAnim.value != target) {
@@ -2737,7 +2752,7 @@ fun BrowserScreen(
             ) {
                 if (appTheme.allowBlur) {
                     val frostedStatusBrush = if (useStatusGradient) {
-                        appTheme.uiGradientFrostedBarBrush(enabled = true, alphaFactor = 0.50f)
+                        appTheme.uiGradientFrostedBarBrush(enabled = true, alphaFactor = 0.90f)
                     } else {
                         null
                     }
@@ -2749,7 +2764,7 @@ fun BrowserScreen(
                                 if (frostedStatusBrush != null) {
                                     Modifier.background(frostedStatusBrush)
                                 } else {
-                                    Modifier.background(statusBarSpacerBg.frostedSurface(enabled = true, alphaFactor = 0.50f))
+                                    Modifier.background(statusBarSpacerBg.frostedSurface(enabled = true, alphaFactor = 0.90f))
                                 }
                             )
                     )
@@ -3006,17 +3021,21 @@ fun BrowserScreen(
                             if (isZapperActive) stopZapperMode() else startZapperMode()
                         },
                         onOpenPageMedia = {
-                            val blacklisted = isMediaGrabberBlacklisted(currentDisplayUrl)
-                            if (blacklisted) {
-                                pool.sniffedMediaByTab.remove(effectiveTabKey)
-                                pageMediaSheetItems = emptyList()
+                            if (!latestMediaGrabberEnabled) {
+                                AppNotificationBus.show("Media Grabber is disabled in Settings", isError = true)
                             } else {
-                                pageMediaSheetItems = pool.sniffedMediaByTab[effectiveTabKey].orEmpty()
-                                if (latestPageMediaSniffingEnabled) {
-                                    refreshDomMediaScan()
+                                val blacklisted = isMediaGrabberBlacklisted(currentDisplayUrl)
+                                if (blacklisted) {
+                                    pool.sniffedMediaByTab.remove(effectiveTabKey)
+                                    pageMediaSheetItems = emptyList()
+                                } else {
+                                    pageMediaSheetItems = pool.sniffedMediaByTab[effectiveTabKey].orEmpty()
+                                    if (latestPageMediaSniffingEnabled) {
+                                        refreshDomMediaScan()
+                                    }
                                 }
+                                showPageMediaSheet = true
                             }
-                            showPageMediaSheet = true
                         },
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -3642,7 +3661,7 @@ fun BrowserScreen(
                 )
             }
 
-            val bottomPillOverlayClearance = if (isFloatingPillAtBottom && (floatingPillVisible || pinTopBarImmediately)) {
+            val bottomPillOverlayClearance = if (isFloatingPillAtBottom && (floatingPillVisible || isLoading || pinTopBarImmediately)) {
                 currentBottomOverlayDpForPill + topHeaderHeightDp + 12.dp
             } else {
                 0.dp
@@ -4403,15 +4422,19 @@ fun BrowserScreen(
                     (cleanUrl == target.mediaUrl?.trim() || isDirectMediaLinkUrl(cleanUrl))
 
                 if (isVideoTarget && !isDirectVideoFile) {
-                    val blacklisted = isMediaGrabberBlacklisted(currentDisplayUrl)
-                    if (blacklisted) {
-                        pool.sniffedMediaByTab.remove(effectiveTabKey)
-                        pageMediaSheetItems = emptyList()
+                    if (!latestMediaGrabberEnabled) {
+                        AppNotificationBus.show("Media Grabber is disabled in Settings", isError = true)
                     } else {
-                        pageMediaSheetItems = pool.sniffedMediaByTab[effectiveTabKey].orEmpty()
-                        refreshDomMediaScan(resetJsState = true)
+                        val blacklisted = isMediaGrabberBlacklisted(currentDisplayUrl)
+                        if (blacklisted) {
+                            pool.sniffedMediaByTab.remove(effectiveTabKey)
+                            pageMediaSheetItems = emptyList()
+                        } else {
+                            pageMediaSheetItems = pool.sniffedMediaByTab[effectiveTabKey].orEmpty()
+                            refreshDomMediaScan(resetJsState = true)
+                        }
+                        showPageMediaSheet = true
                     }
-                    showPageMediaSheet = true
                 } else if (isDirectVideoFile) {
                     val preferredTitle = target.linkText?.takeIf { it.isNotBlank() } ?: pageTitle
                     triggerMediaGrabberDownloadWithPoster(
@@ -4460,30 +4483,34 @@ fun BrowserScreen(
                 }
             },
             onScanStreamingVideo = {
-                val directMediaUrl = resolveDirectLongPressMediaUrl(target)
-                if (directMediaUrl != null) {
-                    val suggestedMime = when (target.mediaKind) {
-                        com.example.webview.WebMediaKind.AUDIO -> "audio/*"
-                        else -> "video/*"
-                    }
-                    val preferredTitle = target.linkText?.takeIf { it.isNotBlank() } ?: pageTitle
-                    triggerMediaGrabberDownloadWithPoster(
-                        mediaUrl = directMediaUrl,
-                        suggestedMime = suggestedMime,
-                        refererUrl = currentDisplayUrl,
-                        suggestedTitle = preferredTitle,
-                        isStreamHint = BrowserDownloadManager.isConvertibleStream(directMediaUrl, suggestedMime)
-                    )
+                if (!latestMediaGrabberEnabled) {
+                    AppNotificationBus.show("Media Grabber is disabled in Settings", isError = true)
                 } else {
-                    val blacklisted = isMediaGrabberBlacklisted(currentDisplayUrl)
-                    if (blacklisted) {
-                        pool.sniffedMediaByTab.remove(effectiveTabKey)
-                        pageMediaSheetItems = emptyList()
+                    val directMediaUrl = resolveDirectLongPressMediaUrl(target)
+                    if (directMediaUrl != null) {
+                        val suggestedMime = when (target.mediaKind) {
+                            com.example.webview.WebMediaKind.AUDIO -> "audio/*"
+                            else -> "video/*"
+                        }
+                        val preferredTitle = target.linkText?.takeIf { it.isNotBlank() } ?: pageTitle
+                        triggerMediaGrabberDownloadWithPoster(
+                            mediaUrl = directMediaUrl,
+                            suggestedMime = suggestedMime,
+                            refererUrl = currentDisplayUrl,
+                            suggestedTitle = preferredTitle,
+                            isStreamHint = BrowserDownloadManager.isConvertibleStream(directMediaUrl, suggestedMime)
+                        )
                     } else {
-                        pageMediaSheetItems = pool.sniffedMediaByTab[effectiveTabKey].orEmpty()
-                        refreshDomMediaScan(resetJsState = true)
+                        val blacklisted = isMediaGrabberBlacklisted(currentDisplayUrl)
+                        if (blacklisted) {
+                            pool.sniffedMediaByTab.remove(effectiveTabKey)
+                            pageMediaSheetItems = emptyList()
+                        } else {
+                            pageMediaSheetItems = pool.sniffedMediaByTab[effectiveTabKey].orEmpty()
+                            refreshDomMediaScan(resetJsState = true)
+                        }
+                        showPageMediaSheet = true
                     }
-                    showPageMediaSheet = true
                 }
             }
         )
